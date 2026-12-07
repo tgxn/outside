@@ -55,7 +55,7 @@ docker build -t outside .                    # production image (API + web + wor
 git tag v0.2.0 && git push origin v0.2.0     # release: GHCR image + APK + GitHub Release (docs/14-deployment.md#releases)
 ```
 
-CI (`.github/workflows/ci.yml`) runs typecheck, lint, format, tests, the Android JS bundle and a Docker build on pushes to `main` and PRs into it. Nothing is published except by a `v*` tag (`release.yml`).
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, format and tests on pushes to `main` and PRs into it. Nothing is built or published except by a `v*` tag (`release.yml`), so the Docker build and the `expo export` bundle check are still yours to run locally when you touch them.
 
 Mobile (`apps/mobile`, Android only, EAS project `@tgxn/outside`, app ID `net.tgxn.outside`):
 

@@ -99,7 +99,7 @@ git tag v0.2.0 && git push origin v0.2.0      # v0.2.0-rc.1 makes a pre-release
 
 The committed `package.json` files all say `0.0.0-dev`. `.github/workflows/release.yml` then:
 
-1. **Checks** the tag is a version and runs CI (the same workflow as pushes to `main` and pull requests: typecheck, lint, format, tests against Postgres + Redis, the Android JS bundle and a Docker build).
+1. **Checks** the tag is a version and runs CI (the same workflow as pushes to `main` and pull requests: typecheck, lint, format and tests against Postgres + Redis).
 2. **Image:** stamps the version into every `package.json` (`scripts/set-version.mjs`), builds the Dockerfile with `APP_VERSION` set, and pushes `ghcr.io/tgxn/outside:0.2.0`, `:0.2` and `:latest` (a pre-release gets only its own tag).
 3. **APK:** stamps the version the same way, so `app.config.ts` gives the APK that versionName, then builds the EAS `production` profile. By default that's `eas build --local` on the GitHub runner (no EAS build minutes); with the repository variable `APK_BUILD_ON_EAS=true` it builds on EAS's servers instead. Either way EAS supplies the signing keystore and the next versionCode. The job then checks the APK's package name, versionName and signing certificate before it's published.
 4. **GitHub Release** with `outside-0.2.0.apk`, `compose.yml` and `env.example` (copies of `docker/compose.example.yml` and `docker/.env.example`; GitHub renames assets that start with a dot) and `SHA256SUMS`, plus notes on installing and upgrading, followed by the generated changelog.
