@@ -1,0 +1,13 @@
+[{
+  "endTime": "2025-02-01T10:00:00.000+08:00",
+  "startTime": "2025-02-01T09:00:00.000+08:00",
+  "visit": { "hierarchyLevel": "0", "topCandidate": { "probability": "0.9", "semanticType": "Unknown", "placeID": "PLACE_I", "placeLocation": "geo:-31.950000,115.860000" }, "probability": "0.8" }
+}, {
+  "endTime": "2025-02-01T11:00:00.000+08:00",
+  "startTime": "2025-02-01T10:00:00.000+08:00",
+  "activity": { "end": "geo:-31.960000,115.870000", "topCandidate": { "type": "walking", "probability": "0.7" }, "distanceMeters": "900.0", "start": "geo:-31.950000,115.860000" }
+}, {
+  "endTime": "2025-02-01T12:00:00.000+08:00",
+  "startTime": "2025-02-01T10:00:00.000+08:00",
+  "timelinePath": [{ "point": "geo:-31.955000,115.865000", "durationMinutesOffsetFromStartTime": "15" }]
+}]

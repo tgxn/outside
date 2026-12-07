@@ -1,0 +1,241 @@
+# 06: API
+
+## Conventions
+
+- **Base path:** `/api/v1`. JSON in and out, `camelCase` properties.
+- **Auth:**
+  - Web: session cookie, plus `X-Outside-Client: web` on writes.
+  - Mobile: `Authorization: Bearer od_…` (device token).
+  - Scripts: `Authorization: Bearer <session token>`.
+
+  See [05 Auth & permissions](05-auth-and-permissions.md).
+
+- **Times** are integer **epoch ms UTC** (`ts`, `from`, `to`). **IDs** are UUIDv7 strings.
+- **Errors:** `{ "error": { "code": "not_found", "message": "Track not found", "details": {} } }`.
+
+| HTTP | `code`              | When                                                                      |
+| ---- | ------------------- | ------------------------------------------------------------------------- |
+| 400  | `validation_failed` | Bad edge payload (ingest, sync, upload) or bad query params               |
+| 401  | `unauthorized`      | No or invalid session or token, revoked device                            |
+| 403  | `forbidden`         | Authenticated but not allowed (no `can_upload`, no access, disabled user) |
+| 404  | `not_found`         |                                                                           |
+| 409  | `conflict`          | Setup already done, duplicate username, import not in a runnable state    |
+| 413  | `payload_too_large` | Ingest batch > 1000 points or body > 5 MB                                 |
+| 500  | `internal`          | Logged with a request ID, returned in `X-Request-Id`                      |
+
+- **Validation:** only edge endpoints (ingest, sync, uploads, integration config) use zod. Other bodies are typed in `@outside/shared` and checked by DB constraints ([ADR 0013](adr/0013-validation-at-edges.md)).
+- **Lists** accept `?limit=&cursor=` and return `{ items, nextCursor }`.
+
+## Endpoint catalogue
+
+### Auth & users
+
+| Method & path                                                           | Auth                             | Purpose                                                                                                                            |
+| ----------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/setup`                                                       | none                             | `{ needed }`                                                                                                                       |
+| `POST /auth/setup`                                                      | none (only while no users exist) | Create the first admin                                                                                                             |
+| `POST /auth/login` / `POST /auth/logout`                                | none / session                   | Web session                                                                                                                        |
+| `GET /auth/me`                                                          | any                              | Current user (+ device, if a device token)                                                                                         |
+| `POST /auth/password`                                                   | session                          | Change own password                                                                                                                |
+| `POST /auth/device-login`                                               | none                             | Log in from the app: create a device (+ its track), or re-pair one with `deviceId` ([pairing](05-auth-and-permissions.md#pairing)) |
+| `GET/POST /users`, `PATCH /users/:id`, `POST /users/:id/reset-password` | admin                            | User management (`role`, `canUpload`, `disabled`)                                                                                  |
+| `GET /users/directory`                                                  | session                          | Other active users (`id`, `username`, `displayName`), for choosing who to share a track with                                       |
+
+### Devices
+
+A device owns exactly one track, created with it ([05](05-auth-and-permissions.md#devices-and-their-tracks)). States: `pending` → `active` → `revoked`.
+
+| Method & path                                       | Auth                   | Purpose                                                                                                                               |
+| --------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /devices`                                      | session                | Own devices (admins: `?userId=`)                                                                                                      |
+| `POST /devices { name, userId? }`                   | session (`can_upload`) | Create a device **and its track** (same name). Returns `{ device, track, pairing: { code, qrUri, expiresAt } }`. `userId`: admin only |
+| `POST /devices/:id/pairing-code`                    | session                | Fresh one-time code to pair or **re-pair** this device (new phone, reinstall, after revoke)                                           |
+| `POST /devices/pair { code, platform, appVersion }` | none (code)            | Redeem a code: issues a new token (any previous one stops working). Returns `{ deviceId, token, trackId, config, configRev }`         |
+| `PATCH /devices/:id`                                | session                | `name` (renames the track too), `config` (bumps `configRev`)                                                                          |
+| `POST /devices/:id/revoke`                          | session                | Withdraw the token; the device and track stay (state `revoked`)                                                                       |
+| `DELETE /devices/:id`                               | session                | Delete the device. **Its track and data are kept**                                                                                    |
+| `GET /device/config`                                | device                 | `{ trackId, config, configRev, serverTime }`                                                                                          |
+| `PATCH /device/config { config }`                   | device                 | The phone saves its own Settings changes (mode, upload policy); merged into the stored config, bumps `configRev`                      |
+| `POST /device/heartbeat`                            | device                 | `{ battery, queue: { unsent, deadLetter, oldestUnsentTs }, permissions, mode, appVersion }` → updates `last_status`                   |
+
+### Tracks
+
+| Method & path                                                                 | Purpose                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tracks`                                                                 | Own tracks plus tracks shared with you, with cached stats, active version ID, `processing` (`{ preset, custom }`) and `deviceId` (owning device, or null for import/manual tracks)      |
+| `POST /tracks`                                                                | Manual track (default `sourceType: manual`). Device tracks come from `POST /devices`, import tracks from imports                                                                        |
+| `PATCH /tracks/:id` / `DELETE /tracks/:id`                                    | Edit (renaming a device's track renames the device). Delete requires `?confirm=<track name>` and also deletes the track's device                                                        |
+| `GET /tracks/:id` / `GET /tracks/:id/access`                                  | One track (with your access) / its share list (owner only)                                                                                                                              |
+| `GET /tracks/:id/contents`                                                    | What a track holds: raw and processed points, visits and trips (imported and found), places visited, workouts, days per year, the imports that wrote to it and points from live uploads |
+| `PUT /tracks/:id/access`                                                      | Share (`{ userId, access }`)                                                                                                                                                            |
+| `GET /tracks/:id/processing` / `PUT /tracks/:id/processing`                   | Get or save the config. Saving bumps `processing_rev` and queues a full re-run                                                                                                          |
+| `POST /tracks/:id/process`                                                    | Queue a full re-run now (`{ from?, to? }`)                                                                                                                                              |
+| `GET /tracks/:id/versions` / `POST /tracks/:id/versions/:vid/activate`        | List versions / roll back to a kept version                                                                                                                                             |
+| `GET/POST/DELETE /tracks/:id/overrides` (`DELETE /tracks/:id/overrides/:oid`) | Manual exclude or include ranges (queues an incremental re-run from the range's start)                                                                                                  |
+| `DELETE /tracks/:id/points?from&to&confirm=1`                                 | **Explicit raw delete** for a range (re-processes afterwards)                                                                                                                           |
+| `GET /tracks/:id/export?from&to&format=gpx\|geojson\|csv&raw=0\|1`            | Export processed (default) or raw points                                                                                                                                                |
+
+### Time-range queries
+
+These read the **active version** of each track unless `version=` is given (single-track queries only). Ranges can be written three ways (at least one is required):
+
+| Form          | Example                                            |
+| ------------- | -------------------------------------------------- |
+| `from` / `to` | Epoch ms                                           |
+| `months`      | `2024-11,2024-12,2025-01` (non-contiguous allowed) |
+| `year`        | `2019`                                             |
+
+Months and years are resolved in the user's timezone.
+
+| Method & path                                                     | Returns                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /days?tracks=a,b&…range`                                     | `{ days: [{ trackId, day, startTs, endTs, pointCount, distanceM, movingS, modes }] }`. Calendar and histogram data, no geometry                                                                                                                                                                                                                                                                                           |
+| `GET /lines?tracks=a,b&…range&lod=auto\|hi\|mid\|lo&bbox=w,s,e,n` | `{ lod, tracks: { [trackId]: { days: [{ day, parts: [[[lon, lat, t], …], …] }] } } }`. `t` = epoch ms                                                                                                                                                                                                                                                                                                                     |
+| `GET /points?track=a&from&to&raw=0\|1&version=`                   | Full-resolution points for short spans (capped at 7 days): the active processed version by default (`{ trackId, raw: false, versionId, points }`, each with its `state`), raw with `raw=1` (or while the track has no processed version). `raw=1&detail=1` adds every raw field and the version's `flags` (the processing editor). Processed points take altitude, source and battery from the raw point at the same time |
+| `GET /points/detail?track=a&ts=`                                  | Everything about the raw point nearest `ts` (within an hour): every raw field, the processed position and how far cleaning moved it, flags, the gaps to the previous and next fix, the visit or trip it falls in, and the import it came from (the map's point popup)                                                                                                                                                     |
+| `GET /segments?track=a&from&to&source=imported\|pipeline\|all`    | Stays and trips: imported (Google) and manual by default, the active processed version's with `source=pipeline`                                                                                                                                                                                                                                                                                                           |
+| `GET /activities?tracks&…range&sport=` / `GET /activities/:id`    | Activity list / one activity with its `metrics` series                                                                                                                                                                                                                                                                                                                                                                    |
+| `GET /cells?tracks=a,b&…range&res=7\|9&bbox=…`                    | `{ cells: [{ cell, hits, firstTs, lastTs }] }`, summed over `cell_months`. Partial months at the edges are computed from `track_days`                                                                                                                                                                                                                                                                                     |
+
+`lod=auto` resolves as follows. A tight viewport `bbox` can raise the LOD one level.
+
+| Span      | LOD   |
+| --------- | ----- |
+| ≤ 7 days  | `hi`  |
+| ≤ 92 days | `mid` |
+| longer    | `lo`  |
+
+Responses are cached in Redis (`cache:q:*`), keyed by the version IDs used. Details in [10 Timeline & playback](10-timeline-and-playback.md).
+
+### Ingest
+
+`POST /ingest/points`, authenticated with a device token.
+
+```ts
+// @outside/shared
+interface IngestBatch {
+  // No trackId: the device token identifies the device, and the device owns exactly one track.
+  points: IngestPoint[]; // 1..1000, any order
+}
+interface IngestPoint {
+  ts: number; // epoch ms (fix time, not send time)
+  lat: number;
+  lon: number;
+  acc?: number; // m
+  alt?: number;
+  vacc?: number;
+  spd?: number; // m/s
+  brg?: number; // degrees
+  src?: "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
+  batt?: number;
+  chg?: boolean;
+  net?: "wifi" | "cell" | "none";
+  act?: string;
+  actConf?: number;
+  metrics?: Record<string, number>;
+  extra?: Record<string, unknown>;
+}
+interface IngestResult {
+  accepted: number;
+  duplicates: number; // already stored (same track + ts)
+  rejected: { index: number; reason: string }[];
+  configRev: number; // phone pulls /device/config if changed
+}
+```
+
+**Server behaviour**
+
+1. Check the whole batch's shape with zod, then check each point on its own. Malformed points go into `rejected[]`; the batch isn't failed because of one bad point. Reject reasons: `lat_range`, `lon_range`, `ts_future` (> now + 24 h), `ts_ancient` (< 2000-01-01), `not_finite`, and `invalid` (wrong types or out-of-range optional fields).
+2. Insert the valid points in one statement: `INSERT … ON CONFLICT (track_id, ts) DO NOTHING RETURNING ts`. Accepted points are those returned; duplicates are the remainder.
+3. Update the track's cached stats and `devices.last_seen_at`.
+4. Run the live filter on accepted points newer than the current live point ([09 Processing](09-processing.md#live-filter)). Update `live:{trackId}` and publish SSE when the live position moves on (HA push arrives in step 6).
+5. Mark the track for incremental processing: the earliest accepted `ts` goes into the `summary:dirty` hash, which the worker drains every 30 s.
+6. Respond `200` once the insert has committed.
+
+**Why re-sends are safe:** if the phone never receives the response, it resends the same batch. Every point comes back as a duplicate and the phone marks them sent. No data is lost and nothing is double-counted.
+
+### Sync
+
+Offline-first sync for user content: `place`, `note`, `tag`, `tag_group` ([ADR 0012](adr/0012-offline-sync-lww.md)).
+
+**Push:** `POST /sync`
+
+```ts
+interface SyncPush {
+  changes: {
+    entity: "place" | "note" | "tag" | "tag_group";
+    id: string; // client UUIDv7
+    op: "upsert" | "delete";
+    updatedAt: number; // client edit time (ms)
+    data?: Record<string, unknown>; // full row for upsert (geometry as GeoJSON)
+  }[];
+}
+interface SyncPushResult {
+  results: { id: string; status: "applied" | "stale" | "rejected"; reason?: string; server?: unknown }[];
+}
+```
+
+An incoming change is applied when its `updatedAt` is newer than the stored `updated_at`, or the row doesn't exist yet. A delete sets `deleted_at`. Otherwise the result is `stale`, and the current server row comes back in `server`. Every applied write sets `seq = nextval('sync_seq')`.
+
+**Pull:** `GET /sync?since=<seq>&limit=1000` → `{ changes: [{ entity, id, seq, updatedAt, deletedAt, data }], cursor, hasMore }`. Covers rows owned by the user. The client stores `cursor`.
+
+The web app uses ordinary CRUD (`/places`, `/tags`, `/tag-groups`; step 3d) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way.
+
+### Places, notes, tags, layers
+
+| Method & path                                                                     | Purpose                                                                                     |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GET /places/list?q&tag&tagGroup&source&offset&limit`                             | Places page: search and filters, paged (`tag=none`: in no list; visited only via `source`)  |
+| `GET /places/:id`                                                                 | One place with its source record (`details`), external ids and dates                        |
+| `POST /places` / `PATCH` / `DELETE /places/:id`                                   | Create (source `manual`), edit, delete (soft) a place                                       |
+| `POST /places/tags { placeIds, add?, remove? }`                                   | Add places to, or remove them from, lists in bulk                                           |
+| `GET /places/suggestions?…range`                                                  | Frequently visited stays not linked to any place (clustered on demand)                      |
+| `GET /notes?…range&bbox` / CRUD                                                   | Notes                                                                                       |
+| `POST /tags` / `PATCH` / `DELETE /tags/:id`, `POST /tags/:id/merge { into }`      | Lists: name, group, colour, icon; delete keeps the places; merge moves places and map items |
+| `POST /tag-groups` / `PATCH` / `DELETE /tag-groups/:id`                           | List groups; delete keeps the lists, ungrouped                                              |
+| `GET /layers` / `POST /layers` (multipart GeoJSON, KML, GPX) / `PATCH` / `DELETE` | Overlay layers                                                                              |
+| `GET /layers/:id/features?bbox`                                                   | GeoJSON FeatureCollection (simplified per zoom via `ST_SimplifyPreserveTopology`)           |
+
+### Imports
+
+Uploaders only (`can_upload`, or admin). Types are in `@outside/shared` (`ImporterInfo`, `ImportDto`, `RunImportRequest`).
+
+| Method & path                       | Purpose                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /importers`                    | Registry: `[{ id, label, produces, howTo: { source, files, notes, verified }, options: [{ key, label, type, values?, default? }] }]`                                                                                                                                                                          |
+| `POST /imports`                     | Multipart upload of one or more files or folders (streamed to disk, folder paths kept), **or** `{ inboxPath }` (admin session). Creates the import and queues `analyse`. 201 with the import                                                                                                                  |
+| `GET /imports/inbox`                | Admin: top-level entries of `DATA_DIR/inbox` (`[{ path, size, isDir }]`)                                                                                                                                                                                                                                      |
+| `GET /imports` / `GET /imports/:id` | List (newest 200) / detail: `status`, `sections` (one per importer, each with its analysis), `unrecognised` files, `run`, `progress`, `stats`, `duplicateOf` (earlier imports with a file of the same hash)                                                                                                   |
+| `POST /imports/:id/run`             | Only when `ready`. Body `{ sections: [{ importerId, skip?, mapping: { [sourceKey]: { kind: "new", name, sourceType, color? } \| { kind: "existing", trackId } \| { kind: "skip" } }, defaultTarget?, options }], from?, to? }`. Unmapped sources get a new track (or the existing one with that `origin_key`) |
+| `POST /imports/:id/cancel`          | A queued or running job stops within about a second (rows already written stay; undo removes them). A `ready` import is cancelled immediately                                                                                                                                                                 |
+| `DELETE /imports/:id/data`          | **Undo** (202, runs in the worker): deletes the import's points, segments, activities and layers, soft-deletes its places and tags, deletes tracks it created that are now empty, and sets status `undone`. Only for `done`, `failed` or `cancelled` imports                                                  |
+
+Not built yet: `DELETE /imports/:id` (remove the record itself). Uploaded files are deleted when an import finishes, is cancelled or is undone; inbox originals are never touched.
+
+See [08 Importers](08-importers.md).
+
+### Maps, library & content (step 3b)
+
+`GET/POST /maps`, `GET/PATCH/DELETE /maps/:id`, `POST /maps/:id/items`, `PATCH/DELETE /maps/:id/items/:itemId`, `GET /library`, `GET /layers/:id/features`, `GET /places?tag=|tagGroup=|place=|source=|own=1`, `GET /segments?track&from&to&source` (≤ 31 days), and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Details and shapes: [16](16-maps-and-library.md#api) and `@outside/shared` (`MapDetail`, `LibraryResponse`, `SegmentOut`, `DayCount`). Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track.
+
+### Integrations
+
+`GET/POST/PATCH/DELETE /integrations`, `GET/PUT /integrations/:id/mappings`, `POST /integrations/:id/test`, and `POST /integrations/:id/backfill { from, to }`. Admin only. See [13 Home Assistant](13-home-assistant.md).
+
+### Live (SSE)
+
+`GET /live?tracks=a,b` returns the current live positions as `{ items: LivePosition[] }`. `GET /live/stream?tracks=a,b` returns `text/event-stream`. A heartbeat comment is sent every 25 s. `position` is the live filter's position; `version` is sent when a track's active version is replaced (`status: "ready"`) or updated by an incremental run (`"updated"`).
+
+| Event      | Data                                                                       |
+| ---------- | -------------------------------------------------------------------------- |
+| `position` | `{ trackId, ts, lat, lon, acc, spd, brg, batt }`                           |
+| `version`  | `{ trackId, versionId, status }`                                           |
+| `import`   | `{ importId, ownerId, status, progress }`: sent only to the import's owner |
+
+### Map config
+
+`GET /map-config` (any auth) → `{ vectorTileJson, glyphs, sprite, rasterOsm }`, taken from env. Web and mobile pass it to `buildStyle()` ([12](12-maps-and-themes.md)).
+
+### Health
+
+`GET /health` (no auth) → `{ ok, db, redis, version, uptimeS }`. The phone's uploader also uses it as a reachability probe.

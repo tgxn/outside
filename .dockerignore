@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.yarn/cache
+.yarn/install-state.gz
+data
+docker/data
+docker/postgres
+docker/redis
+# Only the mobile package.json, so the workspace list matches yarn.lock (nothing of the app itself).
+apps/mobile/*
+!apps/mobile/package.json
+example-data

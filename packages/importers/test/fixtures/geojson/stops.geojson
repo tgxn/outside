@@ -1,0 +1,6 @@
+{ "type": "FeatureCollection", "features": [
+  { "type": "Feature", "geometry": { "type": "Point", "coordinates": [115.86, -31.95] }, "properties": { "time": "2024-08-01T00:00:00Z", "accuracy": 8, "name": "a" } },
+  { "type": "Feature", "geometry": { "type": "Point", "coordinates": [115.87, -31.96] }, "properties": { "timestamp": 1722470460000 } },
+  { "type": "Feature", "geometry": { "type": "LineString", "coordinates": [[115.86, -31.95], [115.87, -31.96]] }, "properties": { "name": "line" } },
+  { "type": "Feature", "geometry": null, "properties": {} }
+] }

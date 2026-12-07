@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [{
+    "geometry": { "coordinates": [151.2, -33.8], "type": "Point" },
+    "properties": {
+      "Google Maps URL": "http://maps.google.com/?cid=123",
+      "Location": { "Address": "3 Old St", "Business Name": "Old Format Place", "Geo Coordinates": { "Latitude": "-33.8", "Longitude": "151.2" } },
+      "Published": "2019-01-01T00:00:00Z", "Title": "Old Format Place"
+    },
+    "type": "Feature"
+  }, {
+    "geometry": { "coordinates": [115.86, -31.95], "type": "Point" },
+    "properties": { "date": "2023-01-01T00:00:00Z", "google_maps_url": "http://maps.google.com/?cid=456", "location": { "address": "4 New St", "name": "New Format Place" }, "Comment": "try it" },
+    "type": "Feature"
+  }, {
+    "geometry": { "coordinates": [0, 0], "type": "Point" },
+    "properties": { "google_maps_url": "http://maps.google.com/?q=Somewhere", "location": { "name": "Nowhere" } },
+    "type": "Feature"
+  }]
+}

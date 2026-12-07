@@ -1,0 +1,38 @@
+{
+  "name": "outside",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "yarn workspaces foreach -Apiv --include @outside/server --include @outside/web run dev",
+    "build": "yarn workspace @outside/web build && yarn workspace @outside/server build",
+    "test": "yarn workspaces foreach -Av run test",
+    "typecheck": "yarn workspaces foreach -Av run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:up": "docker compose -f docker/compose.dev.yml up -d",
+    "db:down": "docker compose -f docker/compose.dev.yml down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^17.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.0.0"
+  },
+  "packageManager": "yarn@4.19.0",
+  "resolutions": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

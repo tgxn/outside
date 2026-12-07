@@ -1,0 +1,9 @@
+.yarn/
+node_modules/
+dist/
+coverage/
+yarn.lock
+apps/server/src/db/migrations/meta/
+
+# importer fixtures mirror the exports they imitate
+**/test/fixtures/**

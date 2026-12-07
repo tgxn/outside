@@ -1,0 +1,9 @@
+{
+  "createdTime": "2023-01-01T00:00:00.000Z",
+  "deviceSettings": [{
+    "deviceTag": 111111111,
+    "reportingEnabled": true,
+    "devicePrettyName": "Test Phone 1",
+    "platformType": "ANDROID"
+  }]
+}

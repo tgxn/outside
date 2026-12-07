@@ -1,0 +1,291 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { Encoder, Profile } from "@garmin/fitsdk";
+import { checkIngestPoint } from "@outside/shared/validators";
+import { describe, expect, it } from "vitest";
+import { csvPoints, geojson, kml } from "../src/geo-files";
+import { owntracks } from "../src/owntracks";
+import { planSections } from "../src/registry";
+import type { ImportFile } from "../src/types";
+import { fit, gpx, stravaExport, tcx } from "../src/workouts";
+import { ctx, fixtureFiles, MemorySink } from "./helpers";
+
+const T = (iso: string) => Date.parse(iso);
+
+async function importerOf(dir: string): Promise<string[]> {
+  return (await planSections(await fixtureFiles(dir))).sections.map((s) => s.importerId);
+}
+
+describe("gpx", () => {
+  it("imports timed tracks as an activity with metrics; the rest as a layer", async () => {
+    expect(await importerOf("gpx")).toEqual(["gpx"]);
+    const sink = new MemorySink();
+    await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "points" }));
+    const pts = sink.points_.get("gpx:garmin-connect")!;
+    expect(pts).toHaveLength(3);
+    expect(pts[0]).toEqual({
+      ts: T("2024-05-01T00:00:00Z"),
+      lat: -31.95,
+      lon: 115.86,
+      alt: 10,
+      src: "gps",
+      metrics: { hr: 120, cad: 80, power: 200, temp: 18 },
+    });
+    for (const p of pts) expect(checkIngestPoint(p).ok).toBe(true);
+    expect(sink.activities[0]!.a).toMatchObject({
+      name: "Morning Run",
+      sport: "run",
+      startTs: T("2024-05-01T00:00:00Z"),
+      endTs: T("2024-05-01T00:02:00Z"),
+      durationS: 120,
+      elevationGainM: 4,
+      stats: { avgHr: 130, maxHr: 140, type: "running" },
+    });
+    const layer = sink.features_.get("Morning Run")!;
+    expect(layer.map((f) => [f.geometry.type, f.properties.kind])).toEqual([
+      ["LineString", "track"],
+      ["LineString", "route"],
+      ["Point", "waypoint"],
+    ]);
+  });
+
+  it("puts everything in a layer when asked", async () => {
+    const sink = new MemorySink();
+    await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "layer" }));
+    expect(sink.allPoints()).toEqual([]);
+    expect(sink.features_.get("Morning Run")).toHaveLength(4);
+  });
+});
+
+describe("tcx", () => {
+  it("reads laps, trackpoints and the device", async () => {
+    expect(await importerOf("tcx")).toEqual(["tcx"]);
+    const sink = new MemorySink();
+    await tcx.run(await fixtureFiles("tcx"), sink, ctx());
+    const pts = sink.points_.get("tcx:edge-530:3333")!;
+    expect(pts).toHaveLength(2); // the trackpoint without a position is skipped
+    expect(pts[0]).toMatchObject({ spd: 6.5, metrics: { hr: 110, cad: 85, power: 180, dist: 0 } });
+    expect(sink.activities[0]!.a).toMatchObject({
+      externalId: "tcx:2024-06-01T00:00:00.000Z",
+      sport: "ride",
+      distanceM: 800,
+      durationS: 120,
+      stats: { sport: "Biking", laps: 1, calories: 30 },
+    });
+  });
+});
+
+// The encoder's Mesg type is generic; field names are checked by the decoder round-trip instead.
+const mesg = (o: Record<string, unknown>) => o as Parameters<Encoder["onMesg"]>[1];
+
+async function writeFit(dir: string, name: string, gz = false): Promise<ImportFile> {
+  const enc = new Encoder();
+  const start = new Date("2024-09-01T00:00:00Z");
+  const semi = (deg: number) => Math.round((deg * 2 ** 31) / 180);
+  enc.onMesg(
+    Profile.MesgNum.FILE_ID!,
+    mesg({
+      type: "activity",
+      manufacturer: "garmin",
+      product: 0,
+      serialNumber: 12345,
+      timeCreated: start,
+    }),
+  );
+  for (let i = 0; i < 3; i++) {
+    enc.onMesg(
+      Profile.MesgNum.RECORD!,
+      mesg({
+        timestamp: new Date(start.getTime() + i * 1000),
+        positionLat: semi(-31.95 - i * 0.0001),
+        positionLong: semi(115.86 + i * 0.0001),
+        altitude: 10 + i,
+        heartRate: 100 + i,
+        cadence: 80,
+        distance: i * 10,
+        speed: 3,
+      }),
+    );
+  }
+  enc.onMesg(
+    Profile.MesgNum.SESSION!,
+    mesg({
+      timestamp: new Date(start.getTime() + 2000),
+      startTime: start,
+      sport: "running",
+      subSport: "trail",
+      totalElapsedTime: 2,
+      totalTimerTime: 2,
+      totalDistance: 20,
+      totalAscent: 2,
+      avgHeartRate: 101,
+      maxHeartRate: 102,
+    }),
+  );
+  const bytes = Buffer.from(enc.close());
+  const file = path.join(dir, name);
+  await writeFile(file, gz ? gzipSync(bytes) : bytes);
+  return { relPath: name, absPath: file, size: (gz ? gzipSync(bytes) : bytes).length };
+}
+
+describe("fit", () => {
+  it("decodes records (semicircles → degrees), session stats and the watch", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "fit-"));
+    const files = [await writeFit(dir, "run.fit"), await writeFit(dir, "copy.fit.gz", true)];
+    expect((await planSections(files)).sections.map((s) => [s.importerId, s.files.length])).toEqual([["fit", 2]]);
+    const sink = new MemorySink();
+    await fit.run(files.slice(0, 1), sink, ctx());
+    const pts = sink.points_.get("fit:garmin:12345")!;
+    expect(pts).toHaveLength(3);
+    expect(pts[0]!.lat).toBeCloseTo(-31.95, 6);
+    expect(pts[0]!.lon).toBeCloseTo(115.86, 6);
+    expect(pts[1]).toMatchObject({ alt: 11, spd: 3, metrics: { hr: 101, cad: 80, dist: 10 } });
+    expect(sink.activities[0]!.a).toMatchObject({
+      externalId: `fit:12345:${T("2024-09-01T00:00:00Z")}`,
+      sport: "run",
+      distanceM: 20,
+      elevationGainM: 2,
+      stats: { sport: "running", subSport: "trail", avgHr: 101, maxHr: 102 },
+    });
+    const gzSink = new MemorySink();
+    await fit.run(files.slice(1), gzSink, ctx());
+    expect(gzSink.points_.get("fit:garmin:12345")).toHaveLength(3);
+  });
+});
+
+describe("strava-export", () => {
+  it("claims the export (beating the plain TCX importer) and names activities from the CSV", async () => {
+    const files = await fixtureFiles("strava");
+    expect((await planSections(files)).sections.map((s) => [s.importerId, s.files.length])).toEqual([
+      ["strava-export", 2],
+    ]);
+    const a = await stravaExport.analyse(files, ctx());
+    expect(a.sources).toEqual([expect.objectContaining({ key: "strava", label: "Strava", activities: 1, points: 2 })]);
+    const sink = new MemorySink();
+    await stravaExport.run(files, sink, ctx());
+    expect(sink.activities[0]).toMatchObject({
+      key: "strava",
+      a: {
+        name: "Sunday Spin",
+        sport: "ride",
+        externalId: "strava:111",
+        stats: { stravaType: "Ride", description: "Nice" },
+      },
+    });
+  });
+});
+
+describe("kml", () => {
+  it("reads My Maps KMZ: layer named after the map, colours, folders, timed tracks", async () => {
+    expect(await importerOf("kml")).toEqual(["kml"]);
+    const sink = new MemorySink();
+    await kml.run(await fixtureFiles("kml"), sink, ctx({ pointsAs: "layer" }));
+    const layer = sink.features_.get("Test Trip")!;
+    expect(layer.map((f) => [f.geometry.type, f.properties.name, f.properties.color ?? null])).toEqual([
+      ["Point", "Lookout", "#DB4436"],
+      ["LineString", "Path", "#0ba9cc"],
+      ["Polygon", "Park", null],
+    ]);
+    expect(layer[0]!.properties).toMatchObject({
+      description: "Great view\nbring water",
+      folder: "Day 1",
+      rating: "5",
+    });
+    expect(sink.maps_).toEqual([{ name: "Test Trip", items: [{ kind: "layer", layerName: "Test Trip" }] }]);
+    expect(sink.points_.get("kml:test-trip")).toEqual([
+      { ts: T("2024-07-01T00:00:00Z"), lat: -31.95, lon: 115.86, alt: 3, src: "gps" },
+      { ts: T("2024-07-01T00:00:10Z"), lat: -31.951, lon: 115.861, alt: 4, src: "gps" },
+    ]);
+  });
+
+  it("can turn pins into places tagged with the map name", async () => {
+    const sink = new MemorySink();
+    await kml.run(await fixtureFiles("kml"), sink, ctx({ pointsAs: "places" }));
+    expect(sink.places_).toEqual([
+      {
+        name: "Lookout",
+        notes: "Great view\nbring water",
+        lat: -31.95,
+        lon: 115.86,
+        source: "kml",
+        tags: [{ group: "My Maps", tag: "Test Trip" }],
+        // The placemark's own fields are kept.
+        details: expect.objectContaining({ name: "Lookout" }),
+      },
+    ]);
+    expect(sink.features_.get("Test Trip")).toHaveLength(2);
+    expect(sink.maps_[0]!.items).toEqual([
+      { kind: "layer", layerName: "Test Trip" },
+      { kind: "tag", group: "My Maps", tag: "Test Trip" },
+    ]);
+  });
+});
+
+describe("geojson", () => {
+  it("defaults to a layer; timed points can become track points", async () => {
+    expect(await importerOf("geojson")).toEqual(["geojson"]);
+    const files = await fixtureFiles("geojson");
+    const layer = new MemorySink();
+    await geojson.run(files, layer, ctx({ as: "layer" }));
+    expect(layer.features_.get("stops")).toHaveLength(3);
+
+    const pts = new MemorySink();
+    await geojson.run(files, pts, ctx({ as: "points", timeProperty: "" }));
+    expect(pts.points_.get("geojson:stops")).toEqual([
+      { ts: T("2024-08-01T00:00:00Z"), lat: -31.95, lon: 115.86, acc: 8 },
+      { ts: 1722470460000, lat: -31.96, lon: 115.87 },
+    ]);
+    expect(pts.features_.get("stops")).toHaveLength(1);
+  });
+});
+
+describe("csv-points", () => {
+  it("finds columns by name and handles epoch seconds and ISO times", async () => {
+    expect(await importerOf("csv-points")).toEqual(["csv-points"]);
+    const sink = new MemorySink();
+    await csvPoints.run(await fixtureFiles("csv-points"), sink, ctx({ timeUnit: "auto" }));
+    expect(sink.points_.get("csv:logger")).toEqual([
+      { ts: 1722470400000, lat: -31.95, lon: 115.86, acc: 5, alt: 10, spd: 1.5 },
+      { ts: T("2024-08-01T00:01:00Z"), lat: -31.951, lon: 115.861 },
+    ]);
+    expect(sink.rejected_.map((r) => r.reason)).toEqual(["bad_row"]);
+  });
+});
+
+describe("owntracks-rec", () => {
+  it("migrates .rec locations per user/device and waypoints as places", async () => {
+    expect(await importerOf("owntracks")).toEqual(["owntracks-rec"]);
+    const files = await fixtureFiles("owntracks");
+    const a = await owntracks.analyse(files, ctx());
+    expect(a.sources).toEqual([
+      expect.objectContaining({ key: "owntracks:alice/pixel", label: "OwnTracks alice/pixel", points: 2 }),
+    ]);
+    expect(a.counts).toMatchObject({ points: 2, places: 1, skipped: 1 }); // the broken JSON line
+
+    const sink = new MemorySink();
+    await owntracks.run(files, sink, ctx());
+    expect(sink.points_.get("owntracks:alice/pixel")).toEqual([
+      {
+        ts: 1704067200000,
+        lat: -31.95,
+        lon: 115.86,
+        acc: 12,
+        alt: 20,
+        vacc: 3,
+        spd: 10, // 36 km/h
+        brg: 90,
+        batt: 80,
+        chg: true,
+        net: "wifi",
+        extra: { trigger: "u", monitoring: 2, ssid: "home", tid: "ap" },
+      },
+      { ts: 1704067320000, lat: -31.951, lon: 115.861, chg: false, net: "cell" },
+    ]);
+    expect(sink.places_).toEqual([
+      expect.objectContaining({ name: "Home", radiusM: 100, source: "owntracks-waypoint" }),
+    ]);
+    expect(sink.rejected_).toHaveLength(1);
+  });
+});

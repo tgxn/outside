@@ -1,0 +1,29 @@
+{
+  "name": "@outside/importers",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@garmin/fitsdk": "^21.0.0",
+    "@outside/shared": "workspace:*",
+    "csv-parse": "^7.0.0",
+    "saxes": "^6.0.0",
+    "stream-chain": "^4.0.0",
+    "stream-json": "^3.0.0",
+    "yauzl": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/yauzl": "^3.0.0",
+    "typescript": "~6.0.0",
+    "vite": "^8.0.0",
+    "vitest": "^5.0.0"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "geometry": { "type": "Point", "coordinates": [116.0, -32.0] },
+      "properties": { "google_maps_url": "http://maps.google.com/?cid=999", "location": { "name": "Bakery" }, "five_star_rating_published": 5 } }
+  ]
+}

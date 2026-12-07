@@ -1,0 +1,46 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Anything clickable shows a hand. Mantine 7 leaves buttons (and so menu items, action icons and
+   unstyled buttons) on the default arrow; this puts it back app-wide. Disabled things say so. */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="menuitem"]:not([data-disabled]),
+[role="option"]:not([data-combobox-disabled]),
+[role="tab"],
+a[href],
+label[for],
+summary,
+.mantine-SegmentedControl-label,
+.mantine-Pagination-control:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"],
+[role="menuitem"][data-disabled] {
+  cursor: not-allowed;
+}
+
+.maplibregl-popup-content {
+  color: #222;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.map-picker-row {
+  border-radius: var(--mantine-radius-sm);
+}
+
+.map-picker-row:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+/* The hover card follows the cursor: it must never catch the mouse itself. */
+.hover-card {
+  pointer-events: none;
+}

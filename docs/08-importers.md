@@ -1,0 +1,259 @@
+# 08: Importers
+
+Importers turn external files into Outside data: points, segments, activities, places, notes and layer features. They're pluggable modules in `@outside/importers`, run as worker jobs, and driven from the web **Imports** page.
+
+## Interface
+
+```ts
+// packages/importers/src/types.ts (abridged)
+export interface Importer {
+  id: string; // 'google-records', 'fit', ...
+  label: string;
+  produces: ImportRecordKind[]; // points | segments | activities | places | features
+  sourceType: TrackSourceType; // suggested type for tracks it creates
+  howTo: ImporterHowTo; // where to get the files; shown on the Imports page
+  options?: ImporterOption[]; // simple form fields: string | number | boolean | enum
+  detect(file: FileProbe, all: readonly FileProbe[]): number; // 0..1 from name + first 64 KB
+  analyse(files: ImportFile[], ctx: ImportContext): Promise<ImportAnalysis>; // dry run
+  run(files: ImportFile[], sink: ImportSink, ctx: RunContext): Promise<void>;
+}
+
+export interface ImportSink {
+  points(sourceKey: string, batch: IngestPoint[]): Promise<void>;
+  segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>; // null → the run's default track
+  activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
+  places(batch: NormalisedPlace[]): Promise<void>; // de-duplicated; `tags` create tag groups/tags on demand
+  features(layerName: string, batch: GeoFeature[]): Promise<void>; // overlay layer, created on first use
+  unresolved(label: string, reason: string): void; // e.g. a saved place without coordinates
+  rejected(reason: string, detail?: string): void; // malformed record
+}
+```
+
+The contract types the web sees (`ImporterInfo`, `ImportAnalysis`, `RunImportRequest`, `ImportDto`, `ImportStats`) live in `@outside/shared`.
+
+- **`sourceKey`** is the importer's own identifier for a device or source inside the file (`google:deviceTag:<n>`, `owntracks:<user>/<device>`, `fit:<manufacturer>:<serial>`). The user maps each key to a track. Keys become `tracks.origin_key`, so re-importing a newer export finds the same tracks automatically, even across importers (Semantic History visits land on the track Records.json created for the same phone).
+- **Parsers stream** where files can be large: Records.json (1.35 GB in the reference export) goes through `stream-json`; `.rec` and CSV files are read line by line. Small formats (KML, GPX, TCX, FIT) are parsed whole, one file at a time.
+- **Edge validation:** every point passes `checkIngestPoint` (the same check as live ingest) before it's written. Importers drop out-of-range optional fields (a heading of −1, a negative speed) instead of rejecting the point. Bad records are counted, and the first 20 are sampled into `stats.rejectedSamples` ([ADR 0013](adr/0013-validation-at-edges.md)).
+
+## Grouping sources into tracks
+
+Importers can ask the analysis to **suggest groups** of sources that hand off (Google Records.json does): see [16 Maps, library & import grouping](16-maps-and-library.md#import-grouping) and [ADR 0015](adr/0015-import-source-grouping.md). Each source in the analysis carries `dayRuns` (its days with points) and `group`; the Imports page shows them as a source timeline. Importers can also ask the sink to create **maps** (`sink.map(name, items)`; the KML importer does, one per My Maps file).
+
+## Registry and zip dispatch
+
+`registry.ts` lists every importer. Each file goes to the importer whose `detect()` scores it highest (at least 0.5); files nobody claims are listed as **unrecognised** on the Imports page. The files one importer claims form a **section**, and the user reviews each section separately. Order matters: sections run in registry order, so Records.json creates device tracks before Semantic History attaches visits to them.
+
+**Zips are extracted once**, during analysis, into `DATA_DIR/uploads/<importId>/x/` (zip-slip and size checked); importers then only ever see plain files. A Takeout zip, a Strava export or a zipped OwnTracks store therefore needs no special handling. KMZ is the exception: the KML importer opens it itself. `detect()` sees every file, so the Strava importer can claim `activities/*.fit` only when an `activities.csv` sits next to them.
+
+## Lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> uploaded: POST /imports (stream to DATA_DIR/uploads/id)
+  uploaded --> analysing: analyse job
+  analysing --> ready: Analysis stored
+  analysing --> failed
+  ready --> running: POST /imports/id/run (mapping + options)
+  running --> done
+  running --> failed
+  running --> cancelled: POST /imports/id/cancel
+  done --> undone: DELETE /imports/id/data
+  failed --> undone
+  cancelled --> undone
+```
+
+- **Upload.** busboy streams to `DATA_DIR/uploads/<importId>/files/` (folder paths are kept, so a dropped folder keeps its structure) and records a `sha256` per file; the total is capped by `UPLOAD_MAX_BYTES`. Admins can instead pick a file or folder in `DATA_DIR/inbox/` (for huge exports copied onto the server); symlinks placed there are followed, `..` is not. Inbox files are hashed by the analyse job. The web warns if a file with the same `sha256` was imported before.
+- **Analyse.** A worker job extracts zips, splits the files into sections and calls each importer's `analyse()`. Results go in `imports.analysis` (`{ sections, unrecognised, fileIndex }`), with `existingTrackId` filled in where a `sourceKey` matches an `origin_key`. A section that fails to parse keeps its error; the others can still run.
+- **Run.** Records stream into the sink (`apps/server/src/modules/imports/sink.ts`), which:
+  1. resolves each source to a track: an existing one you picked, the track with that `origin_key`, or a new one;
+  2. writes points in batches of up to 5,000 with one `INSERT … SELECT FROM unnest(…) ON CONFLICT (track_id, ts) DO NOTHING`, the same statement shape as live ingest (simpler than `COPY` into a temp table, and fast enough: 2.5 M points in about 2.5 minutes);
+  3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for Google segments), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains tags) and layers (by name);
+  4. stamps `import_id` on every row it creates, and gives places, tags and tag groups a fresh sync `seq` so phones pull them;
+  5. applies the run's `from`/`to` filter, counting what it drops.
+
+  Progress is written to `imports.progress` at most once a second and sent as the `import` SSE event, to the import's owner only. Cancelling sets `job:cancel:<importId>` in Redis; the job checks it every second.
+
+- **After run.** Point counts and first/last times are recomputed for every touched track, and the stored files are deleted. Each touched track should then get a **full re-run** processing job for the imported range; that arrives with processing (step 4).
+- **Undo** (a worker job): deletes the import's points, segments, activities and layers (features cascade), and **soft-deletes** its places, notes, tags and tag groups with a new `seq` so phones remove them too. Track stats are refreshed, and tracks the import created that are now empty (and have no device) are deleted. A point that a later import also contained is removed too, because only the first import that wrote it owns it.
+
+Imports are **idempotent**. Importing the same files twice gives `duplicates` rather than double data: with the reference export, a second run of Records.json reported all 2,490,835 points as duplicates and created no tracks.
+
+**Memory** stays bounded however large the file: a full 1.35 GB Records.json import ran with the server's heap capped at 160 MB (peak RSS 241 MB, API and worker in one process).
+
+## Imports UI (web `/imports`)
+
+0. **What can I import?** A table built from each importer's `howTo`: where to export the files from, which ones to pick, and whether the format has been checked against a real export.
+1. **Drop zone.** Drop files, folders or zips; several at once. Shows upload progress. Admins also get an inbox picker.
+2. **Analysis card**, one per detected importer:
+   - the format and confidence (with an override dropdown);
+   - a table of detected sources: label, point count, date range, and a target selector (_new track_ with name, type and colour / _existing track_ / _skip_);
+   - a preview map of the sample;
+   - warnings;
+   - an options form generated from the importer's `options` (for GPX, KML and GeoJSON this includes the choice between **track points**, **overlay layer** and, for KML pins, **places**);
+   - a picker for records without a device of their own (Semantic History visits Google didn't attribute);
+   - **only from / only until** dates for the whole run.
+3. **Run.** Live progress bar and row counts, with a cancel button.
+4. **History.** Past imports with status, stats (inserted, duplicates, rejected), the tracks they touched, links to view the imported range on the map, and an **Undo** button (with confirmation).
+
+## Importer catalogue
+
+Format notes reflect known export formats. **Checked** marks formats verified against a real export (the Google Takeout used during step 3); the others were built from published descriptions and synthetic fixtures, and show as “unverified” on the Imports page until someone imports a real file.
+
+| Importer                 | Where to get the files                                                    | Status     |
+| ------------------------ | ------------------------------------------------------------------------- | ---------- |
+| `google-records`         | Takeout → Location History: `Records.json` + `Settings.json`              | Checked    |
+| `google-semantic`        | Takeout → Location History: the `Semantic Location History` folder        | Checked    |
+| `google-saved-lists`     | Takeout → Saved: one CSV per list                                         | Checked    |
+| `kml`                    | Takeout → Maps (My Maps): `.kmz` per map; Google Earth; other map apps    | Checked    |
+| `google-timeline-device` | Phone: Settings → Location → Timeline → Export (`Timeline.json`)          | Unverified |
+| `google-maps-places`     | Takeout → Maps (your places): `Saved Places.json`, `Labeled places.json`… | Unverified |
+| `owntracks-rec`          | A copy of the recorder's `store/` (`rec/` and `waypoints/`)               | Unverified |
+| `gpx`, `tcx`, `fit`      | Garmin Connect, watches over USB, Komoot, Wahoo, Coros, Suunto…           | Unverified |
+| `strava-export`          | strava.com → Settings → My Account → Request your archive                 | Unverified |
+| `geojson`, `csv-points`  | GIS tools, logger apps, spreadsheets                                      | Unverified |
+
+### OwnTracks: one-time migration (`owntracks-rec`)
+
+The plan: take a full, point-in-time copy of the recorder's `store/` directory while OwnTracks keeps running, then import it once.
+
+- **Files:** `store/rec/<user>/<device>/YYYY-MM.rec`. Each line is `<ISO-8601 ts>\t<tag>\t<json>`. Keep only lines where `_type == "location"`.
+- **Field mapping:**
+
+  | OwnTracks                                                                               | Outside      | Note                               |
+  | --------------------------------------------------------------------------------------- | ------------ | ---------------------------------- |
+  | `tst`                                                                                   | `ts`         | seconds → ms                       |
+  | `lat`, `lon`                                                                            | `lat`, `lon` |                                    |
+  | `acc`                                                                                   | `acc`        |                                    |
+  | `alt`                                                                                   | `alt`        |                                    |
+  | `vac`                                                                                   | `vacc`       |                                    |
+  | `vel`                                                                                   | `spd`        | **km/h → m/s**                     |
+  | `cog`                                                                                   | `brg`        |                                    |
+  | `batt`                                                                                  | `battery`    |                                    |
+  | `bs`                                                                                    | `charging`   | 2 or 3 → true, 1 → false           |
+  | `conn`                                                                                  | `network`    | `w` → wifi, `m` → cell, `o` → none |
+  | `t` (trigger), `m` (monitoring mode), `SSID`, `BSSID`, `tid`, `inregions`, `created_at` | `extra`      |                                    |
+
+- **Sources:** `owntracks:<user>/<device>`, one track per device.
+- **Waypoints:** `store/waypoints/<user>/<device>/*.json` (if present) → places with source `owntracks-waypoint`.
+- **Alternative source (not built):** the recorder HTTP API (`GET /api/0/list`, then `GET /api/0/locations?user=&device=&from=&to=&format=json`, paged by month). A store copy covers the one-time migration, so this is left until someone needs it.
+- **Status:** built and tested with synthetic `.rec` files; the “done when” for step 3 still needs a real store copy.
+- **The overlap problem:** the recorder already contains the Google history that was imported into it. Either:
+  - import Google directly (which is richer, see below) and set `from` on the OwnTracks import to the date real OwnTracks logging began; or
+  - import both into separate tracks and hide one.
+
+  The analysis shows each source's date range to help choose.
+
+### Google Takeout: `Records.json` (`google-records`)
+
+- **Shape:** `{ "locations": [ … ] }`. Stream through `locations.*`.
+- **Fields:**
+  - `latitudeE7`, `longitudeE7` (÷ 1e7)
+  - `timestamp` (ISO) or, in older exports, `timestampMs`
+  - `accuracy`, `altitude`, `verticalAccuracy`
+  - `velocity` (m/s), `heading`
+  - `source` (`GPS`, `WIFI`, `CELL`, `UNKNOWN`)
+  - `deviceTag`, `platformType`, `batteryCharging`
+  - `activity: [{ timestamp, activity: [{ type, confidence }] }]`
+- **Extra data to keep** (what the OwnTracks import probably lost):
+  - **one source per `deviceTag`**, so separate phones over the years become separate tracks;
+  - `source` → `points.source`;
+  - the top `activity` type and confidence → `points.activity` / `activity_confidence`. These later act as ground truth for mode classification;
+  - `velocity` and `heading`.
+- **Sources:** `google:deviceTag:<n>`; locations without a tag go to `google:records`.
+- **Checked against a real export** (2009–2023, 1.35 GB, 2,490,838 locations):
+  - **39 devices.** `Settings.json` (`deviceSettings[].devicePrettyName`) names only the devices still registered (3 of 39), so include it in the upload; the rest are named “Google device <n>”.
+  - **`source` comes in both cases** (`GPS`/`gps`, `WIFI`/`wifi`, `CELL`/`cell`, `network`, `UNKNOWN`, `manual`) plus `VISIT_ARRIVAL`/`VISIT_DEPARTURE`. Values are lower-cased; anything that isn't a point source becomes `unknown`, with the raw value kept in `extra.googleSource`.
+  - `formFactor`, `deviceDesignation` (when not `UNKNOWN`) and `placeId` go to `extra`; wifi scans (`locationMetadata`, `activeWifiScan`) and `inferredLocation` are dropped.
+  - Old exports store some E7 values as unsigned 32-bit; values beyond ±90/±180 are wrapped back.
+  - Performance: analysis about 1 minute, import about 2.5 minutes.
+
+### Google Takeout: Semantic Location History (`google-semantic`)
+
+- **Files:** `Semantic Location History/<YYYY>/<YYYY>_<MONTH>.json` → `{ "timelineObjects": [ { placeVisit } | { activitySegment } ] }`.
+- **`placeVisit`:**
+  - `location` (`latitudeE7`, `longitudeE7`, `placeId`, `name`, `address`, `semanticType`)
+  - `duration` (`startTimestamp`, `endTimestamp`)
+  - `placeConfidence`, `visitConfidence`, `otherCandidateLocations`, `childVisits`
+
+  → `segments(kind=stay, source=google)` plus a **place** (source `google-visit`, `externalIds.googlePlaceId`), de-duplicated by place ID.
+
+- **`activitySegment`:**
+  - `startLocation`, `endLocation`, `duration`, `distance`
+  - `activityType` (`WALKING`, `CYCLING`, `IN_PASSENGER_VEHICLE`, `IN_BUS`, `IN_TRAIN`, `FLYING`, …), `confidence`, `activities[]`
+  - `waypointPath.waypoints[]`, `simplifiedRawPath.points[]` (with timestamps), `transitPath`
+
+  → `segments(kind=move, source=google, mode=…)`, with the waypoint path as geometry. Raw path points with timestamps can optionally become points.
+
+- **Attribution (checked):** most visits and trips carry `location.sourceInfo.deviceTag` / `startLocation.sourceInfo.deviceTag`, so they attach to that phone's Records.json track automatically. In the reference export 15,167 of 32,631 had no tag; those go to one track the user picks on the Imports page.
+- **Checked against a real export** (135 monthly files): 25 `activityType` values (from `WALKING` and `IN_TRAIN` to `SKIING` and `IN_GONDOLA_LIFT`); about a third of trips have no top-level `activityType`, so the most probable entry in `activities[]` is used; `UNKNOWN_ACTIVITY_TYPE` becomes `unknown`. About 40% of visits have no `name`: places are named by semantic type (“Home”, “Work”) or the first line of the address. `childVisits`, transit line and stops, and parking location are kept in `segments.stats`. Trip geometry prefers the timed `simplifiedRawPath`, then `waypointPath`, then start → end.
+- Options: create places for visits (on by default; one per Google place ID), and import the raw-path points too (off by default; usually already in Records.json).
+
+### Google on-device Timeline export (`google-timeline-device`)
+
+Since 2024 Timeline lives on the device and is exported from Android (Settings → Location → Timeline → Export).
+
+- **File:** `Timeline.json` → `{ semanticSegments: [], rawSignals: [], userLocationProfile: {} }`. Built from published descriptions; not yet checked against a real export. The export names no device, so everything goes to one source, `google:timeline`.
+- **`semanticSegments[]`:**
+  - `startTime` / `endTime` (ISO with offset), `startTimeTimezoneUtcOffsetMinutes`
+  - **`visit`** (`topCandidate { placeId, semanticType, probability, placeLocation { latLng: "-33.86°, 151.20°" } }`) → stay segment + place
+  - **`activity`** (`start.latLng`, `end.latLng`, `distanceMeters`, `topCandidate { type, probability }`) → move segment
+  - **`timelinePath[]`** (`{ point: "lat°, lon°", time }`) → points (source `fused`, no accuracy)
+- **`rawSignals[]`:**
+  - `position { LatLng, accuracyMeters, altitudeMeters, source, timestamp, speedMetersPerSecond }` → points;
+  - `activityRecord { probableActivities[], timestamp }` → nearest point's activity;
+  - `wifiScan` is ignored.
+- **`userLocationProfile.frequentPlaces[]`** (`placeId`, `placeLocation`, `label` HOME/WORK) → places (source `google-labeled`).
+- **Coordinates:** parse `"lat°, lon°"` strings with a tolerant regex.
+- **iOS variant** (array of `{ startTime, endTime, visit | activity | timelinePath }` with `"geo:lat,lon"` strings): detected and parsed by the same importer.
+
+### Google Maps: places (`google-maps-places`, `google-saved-lists`)
+
+| File (Takeout)                                         | Becomes                                                                                                                                                                                                                                   |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Maps (your places)/Saved Places.json` (GeoJSON)       | Places, source `google-saved`, tag “Saved places” in group “Google Maps”                                                                                                                                                                  |
+| `Maps/My labeled places/Labeled places.json` (GeoJSON) | Places, source `google-labeled`, tag “Labeled places”                                                                                                                                                                                     |
+| `Saved/<List name>.csv` (`Title, Note, URL, …`)        | `google-saved-lists`: tag group “Google lists” with a tag per list; a place saved in several lists gets several tags. Coordinates come from the URL when it has them; otherwise the row is reported as `unresolved` in the import's stats |
+| `Maps (your places)/Reviews.json` (GeoJSON)            | Places, source `google-review`, tag “Reviews”, review text in `notes`, rating in `external_ids`                                                                                                                                           |
+
+- **Saved Places property names have changed between exports.** Older exports use `Title`, `Location.{Business Name, Address, Geo Coordinates}`. Newer ones use `location.{name, address}` and `google_maps_url`. Both are handled; not yet checked against a real file.
+- Features with `[0, 0]` coordinates are unresolved and reported.
+- **Saved-list CSVs (checked):** an optional list-name line comes before the `Title,Note,URL,Tags,Comment` header, followed by an empty row. `/maps/search/<lat>,<lon>` links carry coordinates; `/maps/place/<name>/data=…` links usually carry only a hex feature ID (no `!3d…!4d…`). `0,0` pins are skipped.
+- **Lists and Saved Places.json are joined.** The second half of a feature ID (`0x…:0x<cid>`) is the place's CID, which `Saved Places.json` has too (`?cid=`), along with coordinates but no list names. When both are in one import, the list CSVs go to `google-maps-places` with the JSON, and each list row is matched to its saved place by CID (dropped pins, which have no CID, by their spot to ~10 m). A matched saved place gets its lists' tags **instead of** “Saved places”, and the list's note. Rows without coordinates take them from the saved place, or from a review with the same CID. Only saved places that are in no list keep “Saved places” (and its star). Imported alone, the CSVs still go to `google-saved-lists`, and rows without coordinates are reported as unresolved.
+
+### Watches and fitness trackers
+
+Each file or workout becomes an **activity** on a per-device track (`source_type=watch`). Its points carry sensor `metrics`.
+
+| Importer        | Format                                                                            | Fields                                                                                                                                                                                                                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gpx`           | GPX 1.1 `trk/trkseg/trkpt` (`lat`, `lon`, `ele`, `time`) + `extensions`           | Garmin `gpxtpx:TrackPointExtension` (`hr`, `cad`, `atemp`), `power`. `metadata/name`, `trk/type` → activity name and sport                                                                                                                                                                                       |
+| `tcx`           | Garmin TrainingCenterDatabase: `Activity[Sport]/Lap/Track/Trackpoint`             | `Time`, `Position.LatitudeDegrees/LongitudeDegrees`, `AltitudeMeters`, `DistanceMeters`, `HeartRateBpm.Value`, `Cadence`, `Extensions.TPX.{Speed, Watts}`. Laps go to `activities.stats.laps`                                                                                                                    |
+| `fit`           | Garmin FIT (binary; `.fit` and `.fit.gz`) via `@garmin/fitsdk`                    | `record` messages: `timestamp`, `position_lat/long` (**semicircles × 180 / 2³¹ → degrees**), `enhanced_altitude`, `enhanced_speed`, `heart_rate`, `cadence`, `power`, `temperature`. `session` → activity stats and sport. `device_info` / `file_id.serial_number` → `sourceKey` (`fit:<manufacturer>:<serial>`) |
+| `strava-export` | Strava bulk export zip: `activities.csv` + `activities/<id>.(gpx\|tcx\|fit)(.gz)` | Dispatches each file to the importers above. CSV supplies `Activity Name`, `Activity Type`, `Activity ID` (→ `external_id`). CSV rows without a file (manual entries) are skipped                                                                                                                                |
+
+Sport names are normalised to the `activities.sport` set ([04](04-data-model.md#activities)): `run`, `ride`, `walk`, `hike`, `swim`, `ski`, `water`, `drive`, `fly`, `other`. Metric keys are normalised to `hr`, `cad`, `power`, `temp`, `dist`. Activities without an ID of their own get `external_id = <sport>:<start ms>` so re-imports are still no-ops. Tracks without timestamps, routes and waypoints in a GPX file go to an overlay layer.
+
+Polar, Suunto, Coros and Wahoo exports generally provide FIT or GPX, so they're covered by the importers above.
+
+### Generic geo files
+
+| Importer      | As track points                           | As overlay layer                                                                     |
+| ------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ |
+| `gpx`         | `trkpt` with time → points                | `rte`, `wpt`, and tracks without time → features                                     |
+| `kml` / `kmz` | `gx:Track` (`when` + `gx:coord`) → points | Placemarks (Point, LineString, Polygon) → features, with `ExtendedData` → properties |
+
+**KML / My Maps (checked):** one overlay layer per file, named after the map's `Document/name`. Feature properties keep `name`, `description` (HTML stripped), `folder` and `color` (My Maps puts the colour in style IDs like `icon-503-DB4436-nodesc`; other files use `Style` colours, converted from KML's `aabbggrr`). Option “Pins become: places” turns Point placemarks into places tagged with the map's name in the “My Maps” group. The three reference My Maps files imported as 119 features.
+| `geojson` | Point features with a time property (`time`, `timestamp`, `ts`; chosen in options) → points | Any features → layer |
+| `csv` | Column mapping in options (`ts`, `lat`, `lon`, `acc`, …) → points | n/a |
+
+### Home Assistant history (`ha-history`)
+
+This doesn't use a file. It's the integration's **backfill** action ([13 Home Assistant](13-home-assistant.md#backfill)), built on the same sink, so undo and progress work the same way.
+
+## Adding a new importer
+
+**Keep everything the source gives.** Importers map the useful fields onto columns, and also keep the source's whole record: a place's in `NormalisedPlace.details` (stored in `places.details`, shown under the place's Details), with the source's own date in `ts` (`places.source_ts`: when it was saved, reviewed or labelled); a layer feature's in its properties.
+
+1. Create `packages/importers/src/<id>/index.ts` that implements `Importer`.
+2. Add sample files under `test/fixtures/<id>/` and Vitest tests for `detect`, `analyse` and the records produced by `run`.
+3. Register it in `registry.ts` (order matters if its sources should reuse tracks another importer creates). The web picks it up from `GET /importers` with no UI changes: the options form is generated from `options`, and the “What can I import?” table from `howTo`.

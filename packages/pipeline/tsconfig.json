@@ -1,0 +1,5 @@
+{
+  // Pure TS (CLAUDE.md rule 8): no Node or DOM types, so the same code runs in the worker and the browser.
+  "extends": "../../tsconfig.base.json",
+  "include": ["src", "test"]
+}

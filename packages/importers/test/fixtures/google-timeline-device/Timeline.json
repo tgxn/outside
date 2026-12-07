@@ -1,0 +1,20 @@
+{
+  "semanticSegments": [{
+    "startTime": "2025-01-02T08:00:00.000+08:00",
+    "endTime": "2025-01-02T09:00:00.000+08:00",
+    "startTimeTimezoneUtcOffsetMinutes": 480,
+    "visit": { "hierarchyLevel": 0, "probability": 0.9, "topCandidate": { "placeId": "PLACE_H", "semanticType": "HOME", "probability": 0.8, "placeLocation": { "latLng": "-31.9500000°, 115.8600000°" } } }
+  }, {
+    "startTime": "2025-01-02T09:00:00.000+08:00",
+    "endTime": "2025-01-02T09:30:00.000+08:00",
+    "activity": { "start": { "latLng": "-31.95°, 115.86°" }, "end": { "latLng": "-31.96°, 115.87°" }, "distanceMeters": 1400.5, "topCandidate": { "type": "IN_PASSENGER_VEHICLE", "probability": 0.95 } }
+  }, {
+    "startTime": "2025-01-02T09:00:00.000+08:00",
+    "endTime": "2025-01-02T11:00:00.000+08:00",
+    "timelinePath": [{ "point": "-31.9510000°, 115.8610000°", "time": "2025-01-02T09:10:00.000+08:00" }, { "point": "-31.9520000°, 115.8620000°", "time": "2025-01-02T09:20:00.000+08:00" }]
+  }],
+  "rawSignals": [{
+    "position": { "LatLng": "-31.9530000°, 115.8630000°", "accuracyMeters": 12, "altitudeMeters": 20.5, "source": "WIFI", "timestamp": "2025-01-02T09:25:00.000+08:00", "speedMetersPerSecond": 3.5 }
+  }, { "wifiScan": { "deliveryTime": "2025-01-02T09:25:00.000+08:00", "devicesRecords": [] } }],
+  "userLocationProfile": { "frequentPlaces": [{ "placeId": "PLACE_H", "placeLocation": "-31.9500000°, 115.8600000°", "label": "HOME" }, { "placeId": "PLACE_W", "placeLocation": "-31.9600000°, 115.8700000°", "label": "WORK" }] }
+}

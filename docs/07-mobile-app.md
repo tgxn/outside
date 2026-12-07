@@ -1,0 +1,268 @@
+# 07: Mobile app (Android)
+
+The app has two equal jobs:
+
+1. **Record location reliably.** This lives in our own Kotlin Expo module, **`outside-tracker`**, which keeps working when JS isn't running.
+2. **Be a map.** A map-first UI for your tracks, playback, places and notes. Notes and places can be created offline and sync later.
+
+Android only. See [ADR 0010](adr/0010-android-expo-native-tracker.md).
+
+## App structure (Expo Router tabs)
+
+| Tab                | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Map** (default)  | MapLibre map whose theme follows the phone's light/dark mode (each mode's theme is set in Settings; [12 Maps & themes](12-maps-and-themes.md)), the time picker and playback ([10](10-timeline-and-playback.md)), your live position, processed tracks, places, notes and overlays. Long-press creates a note or place at that point. A floating button creates a note at your current location. Shows every track you can read for the day (your devices, imports and tracks shared with you), each in its own colour, with buttons that jump to the previous/next day with data. Unsent local fixes continue the phone's own line in the same colour, faded, so today's track looks complete even offline |
+| **Notes & Places** | Searchable list. Create, edit and delete offline. Each item shows its sync state (synced, pending, conflict)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Tracking**       | Big start/stop, mode selector, last fix (time, accuracy, source), queue (unsent count, oldest unsent), last upload result, server reachability, and the **health checklist**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Settings**       | Server and pairing (this device and its track are shown; re-pair from here or by scanning a new code), device name, mode parameters, upload policy, theme, debug log viewer, **Export queue** (writes unsent and dead-letter fixes as NDJSON through the share sheet), about                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+### Health checklist (Tracking tab)
+
+Each row shows ✅ or ⚠️ with a button that fixes it:
+
+- Precise location permission
+- Background location ("Allow all the time")
+- Notification permission (Android 13+; the foreground service needs a visible notification)
+- Battery optimisation exemption (`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` intent)
+- Foreground service running (if tracking is on)
+- Location services enabled
+- Last fix age (⚠️ if older than the mode's interval × 3 while tracking)
+- Server reachable / last successful upload
+- Auth status (⚠️ `auth_blocked` → Re-pair)
+
+The same data goes to the server in `POST /device/heartbeat`, so the web **Devices** page can warn about it too.
+
+## `outside-tracker` native module
+
+An Expo Module in `apps/mobile/modules/outside-tracker`, written in Kotlin with the classic `Module`/`ModuleDefinition` API (still fully supported in SDK 58 alongside the new annotation-based "v2" API). It owns everything that must survive without the JS runtime.
+
+| File                                    | Role                                                                                                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TrackerService.kt`                     | Foreground service (`type=location`): FusedLocationProviderClient, modes, auto switching, live notification (no Stop action)                       |
+| `FixStore.kt`                           | `SQLiteOpenHelper` (WAL) holding `fixes`, `dead_letter`, `upload_log` and `event_log`                                                              |
+| `Upload.kt`                             | `UploadScheduler` (WorkManager constraints and debounce) and `UploadWorker` (probe, batches, dead-letter, auth-blocked, config refresh, heartbeat) |
+| `BootReceiver.kt`                       | Restarts tracking after a reboot or app update                                                                                                     |
+| `TrackerPrefs.kt` + `KeystoreCrypto.kt` | Settings, plus the device token encrypted with AES-256-GCM using a non-exportable Android Keystore key                                             |
+| `Platform.kt`                           | `HttpURLConnection` client; battery, network and permission checks                                                                                 |
+| `OutsideTrackerModule.kt`               | JS API and events                                                                                                                                  |
+
+Differences from the original design, to keep dependencies down:
+
+- **Plain `SQLiteOpenHelper` instead of Room.** No annotation processing.
+- **`HttpURLConnection` instead of OkHttp.** It honours the network security config, so user CAs and cleartext work.
+- **A small Keystore AES-GCM helper instead of EncryptedSharedPreferences**, which is deprecated.
+- **TOFU certificate pinning for self-signed servers is deferred.** Installing your internal CA on the phone covers HTTPS until then.
+
+```mermaid
+flowchart LR
+  FLP["FusedLocationProviderClient"] --> SVC["TrackerService<br/>(foreground, type=location)"]
+  SVC --> STORE[("FixStore<br/>SQLite, WAL")]
+  SVC --> SCHED["UploadScheduler"]
+  SCHED --> WM["WorkManager<br/>UploadWorker"]
+  WM --> STORE
+  WM --> HTTP["HttpURLConnection<br/>(network security config)"]
+  HTTP --> API["/api/v1/ingest/points"]
+  BOOT["BootReceiver<br/>BOOT_COMPLETED, MY_PACKAGE_REPLACED"] --> SVC
+  PREFS[("TrackerPrefs<br/>token AES-GCM via Keystore, config, enabled")] --> SVC
+  PREFS --> WM
+  JS["JS API + events"] <--> SVC
+  JS <--> STORE
+```
+
+### Tracking modes
+
+| Mode          | LocationRequest                                                        | Use                                                                                                                                                        |
+| ------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`         | none                                                                   | Service stopped                                                                                                                                            |
+| `significant` | `PRIORITY_BALANCED_POWER_ACCURACY`, interval 5 min, min distance 100 m | Low battery, everyday                                                                                                                                      |
+| `move`        | `PRIORITY_HIGH_ACCURACY`, interval 5–10 s, min distance 10 m           | Trips, walks, accurate tracks                                                                                                                              |
+| `auto`        | Switches between the two                                               | Starts in `significant`. Switches to `move` when a fix shows speed > 1.5 m/s or a jump of > 100 m. Drops back after N min (default 5) within a 50 m radius |
+
+The app labels the modes **Saver** (`significant`), **Auto** (`auto`) and **Precise** (`move`). All the numbers can be changed in `config.modes` (pushed from the server, see [Remote config](#remote-config)). Later, `auto` can use the Activity Recognition Transition API for cheaper motion detection ([15 Build order](15-build-order.md#ideas)).
+
+### FixStore (SQLite)
+
+```sql
+CREATE TABLE fixes (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts          INTEGER NOT NULL,      -- epoch ms of the fix
+  lat REAL NOT NULL, lon REAL NOT NULL,
+  acc REAL, alt REAL, vacc REAL, spd REAL, brg REAL,
+  src TEXT, batt INTEGER, chg INTEGER, net TEXT,
+  mode TEXT,
+  created_at  INTEGER NOT NULL,
+  uploaded_at INTEGER,               -- NULL = unsent
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  last_error  TEXT
+);
+CREATE INDEX fixes_unsent ON fixes(uploaded_at, ts);
+CREATE TABLE dead_letter (id INTEGER PRIMARY KEY, fix_json TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE upload_log  (id INTEGER PRIMARY KEY, started_at INTEGER, finished_at INTEGER, count INTEGER, http_status INTEGER, result TEXT);
+CREATE TABLE event_log   (id INTEGER PRIMARY KEY, ts INTEGER, level TEXT, tag TEXT, msg TEXT);  -- ring buffer, 5000 rows
+```
+
+Rules:
+
+1. **Every fix is inserted before anything else happens**, inside the location callback, with WAL mode on.
+2. Rows with `uploaded_at IS NULL` are **never deleted**.
+3. Sent rows are pruned after `config.retainSentDays` (default 30). Until then they're used for the local map.
+4. Rejected rows move to `dead_letter` with the server's reason. They're never discarded, can be exported, and can be manually retried from Settings.
+
+### Upload
+
+Triggers:
+
+- after each new fix, debounced by `config.upload.minIntervalS` (default 60 s);
+- when the network comes back;
+- when the app comes to the foreground;
+- the periodic WorkManager job (every 15 min, the minimum);
+- **Flush now** in the app.
+
+All triggers enqueue a single unique `UploadWorker` (`ExistingWorkPolicy.KEEP`), constrained to `NetworkType.CONNECTED`, plus `UNMETERED` if the upload policy is `wifi`, or charging if it's `charging`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Probe: trigger
+  Probe --> Idle: policy not met
+  Probe --> Backoff: GET /health fails (not on home network / VPN)
+  Probe --> Sending: reachable
+  Sending --> Sending: 2xx → mark batch sent, more unsent
+  Sending --> Idle: 2xx and queue empty
+  Sending --> DeadLetter: 2xx with rejected[] → move those rows
+  DeadLetter --> Sending
+  Sending --> Shrink: 413
+  Shrink --> Sending: halve batch size
+  Sending --> AuthBlocked: 401 / 403
+  Sending --> Backoff: network error / 5xx / timeout
+  Backoff --> Idle: wait (30 s doubling to 30 min)
+  AuthBlocked --> Idle: re-paired
+```
+
+- Batches hold up to `config.upload.batchSize` (default 500) of the **oldest unsent** fixes. Batches carry no track: the server files them under the device's own track.
+- If the response contains a new `configRev`, the worker fetches `GET /device/config` and applies it.
+- In `AuthBlocked` tracking continues and fixes keep queueing. Only uploading pauses.
+
+Upload policies (`config.upload.policy`):
+
+| Policy           | Behaviour                                 |
+| ---------------- | ----------------------------------------- |
+| `auto` (default) | Any network, at most every `minIntervalS` |
+| `interval`       | Every N minutes                           |
+| `wifi`           | Unmetered networks only                   |
+| `charging`       | Only while charging                       |
+| `manual`         | Only on Flush now                         |
+
+### Restart and survival
+
+- **Boot:** `BootReceiver` handles `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`, and restarts the service if `enabled` was true. Starting a location foreground service from the background needs `ACCESS_BACKGROUND_LOCATION` to be granted. **Verify** this against the target Android version (14/15 rules on starting foreground services in the background).
+- **Process death:** the service is `START_STICKY`. Its notification shows the activity, the last fix's coordinates and altitude, and the pending count, and has no Stop action: recording is stopped in the app.
+- **Doze and OEM battery killers:** the battery optimisation exemption and the health checklist cover these. The reliability test plan includes Doze.
+
+### Remote config
+
+`devices.config` (edited on the web Devices page) has this shape:
+
+```json
+{
+  "mode": "auto",
+  "modes": {
+    "significant": { "intervalS": 300, "minDistanceM": 100 },
+    "move": { "intervalS": 5, "minDistanceM": 10 },
+    "auto": { "moveSpeedMps": 1.5, "stillMinutes": 5, "stillRadiusM": 50 }
+  },
+  "upload": { "policy": "auto", "minIntervalS": 60, "batchSize": 500 },
+  "retainSentDays": 30,
+  "heartbeatMinutes": 30
+}
+```
+
+The phone saves changes made in its own Settings (mode, upload policy) with `PATCH /device/config`, using its device token. That bumps `configRev`. The web saves with `PATCH /devices/:id`. Whichever copy has the higher `configRev` wins: the uploader pulls `GET /device/config` whenever an ingest response reports a newer rev.
+
+### JS API (`modules/outside-tracker/index.ts`)
+
+```ts
+start(): Promise<TrackerStatus>; stop(): Promise<TrackerStatus>;
+setMode(mode: "off" | "significant" | "move" | "auto"): Promise<TrackerStatus>;
+getStatus(): Promise<TrackerStatus>;   // paired, enabled, running, mode, authBlocked, lastFix, lastUpload, queue, permissions, config
+getQueueStats(): Promise<{ unsent; deadLetter; oldestUnsentTs; total }>;
+getFixes(from: number, to: number, limit: number): Promise<StoredFix[]>; // local history for the map (+ uploaded flag)
+flushNow(): Promise<boolean>;          // also clears auth_blocked for one retry
+retryDeadLetter(): Promise<number>;    // move rejected fixes back into the queue
+exportQueue(): Promise<string>;        // file:// URI of NDJSON (unsent + dead letter) for the share sheet
+setCredentials(server, token, deviceId, trackId): Promise<boolean>;
+clearCredentials(): Promise<boolean>;  // unpair; queued fixes are kept
+getCredentials(): Promise<{ server; token; deviceId; trackId } | null>;
+setConfig(configJson: string, rev: number): Promise<TrackerStatus>;
+getEvents(limit), getUploads(limit);   // debug log, upload history
+openBatteryOptimizationSettings(), openAppSettings(), openLocationSettings();
+// events
+addListener("onFix" | "onStatus" | "onUpload", cb);
+```
+
+## JS app data (expo-sqlite)
+
+A separate database from FixStore:
+
+- **Mirror tables** `notes` and `places`. Same fields as the server, plus `sync_state` (`synced` \| `pending` \| `conflict`) and `sync_error`. Tags and tag groups are stored as they arrive in `synced_misc` until the app has UI for them.
+- **`outbox`** (`seq`, `entity`, `entity_id`, `op`, `updated_at`, `payload`). Only the newest change per entity is kept, since each change is a full row and the last write wins.
+- **`meta`** (`sync_cursor`, `last_sync_at`, `map_theme_light`, `map_theme_dark`).
+- **`lines_cache`** (later, with step 5): cached `/lines` and `/days` responses so playback and history work offline.
+
+Code: `src/db.ts` (schema), `src/content.ts` (local CRUD + outbox), `src/sync.ts` (engine).
+
+The sync engine runs on app foreground, NetInfo reconnect, after a local edit (debounced) and on manual pull-to-refresh:
+
+1. Push the outbox (`POST /sync`). `applied` deletes the outbox row. `stale` overwrites the local row with the server's copy and shows a short "updated elsewhere" toast. `rejected` marks the item `conflict` for the user to fix.
+2. Pull (`GET /sync?since=cursor`) until `hasMore` is false.
+
+## Permissions (module manifest + config plugin `plugins/withOutsideAndroid.js`)
+
+- `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `ACCESS_BACKGROUND_LOCATION`
+- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`
+- `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`
+- `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
+- `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` (QR)
+
+The permissions, the service and the boot receiver are declared in the module's own `AndroidManifest.xml` and merged at build time. The config plugin adds `network_security_config.xml`, which trusts user CAs ([05](05-auth-and-permissions.md#tls-private-ca-and-self-signed-endpoints)) and **permits cleartext HTTP**, so a LAN test server works. The app warns when the paired server is `http://`. Expo Router provides the `outside://` scheme for pairing links. Expo's default storage permissions are blocked in `app.config.ts`.
+
+Runtime permission flow: fine location → (explain) background location (opens settings) → notifications → battery exemption. Each step can be retried from the health checklist.
+
+## Builds (EAS)
+
+Step-by-step instructions (setup, installing on a phone, dev client, checking a native change) are in [apps/mobile/README.md](../apps/mobile/README.md). This section records the design.
+
+`apps/mobile/eas.json`:
+
+```json
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "development": { "developmentClient": true, "distribution": "internal", "android": { "buildType": "apk" } },
+    "preview": { "distribution": "internal", "android": { "buildType": "apk" } },
+    "production": { "android": { "buildType": "apk" } }
+  }
+}
+```
+
+- **EAS project:** `@tgxn/outside` (project ID in `app.config.ts`). App ID `net.tgxn.outside`. Version codes are managed remotely and auto-incremented.
+- `yarn workspace @outside/mobile build:preview` (= `eas build -p android --profile preview`) builds an installable release APK. Install it from the EAS link or QR code; this also works for a partner's phone. **Always install EAS-signed builds**, so updates keep the same signing key; an APK signed differently would need an uninstall, which wipes the phone's queue.
+- `yarn workspace @outside/mobile build:dev` builds the dev client for live JS reloading (`yarn workspace @outside/mobile start`).
+- **No local builds.** Everything is built by EAS, so no JDK or Android SDK is needed. A native change is checked by installing its preview build (on a spare phone first when possible).
+- **R8:** preview builds are minified release builds; dev client builds aren't, so they can't catch R8 stripping something that's only reached by reflection. Keep rules for the tracker and its dependencies are in `modules/outside-tracker/android/proguard-rules.pro`, applied as consumer rules. One rule is there because WorkManager's Room 2.6 rules don't keep `WorkDatabase_Impl()` under R8 full mode, which made the app crash on launch.
+
+## Reliability test plan
+
+Run these before trusting the app over OwnTracks, and again after any tracker change. Setup steps and a results table: [notes/phone-testing.md](notes/phone-testing.md).
+
+| #   | Scenario                                             | Pass criteria                                                                                                    |
+| --- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 1   | Airplane mode for 2 h while moving, then back online | Every fix from the period is uploaded and the server count matches the local count                               |
+| 2   | Server stopped for 24 h                              | Queue grows, nothing is dropped, everything uploads in order when the server returns, duplicates = 0 or harmless |
+| 3   | Kill the app from recents while tracking             | The service keeps running (notification visible), no gaps                                                        |
+| 4   | Reboot the phone                                     | Tracking resumes after boot without opening the app                                                              |
+| 5   | Doze: screen off and stationary overnight, then walk | Fixes resume within one interval of moving                                                                       |
+| 6   | Off-VPN all day                                      | Probe fails quietly, queue holds, uploads on reconnect                                                           |
+| 7   | Revoke the device token on the web                   | `auth_blocked` shown, queue keeps growing, re-pair uploads everything                                            |
+| 8   | Seven days side-by-side with OwnTracks               | Outside's point coverage is at least OwnTracks', no unexplained gaps over 15 min while moving                    |
+| 9   | Battery                                              | Under 5%/day in `auto` on a typical day (compare with OwnTracks)                                                 |

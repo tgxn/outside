@@ -1,0 +1,23 @@
+{
+  "timelineObjects": [{
+    "placeVisit": {
+      "location": { "latitudeE7": -338788000, "longitudeE7": 1512193000, "placeId": "PLACE_B", "semanticType": "TYPE_HOME", "address": "2 Home Rd" },
+      "duration": { "startTimestamp": "2021-04-01T00:00:00Z", "endTimestamp": "2021-04-01T08:00:00Z" }
+    }
+  }, {
+    "activitySegment": {
+      "startLocation": { "latitudeE7": -338788000, "longitudeE7": 1512193000 },
+      "endLocation": { "latitudeE7": -338688000, "longitudeE7": 1512093000 },
+      "duration": { "startTimestamp": "2021-04-01T08:00:00Z", "endTimestamp": "2021-04-01T08:30:00Z" },
+      "activityType": "IN_PASSENGER_VEHICLE",
+      "activities": [{ "activityType": "IN_PASSENGER_VEHICLE", "probability": 95 }]
+    }
+  }, {
+    "placeVisit": {
+      "location": { "latitudeE7": -338688000, "longitudeE7": 1512093000, "placeId": "PLACE_A", "name": "Test Cafe", "sourceInfo": { "deviceTag": 111111111 } },
+      "duration": { "startTimestamp": "2021-04-01T09:00:00Z", "endTimestamp": "2021-04-01T09:30:00Z" }
+    }
+  }, {
+    "placeVisit": { "location": { "placeId": "NO_COORDS" }, "duration": { "startTimestamp": "2021-04-02T00:00:00Z", "endTimestamp": "2021-04-02T01:00:00Z" } }
+  }]
+}

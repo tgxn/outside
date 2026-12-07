@@ -1,0 +1,4 @@
+timestamp,latitude,longitude,accuracy,altitude,speed
+1722470400,-31.95,115.86,5,10,1.5
+2024-08-01T00:01:00Z,-31.951,115.861,,,
+not-a-time,-31.952,115.862,,,

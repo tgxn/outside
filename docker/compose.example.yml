@@ -1,0 +1,55 @@
+# Production example: the app, Postgres + PostGIS and Redis (docs/14-deployment.md).
+#
+#   cd docker
+#   cp compose.example.yml compose.yml
+#   # create .env: POSTGRES_PASSWORD (openssl rand -hex 24), APP_SECRET (openssl rand -base64 32), PUBLIC_URL
+#   docker compose up -d --build
+#
+# Behind Traefik? Also copy compose.override.example.yml to compose.override.yml.
+
+services:
+  outside:
+    build:
+      context: ..
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://outside:${POSTGRES_PASSWORD}@postgres:5432/outside
+      REDIS_URL: redis://redis:6379
+      # The URL phones use to reach the server (it goes into pairing QR codes).
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      APP_SECRET: ${APP_SECRET}
+      ROLE: all
+      TRUST_PROXY: "false"
+      LOG_LEVEL: info
+    volumes:
+      - ./data:/data
+
+  postgres:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: outside
+      POSTGRES_USER: outside
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./postgres:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outside -d outside"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - ./redis:/data

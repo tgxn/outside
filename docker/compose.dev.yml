@@ -1,0 +1,38 @@
+# Local development: Postgres + PostGIS and Redis only.
+# Non-default host ports so they don't clash with other local stacks.
+#   Postgres: localhost:55432  (db "outside", plus "outside_test" for tests)
+#   Redis:    localhost:56379
+name: outside-dev
+
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: outside
+      POSTGRES_USER: outside
+      POSTGRES_PASSWORD: outside
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./dev-init:/docker-entrypoint-initdb.d:ro
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outside -d outside"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:

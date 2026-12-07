@@ -1,0 +1,26 @@
+{
+  "timelineObjects": [{
+    "placeVisit": {
+      "location": {
+        "latitudeE7": -338688000, "longitudeE7": 1512093000,
+        "placeId": "PLACE_A", "address": "1 Test St\nSydney NSW", "name": "Test Cafe",
+        "semanticType": "TYPE_SEARCHED_ADDRESS", "sourceInfo": { "deviceTag": 111111111 }
+      },
+      "duration": { "startTimestamp": "2021-03-01T00:00:00Z", "endTimestamp": "2021-03-01T01:00:00Z" },
+      "placeConfidence": "HIGH_CONFIDENCE", "visitConfidence": 90,
+      "childVisits": [{ "location": { "name": "Inner shop", "placeId": "PLACE_C" } }]
+    }
+  }, {
+    "activitySegment": {
+      "startLocation": { "latitudeE7": -338688000, "longitudeE7": 1512093000, "sourceInfo": { "deviceTag": 111111111 } },
+      "endLocation": { "latitudeE7": -338788000, "longitudeE7": 1512193000, "sourceInfo": { "deviceTag": 111111111 } },
+      "duration": { "startTimestamp": "2021-03-01T01:00:00Z", "endTimestamp": "2021-03-01T01:20:00Z" },
+      "distance": 1500,
+      "confidence": "HIGH",
+      "activities": [{ "activityType": "WALKING", "probability": 20.5 }, { "activityType": "IN_TRAIN", "probability": 75.1 }],
+      "waypointPath": { "waypoints": [{ "latE7": -338700000, "lngE7": 1512100000 }], "distanceMeters": 1490, "travelMode": "WALK" },
+      "simplifiedRawPath": { "points": [{ "latE7": -338750000, "lngE7": 1512150000, "accuracyMeters": 10, "timestamp": "2021-03-01T01:10:00Z" }] },
+      "transitPath": { "name": "T1", "hexRgbColor": "F99D1C", "transitStops": [{ "name": "A" }, { "name": "B" }] }
+    }
+  }]
+}

@@ -1,0 +1,5 @@
+2024-01-01T00:00:00Z	*                 	{"_type":"location","tst":1704067200,"lat":-31.95,"lon":115.86,"acc":12,"alt":20,"vac":3,"vel":36,"cog":90,"batt":80,"bs":2,"conn":"w","t":"u","m":2,"SSID":"home","tid":"ap"}
+2024-01-01T00:01:00Z	lwt	{"_type":"lwt","tst":1704067260}
+2024-01-01T00:02:00Z	*	{"_type":"location","tst":1704067320,"lat":-31.951,"lon":115.861,"vel":-1,"bs":1,"conn":"m"}
+not json
+2024-01-01T00:03:00Z	*	{broken

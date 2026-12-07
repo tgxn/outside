@@ -1,0 +1,52 @@
+{
+  "locations": [{
+    "latitudeE7": 100000000,
+    "longitudeE7": 200000000,
+    "accuracy": 3875,
+    "source": "network",
+    "timestamp": "2009-12-17T10:00:46.948Z"
+  }, {
+    "latitudeE7": -338688000,
+    "longitudeE7": 1512093000,
+    "accuracy": 12,
+    "altitude": 40,
+    "verticalAccuracy": 3,
+    "velocity": 2,
+    "heading": 90,
+    "source": "GPS",
+    "deviceTag": 111111111,
+    "platformType": "ANDROID",
+    "formFactor": "PHONE",
+    "batteryCharging": true,
+    "activity": [{
+      "timestamp": "2021-03-01T00:00:01Z",
+      "activity": [{ "type": "STILL", "confidence": 20 }, { "type": "ON_FOOT", "confidence": 75 }]
+    }],
+    "locationMetadata": [{ "wifiScan": { "accessPoints": [{ "mac": "1", "strength": -50 }] } }],
+    "timestamp": "2021-03-01T00:00:00.000Z"
+  }, {
+    "latitudeE7": -338690000,
+    "longitudeE7": 1512095000,
+    "accuracy": 20,
+    "heading": -1,
+    "source": "VISIT_ARRIVAL",
+    "deviceTag": 111111111,
+    "timestamp": "2021-03-01T00:01:00.000Z"
+  }, {
+    "latitudeE7": -338690000,
+    "longitudeE7": 1512095000,
+    "source": "WIFI",
+    "deviceTag": -222222222,
+    "timestampMs": "1614556860000"
+  }, {
+    "latitudeE7": 4294967295,
+    "longitudeE7": 1512095000,
+    "source": "CELL",
+    "deviceTag": -222222222,
+    "timestamp": "2021-03-01T00:02:00.000Z"
+  }, {
+    "longitudeE7": 1512095000,
+    "deviceTag": -222222222,
+    "timestamp": "2021-03-01T00:03:00.000Z"
+  }]
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx creator="Garmin Connect" version="1.1" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+  <metadata><name>Morning Run</name></metadata>
+  <wpt lat="-31.9500" lon="115.8600"><ele>10</ele><name>Start</name><desc>Car park</desc></wpt>
+  <rte><name>Planned</name><rtept lat="-31.95" lon="115.86"/><rtept lat="-31.96" lon="115.87"/></rte>
+  <trk>
+    <name>Morning Run</name><type>running</type>
+    <trkseg>
+      <trkpt lat="-31.9500" lon="115.8600"><ele>10</ele><time>2024-05-01T00:00:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>120</gpxtpx:hr><gpxtpx:cad>80</gpxtpx:cad><gpxtpx:atemp>18</gpxtpx:atemp></gpxtpx:TrackPointExtension><power>200</power></extensions></trkpt>
+      <trkpt lat="-31.9510" lon="115.8610"><ele>14</ele><time>2024-05-01T00:01:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>140</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+      <trkpt lat="-31.9520" lon="115.8620"><ele>12</ele><time>2024-05-01T00:02:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+  <trk><name>Untimed sketch</name><trkseg><trkpt lat="-31.90" lon="115.80"/><trkpt lat="-31.91" lon="115.81"/></trkseg></trk>
+</gpx>

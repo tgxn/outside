@@ -1,0 +1,35 @@
+# Traefik ingress for compose.example.yml (docs/14-deployment.md).
+#
+#   cp compose.override.example.yml compose.override.yml
+#
+# Docker Compose merges compose.override.yml into compose.yml automatically. Replace the host,
+# entrypoints, middleware and cert resolver below with your Traefik's, and set PUBLIC_URL in .env to
+# the same host (e.g. https://outside.example.int). Needs Compose 2.24+ (!reset).
+
+networks:
+  traefik-net:
+    external: true
+  # Optional: the network your MQTT broker runs on, for the Home Assistant push.
+  # mqtt-net:
+  #   external: true
+
+services:
+  outside:
+    ports: !reset [] # Traefik fronts the app, so port 3000 isn't published
+    networks: [default, traefik-net] # add mqtt-net here if you use it
+    environment:
+      TRUST_PROXY: "true"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-net"
+      - "traefik.http.services.outside.loadbalancer.server.port=3000"
+
+      # http: redirect to https
+      - "traefik.http.routers.outside.rule=Host(`outside.example.int`)"
+      - "traefik.http.routers.outside.entrypoints=http"
+      - "traefik.http.routers.outside.middlewares=redirect_https@file"
+
+      # https
+      - "traefik.http.routers.outside_https.rule=Host(`outside.example.int`)"
+      - "traefik.http.routers.outside_https.entrypoints=https"
+      - "traefik.http.routers.outside_https.tls.certResolver=internal"

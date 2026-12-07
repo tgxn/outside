@@ -1,0 +1,625 @@
+import { Button } from "@mantine/core";
+import {
+  buildStyle,
+  livePointPaint,
+  themeInfo,
+  type ThemeId,
+  trackLinePaint,
+  trackPointPaint,
+} from "@outside/map-styles";
+import type { LivePosition, MapItemStyle, PointOut, SegmentOut, Track } from "@outside/shared";
+import { type CircleLayerSpecification, type LineLayerSpecification, setWorkerUrl } from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import Map, {
+  Layer,
+  type MapLayerMouseEvent,
+  type MapRef,
+  NavigationControl,
+  Popup,
+  ScaleControl,
+  Source,
+} from "react-map-gl/maplibre";
+import { boundsOf, liveFeatures, lineFeatures, pointFeatures } from "./geo";
+import { addMarkerImages, markerAnchor, markerImage } from "./markers";
+import { featureBounds, type Overlay } from "./overlays";
+import { modeInfo, modeLookup } from "./activity";
+import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
+import {
+  activityFeatures,
+  type ColorBy,
+  gradientColor,
+  gradientFeatures,
+  lineActivityFeatures,
+  lineElevationFeatures,
+  lineSpeedFeatures,
+  nearestPoint,
+  nearestVertex,
+  type Snap,
+  speedKmh,
+} from "./trackColor";
+import type { FeatureCollection } from "geojson";
+import { useMapConfig } from "./useMapConfig";
+
+// maplibre-gl 6 locates its worker with a dynamic `new URL(…, import.meta.url)` that bundlers can't
+// follow (it breaks under Vite's dep pre-bundling and in builds). Hand it a Vite-managed URL instead.
+setWorkerUrl(maplibreWorkerUrl);
+
+export interface TrackData {
+  track: Track;
+  points: PointOut[];
+  /** Visits & trips (imported and found), for activity colouring. */
+  segments?: SegmentOut[];
+  /** The map item's style (line width, opacity). */
+  style?: MapItemStyle | null;
+}
+
+/** Track line paint with an item's width/opacity applied. */
+function styledLine(color: string, style?: MapItemStyle | null): LinePaint {
+  const base = trackLinePaint(color) as unknown as LinePaint;
+  return {
+    ...base,
+    ...(style?.width ? { "line-width": style.width } : {}),
+    ...(style?.opacity !== undefined ? { "line-opacity": style.opacity } : {}),
+  };
+}
+
+interface Props {
+  theme: ThemeId;
+  data: TrackData[];
+  live: LivePosition[];
+  timezone: string;
+  /** Changes when the user picks a new day/selection: triggers fit-to-data once data arrives. */
+  fitKey: string;
+  /** Layers, places and visits/trips from the selected map's items, drawn beneath the tracks. */
+  overlays?: Overlay[];
+  /** Long ranges: each track's day lines (no individual points). */
+  lines?: { track: Track; data: FeatureCollection; style?: MapItemStyle | null; segments?: SegmentOut[] }[];
+  /** Fly to these bounds whenever `key` changes (e.g. a visit picked from the list). */
+  focus?: { key: number; bounds: [number, number, number, number] } | null;
+  /** Track colouring: each track's own colour, or a gradient by speed or elevation. */
+  colorBy?: ColorBy;
+  /** Elevation range for the gradient (from the shown points). */
+  elevation?: [number, number] | null;
+  /** Extra actions in a place's popup (lists, edit, delete). `close` closes the popup. */
+  placeActions?: (place: { props: Record<string, unknown>; lon: number; lat: number; close: () => void }) => ReactNode;
+  /** When set, right-clicking the map offers "Add place here". */
+  onAddPlace?: (at: { lat: number; lon: number }) => void;
+  /** Open a feature's popup (e.g. a place picked from a sidebar) whenever `key` changes. */
+  open?: { key: number; lon: number; lat: number; props: Record<string, unknown> } | null;
+}
+
+type LinePaint = NonNullable<LineLayerSpecification["paint"]>;
+type CirclePaint = NonNullable<CircleLayerSpecification["paint"]>;
+
+/** A non-track feature under the cursor: an overlay (place, visit, trip, layer) or a live dot. */
+type HoverFeature = {
+  key: string;
+  lon: number;
+  lat: number;
+  props: Record<string, unknown>;
+  live: boolean;
+  /** Areas only change the cursor: a card pinned where you entered a big polygon just gets in the way. */
+  card: boolean;
+  trackName?: string;
+};
+
+type Picked =
+  | { kind: "point"; snap: Snap }
+  | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown>; trackName?: string };
+
+/** Wide, invisible lines over each track, so hovering doesn't need pixel-perfect aim at a thin line. */
+const HIT_PAINT: LinePaint = { "line-color": "#000", "line-width": 18, "line-opacity": 0 };
+
+const LINE_TYPES = [
+  "match",
+  ["geometry-type"],
+  ["LineString", "MultiLineString", "Polygon", "MultiPolygon"],
+  true,
+  false,
+];
+const POLY_TYPES = ["match", ["geometry-type"], ["Polygon", "MultiPolygon"], true, false];
+const POINT_TYPES = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
+
+export function MapView({
+  theme,
+  data,
+  live,
+  timezone,
+  fitKey,
+  overlays = [],
+  lines = [],
+  focus,
+  colorBy = "track",
+  elevation = null,
+  placeActions,
+  onAddPlace,
+  open,
+}: Props) {
+  const mapConfig = useMapConfig();
+  const mapRef = useRef<MapRef>(null);
+  const fittedKey = useRef<string | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  // Right-click spot, offering "Add place here".
+  const [menuAt, setMenuAt] = useState<{ lon: number; lat: number } | null>(null);
+  // Overlays mount only once the marker images exist, so symbol layers never ask for a missing image.
+  const [markersReady, setMarkersReady] = useState(false);
+  const style = useMemo(() => buildStyle(theme, mapConfig), [theme, mapConfig]);
+  const palette = themeInfo(theme).palette;
+  const colorOf = (id: string) => data.find((d) => d.track.id === id)?.track.color ?? "#868e96";
+  const trackById = (id: string) =>
+    (data.find((d) => d.track.id === id) ?? lines.find((l) => l.track.id === id))?.track;
+  const [hover, setHover] = useState<Snap | null>(null);
+  const [hoverFeature, setHoverFeature] = useState<HoverFeature | null>(null);
+
+  // GeoJSON is rebuilt only when the data changes, not on every hover re-render.
+  const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const modeColor = (m: string) => modeInfo(m).color;
+  const trackSources = useMemo(
+    () =>
+      data.map((d) => {
+        const modeAt = d.segments ? modeLookup(d.segments) : null;
+        return {
+          ...d,
+          modeAt,
+          pts: pointFeatures(d.track.id, d.points),
+          line: lineFeatures(d.points),
+          grad:
+            colorBy === "track"
+              ? null
+              : colorBy === "activity"
+                ? modeAt && activityFeatures(d.points, modeAt, modeColor)
+                : gradientFeatures(d.points, colorBy),
+        };
+      }),
+    [data, colorBy],
+  );
+  const rangeSources = useMemo(
+    () =>
+      lines.map((l) => {
+        const modeAt = l.segments ? modeLookup(l.segments) : null;
+        return {
+          ...l,
+          modeAt,
+          grad:
+            colorBy === "speed"
+              ? lineSpeedFeatures(l.data)
+              : colorBy === "elevation"
+                ? lineElevationFeatures(l.data)
+                : colorBy === "activity" && modeAt
+                  ? lineActivityFeatures(l.data, modeAt, modeColor)
+                  : null,
+        };
+      }),
+    [lines, colorBy],
+  );
+  const gradPaint = (by: ColorBy): LinePaint => ({
+    "line-color": (by === "activity"
+      ? ["get", "color"]
+      : gradientColor(by === "elevation" ? "elevation" : "speed", elevation)) as never,
+    "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.5, 12, 2.5, 18, 4],
+    "line-opacity": 1,
+  });
+
+  // Fit once per (day, selection): to the day's points, or to the overlays when there are none.
+  useEffect(() => {
+    if (fittedKey.current === fitKey) return;
+    const b =
+      boundsOf(data.map((d) => d.points)) ??
+      featureBounds(lines.map((l) => l.data)) ??
+      featureBounds(overlays.map((o) => o.data));
+    if (!b || !mapRef.current) return;
+    fittedKey.current = fitKey;
+    // Nothing sits over the map any more (panels and the timeline bar are beside and below it).
+    const wide = mapRef.current.getContainer().clientWidth > 900;
+    const padding = wide ? 60 : 40;
+    mapRef.current.fitBounds(b, { padding, maxZoom: 16, duration: 600 });
+  }, [data, lines, overlays, fitKey]);
+
+  useEffect(() => {
+    if (open) setPicked({ kind: "overlay", lon: open.lon, lat: open.lat, props: open.props });
+  }, [open]);
+
+  useEffect(() => {
+    if (!focus || !mapRef.current) return;
+    const wide = mapRef.current.getContainer().clientWidth > 900;
+    const padding = wide ? 80 : 60;
+    mapRef.current.fitBounds(focus.bounds, { padding, maxZoom: 16, duration: 700 });
+  }, [focus]);
+
+  const interactiveIds = [
+    "live",
+    ...data.map((d) => `hit-${d.track.id}`),
+    ...lines.map((l) => `range-hit-${l.track.id}`),
+    ...overlays.flatMap((o) => [`ov-pt-${o.id}`, `ov-line-${o.id}`, `ov-fill-${o.id}`]),
+  ];
+
+  /** Snap the cursor to the nearest point of the track it's over (or null when it's over none). */
+  function snapAt(e: MapLayerMouseEvent): Snap | null {
+    const f = e.features?.find((x) => x.layer.id.startsWith("hit-") || x.layer.id.startsWith("range-hit-"));
+    if (!f) return null;
+    const trackId = f.layer.id.replace(/^(range-)?hit-/, "");
+    const { lng, lat } = e.lngLat;
+    const td = trackSources.find((d) => d.track.id === trackId);
+    if (td && td.points.length) {
+      const i = nearestPoint(td.points, lng, lat);
+      const p = td.points[i]!;
+      return {
+        trackId,
+        lon: p.lon,
+        lat: p.lat,
+        ts: p.ts,
+        point: p,
+        speed: speedKmh(td.points, i),
+        mode: td.modeAt?.(p.ts),
+        alt: p.alt,
+      };
+    }
+    const ld = rangeSources.find((l) => l.track.id === trackId);
+    const v = ld ? nearestVertex(ld.data, lng, lat) : null;
+    return v
+      ? {
+          trackId,
+          lon: v.lon,
+          lat: v.lat,
+          ts: v.ts,
+          point: null,
+          speed: v.speed,
+          mode: ld?.modeAt?.(v.ts),
+          alt: v.alt,
+        }
+      : null;
+  }
+
+  /** Overlays the visits layer belongs to carry their track's name (`visits-<trackId>`). */
+  const overlayTrackName = (layerId: string) => {
+    const overlay = overlays.find((o) => layerId.endsWith(o.id));
+    return overlay?.id.startsWith("visits-") ? trackById(overlay.id.slice(7))?.name : undefined;
+  };
+
+  /** The overlay or live dot under the cursor (tracks are handled by snapAt). */
+  function featureAt(e: MapLayerMouseEvent): HoverFeature | null {
+    const f = e.features?.find((x) => !x.layer.id.startsWith("hit-") && !x.layer.id.startsWith("range-hit-"));
+    if (!f) return null;
+    const props = { ...(f.properties ?? {}) };
+    const g = f.geometry;
+    const isPoint = g.type === "Point";
+    // Points anchor on themselves; lines and areas where the cursor entered them (kept while it stays).
+    const [lon, lat] = g.type === "Point" ? (g.coordinates as [number, number]) : [e.lngLat.lng, e.lngLat.lat];
+    const key = `${f.layer.id}:${isPoint ? `${lon},${lat}` : JSON.stringify(props)}`;
+    if (key === hoverFeature?.key) return hoverFeature;
+    return {
+      key,
+      lon,
+      lat,
+      props,
+      live: f.layer.id === "live",
+      card: !f.layer.id.startsWith("ov-fill-"),
+      trackName: overlayTrackName(f.layer.id),
+    };
+  }
+
+  function onMouseMove(e: MapLayerMouseEvent) {
+    const snap = snapAt(e);
+    if (snap?.ts !== hover?.ts || snap?.trackId !== hover?.trackId) setHover(snap);
+    const feature = snap ? null : featureAt(e);
+    if (feature !== hoverFeature) setHoverFeature(feature);
+  }
+
+  function onClick(e: MapLayerMouseEvent) {
+    const snap = snapAt(e);
+    if (snap) {
+      setHover(null);
+      return setPicked({ kind: "point", snap });
+    }
+    const f = e.features?.[0];
+    // Live dots have nothing more to show than their hover card.
+    if (!f || f.layer.id === "live") return setPicked(null);
+    setHoverFeature(null);
+    const props = { ...(f.properties ?? {}) };
+    const trackName = overlayTrackName(f.layer.id);
+    if (f.geometry.type === "Point") {
+      const [lon, lat] = f.geometry.coordinates as [number, number];
+      setPicked({ kind: "overlay", lon, lat, props, trackName });
+    } else setPicked({ kind: "overlay", lon: e.lngLat.lng, lat: e.lngLat.lat, props, trackName });
+  }
+
+  return (
+    <Map
+      ref={mapRef}
+      mapStyle={style}
+      initialViewState={{ longitude: 134, latitude: -26, zoom: 3 }}
+      style={{ width: "100%", height: "100%" }}
+      interactiveLayerIds={interactiveIds}
+      onClick={onClick}
+      onMouseMove={onMouseMove}
+      onMouseLeave={() => {
+        setHover(null);
+        setHoverFeature(null);
+      }}
+      onContextMenu={(e) => {
+        if (!onAddPlace) return;
+        e.originalEvent.preventDefault();
+        setPicked(null);
+        setMenuAt({ lon: e.lngLat.lng, lat: e.lngLat.lat });
+      }}
+      onLoad={(e) => {
+        // Marker images: add now, and again whenever a theme change drops them from the style.
+        addMarkerImages(e.target);
+        e.target.on("styleimagemissing", () => addMarkerImages(e.target));
+        setMarkersReady(true);
+        // Dev-only handle for debugging / headless checks (window.__outsideMap).
+        if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__outsideMap = e.target;
+      }}
+      cursor={hover || hoverFeature ? "pointer" : undefined}>
+      <NavigationControl position="top-right" />
+      <ScaleControl position="bottom-right" />
+
+      <Source id="src-live" type="geojson" data={liveData}>
+        <Layer
+          id="live"
+          type="circle"
+          paint={{ ...(livePointPaint("#000", palette) as unknown as CirclePaint), "circle-color": ["get", "color"] }}
+        />
+      </Source>
+
+      {/* Overlays sit beneath the tracks: they mount (and are inserted before "live") first. */}
+      {(markersReady ? overlays : []).map((o) => {
+        const color = ["coalesce", ["get", "color"], o.color];
+        const opacity = o.opacity ?? 1;
+        return (
+          <Source key={o.id} id={`src-ov-${o.id}`} type="geojson" data={o.data}>
+            <Layer
+              id={`ov-fill-${o.id}`}
+              beforeId="live"
+              type="fill"
+              filter={POLY_TYPES as never}
+              paint={{ "fill-color": color as never, "fill-opacity": 0.15 * opacity }}
+            />
+            <Layer
+              id={`ov-line-${o.id}`}
+              beforeId="live"
+              type="line"
+              filter={LINE_TYPES as never}
+              layout={{ "line-cap": "round", "line-join": "round" }}
+              paint={{
+                "line-color": color as never,
+                // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
+                "line-width": o.style?.width ?? (o.kind === "segments" ? 2 : 3),
+                "line-opacity": (o.kind === "segments" ? 0.95 : 0.85) * opacity,
+                ...(o.kind === "segments" ? { "line-dasharray": [0, 2] } : {}),
+              }}
+            />
+            {o.kind === "segments" ? (
+              <Layer
+                id={`ov-pt-${o.id}`}
+                beforeId="live"
+                type="circle"
+                filter={POINT_TYPES as never}
+                paint={{
+                  // Stays: a ring with a light centre, larger as you zoom in.
+                  "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7, 18, 10],
+                  "circle-color": "#ffffff",
+                  "circle-opacity": 0.85 * opacity,
+                  "circle-stroke-color": color as never,
+                  "circle-stroke-width": 2.5,
+                }}
+              />
+            ) : (
+              <Layer
+                id={`ov-pt-${o.id}`}
+                beforeId="live"
+                type="symbol"
+                filter={POINT_TYPES as never}
+                layout={{
+                  // The item's icon wins; otherwise the feature's own (e.g. a star for starred places), else a dot.
+                  "icon-image": (o.style?.icon
+                    ? markerImage(o.style.icon)
+                    : [
+                        "case",
+                        ["has", "icon"],
+                        ["concat", "outside-marker-", ["get", "icon"]],
+                        markerImage("dot"),
+                      ]) as never,
+                  "icon-size": 0.85 * (o.style?.size ?? 1),
+                  "icon-anchor": o.style?.icon ? markerAnchor(o.style.icon) : "center",
+                  "icon-allow-overlap": true,
+                  "icon-ignore-placement": true,
+                }}
+                paint={{
+                  "icon-color": color as never,
+                  "icon-opacity": opacity,
+                  "icon-halo-color": "#ffffff",
+                  "icon-halo-width": 1.2,
+                }}
+              />
+            )}
+            <Layer
+              id={`ov-label-${o.id}`}
+              beforeId="live"
+              type="symbol"
+              minzoom={12}
+              filter={POINT_TYPES as never}
+              layout={{
+                "text-field": ["get", "name"],
+                "text-font": ["Noto Sans Regular"],
+                "text-size": 12,
+                "text-offset": [0, 1.1],
+                "text-anchor": "top",
+                "text-optional": true,
+              }}
+              paint={{ "text-color": palette.labelText, "text-halo-color": palette.labelHalo, "text-halo-width": 1.5 }}
+            />
+          </Source>
+        );
+      })}
+
+      {rangeSources.map(({ track, data: fc, style, grad }) => (
+        <Fragment key={track.id}>
+          <Source id={`src-range-${track.id}`} type="geojson" data={fc}>
+            {!grad && (
+              <Layer
+                id={`range-line-${track.id}`}
+                beforeId="live"
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={styledLine(track.color, style)}
+              />
+            )}
+            <Layer id={`range-hit-${track.id}`} beforeId="live" type="line" paint={HIT_PAINT} />
+          </Source>
+          {grad && (
+            <Source id={`src-range-grad-${track.id}`} type="geojson" data={grad}>
+              <Layer
+                id={`range-grad-${track.id}`}
+                beforeId={`range-hit-${track.id}`}
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={gradPaint(colorBy)}
+              />
+            </Source>
+          )}
+        </Fragment>
+      ))}
+
+      {/* Layer order (bottom → top): overlays, range lines, per track [points, line], then live on top.
+          "live" mounts first; every other layer is then inserted before it. */}
+      {trackSources.map(({ track, style, pts, line, grad }) => (
+        <Fragment key={track.id}>
+          <Source id={`src-pts-${track.id}`} type="geojson" data={pts}>
+            <Layer
+              id={`pts-${track.id}`}
+              beforeId="live"
+              type="circle"
+              paint={trackPointPaint(track.color, palette) as unknown as CirclePaint}
+            />
+          </Source>
+          {grad && colorBy !== "track" && (
+            <Source id={`src-grad-${track.id}`} type="geojson" data={grad}>
+              <Layer
+                id={`grad-${track.id}`}
+                beforeId="live"
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={gradPaint(colorBy)}
+              />
+            </Source>
+          )}
+          <Source id={`src-line-${track.id}`} type="geojson" data={line}>
+            {!grad && (
+              <Layer
+                id={`line-${track.id}`}
+                beforeId="live"
+                type="line"
+                layout={{ "line-cap": "round", "line-join": "round" }}
+                paint={styledLine(track.color, style)}
+              />
+            )}
+            <Layer id={`hit-${track.id}`} beforeId="live" type="line" paint={HIT_PAINT} />
+          </Source>
+        </Fragment>
+      ))}
+
+      {/* The hover marker: snapped to the nearest point of the track under the cursor. */}
+      {hover && (
+        <Source
+          id="src-hover"
+          type="geojson"
+          data={{
+            type: "Feature",
+            properties: {},
+            geometry: { type: "Point", coordinates: [hover.lon, hover.lat] },
+          }}>
+          <Layer
+            id="hover"
+            type="circle"
+            paint={{
+              "circle-radius": 6,
+              "circle-color": "#ffffff",
+              "circle-stroke-color": trackById(hover.trackId)?.color ?? "#868e96",
+              "circle-stroke-width": 3,
+            }}
+          />
+        </Source>
+      )}
+      {hover && (!picked || picked.kind !== "point") && (
+        <Popup
+          longitude={hover.lon}
+          latitude={hover.lat}
+          closeButton={false}
+          closeOnClick={false}
+          offset={14}
+          className="hover-card"
+          maxWidth="260px">
+          <HoverCard snap={hover} track={trackById(hover.trackId)} tz={timezone} colorBy={colorBy} />
+        </Popup>
+      )}
+
+      {hoverFeature?.card &&
+        !(picked?.kind === "overlay" && picked.lon === hoverFeature.lon && picked.lat === hoverFeature.lat) && (
+          <Popup
+            longitude={hoverFeature.lon}
+            latitude={hoverFeature.lat}
+            closeButton={false}
+            closeOnClick={false}
+            offset={14}
+            className="hover-card"
+            maxWidth="260px">
+            {hoverFeature.live ? (
+              <LiveHoverCard
+                track={trackById(String(hoverFeature.props.trackId))}
+                ts={Number(hoverFeature.props.ts)}
+                tz={timezone}
+              />
+            ) : (
+              <OverlayHoverCard props={hoverFeature.props} tz={timezone} trackName={hoverFeature.trackName} />
+            )}
+          </Popup>
+        )}
+
+      {picked?.kind === "point" && (
+        <Popup
+          longitude={picked.snap.lon}
+          latitude={picked.snap.lat}
+          onClose={() => setPicked(null)}
+          closeOnClick={false}
+          maxWidth="340px">
+          <PointPopup snap={picked.snap} track={trackById(picked.snap.trackId)} tz={timezone} />
+        </Popup>
+      )}
+      {picked?.kind === "overlay" && (
+        <Popup
+          longitude={picked.lon}
+          latitude={picked.lat}
+          onClose={() => setPicked(null)}
+          closeOnClick={false}
+          maxWidth="340px">
+          <OverlayDetails props={picked.props} tz={timezone} trackName={picked.trackName} />
+          {placeActions &&
+            picked.props.kind === "place" &&
+            typeof picked.props.id === "string" &&
+            placeActions({ props: picked.props, lon: picked.lon, lat: picked.lat, close: () => setPicked(null) })}
+        </Popup>
+      )}
+      {menuAt && onAddPlace && (
+        <Popup
+          longitude={menuAt.lon}
+          latitude={menuAt.lat}
+          onClose={() => setMenuAt(null)}
+          closeOnClick={false}
+          closeButton={false}
+          offset={6}>
+          <Button
+            size="compact-sm"
+            variant="subtle"
+            onClick={() => {
+              onAddPlace({ lat: menuAt.lat, lon: menuAt.lon });
+              setMenuAt(null);
+            }}>
+            + Add place here
+          </Button>
+        </Popup>
+      )}
+    </Map>
+  );
+}
