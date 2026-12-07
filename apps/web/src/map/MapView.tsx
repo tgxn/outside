@@ -121,6 +121,9 @@ const ZOOM_SIZES: [number, number][] = [
   [11, 1],
 ];
 
+/** How close (screen pixels) a track's point must be to the cursor for the hover to snap to it. */
+const SNAP_PX = 24;
+
 /** Wide, invisible lines over each track, so hovering doesn't need pixel-perfect aim at a thin line. */
 const HIT_PAINT: LinePaint = { "line-color": "#000", "line-width": 18, "line-opacity": 0 };
 
@@ -253,10 +256,17 @@ export function MapView({
     if (!f) return null;
     const trackId = f.layer.id.replace(/^(range-)?hit-/, "");
     const { lng, lat } = e.lngLat;
+    // Only a point near the cursor: over a long jump between two fixes the nearest one can be far away,
+    // and leaping there reads as a glitch.
+    const near = (lon: number, lat: number) => {
+      const at = e.target.project([lon, lat]);
+      return Math.hypot(at.x - e.point.x, at.y - e.point.y) <= SNAP_PX;
+    };
     const td = trackSources.find((d) => d.track.id === trackId);
     if (td && td.points.length) {
       const i = nearestPoint(td.points, lng, lat);
       const p = td.points[i]!;
+      if (!near(p.lon, p.lat)) return null;
       return {
         trackId,
         lon: p.lon,
@@ -270,7 +280,7 @@ export function MapView({
     }
     const ld = rangeSources.find((l) => l.track.id === trackId);
     const v = ld ? nearestVertex(ld.data, lng, lat) : null;
-    return v
+    return v && near(v.lon, v.lat)
       ? {
           trackId,
           lon: v.lon,
