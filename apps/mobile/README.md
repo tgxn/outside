@@ -8,13 +8,15 @@ All commands are run from the **repo root** unless a step says otherwise.
 
 | I want to…                                | Use                                                                                  | Runs on                      |
 | ----------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------- |
+| Install a released version                | **Release APK** from [GitHub Releases](https://github.com/tgxn/outside/releases)     | Anyone's phone               |
 | Put the app on my phone and track with it | **Preview build** (EAS, in the cloud): [section 3](#3-install-the-app-on-your-phone) | Your phone                   |
 | Change screens/JS and see it instantly    | **Dev client** + Metro: [section 4](#4-day-to-day-js-development)                    | Emulator or a spare phone    |
 | Check a Kotlin or native-config change    | **Preview build**, then a quick check: [section 6](#6-checking-a-native-change)      | A spare phone, or your phone |
 
 Rules that matter:
 
-- **All builds go through EAS** (Expo's cloud). Nothing is compiled on your PC, so you don't need Java or the Android SDK. EAS also holds the signing key, so every build can update the last one in place.
+- **All builds go through EAS** (Expo's cloud, or `eas build --local` on a GitHub runner for releases). Nothing is compiled on your PC, so you don't need Java or the Android SDK. EAS also holds the signing key, so every build can update the last one in place, release APKs and preview builds alike.
+- **Releases** are built by GitHub Actions when a `v*` tag is pushed. The tag sets the version; in the repo it's `0.0.0-dev`, which is what preview builds show. See [docs/14-deployment.md](../../docs/14-deployment.md#releases).
 - **Never uninstall the app from the phone you track with.** Uninstalling **deletes the phone's unsent points**. Always install the new APK over the old one.
 - Keep the dev client off the phone you track with. Use a spare phone or an emulator for development.
 
@@ -126,5 +128,5 @@ Changing any of these needs a new native build ([section 5](#5-when-do-i-need-a-
 - **Preview build crashes on launch but the dev client works.** R8 removed something reached by reflection. See [section 6](#6-checking-a-native-change).
 - **Phone can't pair or upload.** Open `<server>/api/v1/health` in the phone's browser. If that fails, it's networking (`PUBLIC_URL`, firewall, VPN), not the app. **Settings → Debug log** in the app shows each upload attempt.
 - **Dev client can't find Metro.** Same Wi-Fi as the PC? Over USB, try `adb reverse tcp:8081 tcp:8081`.
-- **"App not installed" when updating on the phone.** The new APK was signed with a different key, which happens if it wasn't built by EAS. Don't uninstall the old one; that deletes unsent points. Install an EAS preview build instead.
+- **"App not installed" when updating on the phone.** The new APK was signed with a different key, which happens if it wasn't built by EAS. Don't uninstall the old one; that deletes unsent points. Install an EAS preview build or a release APK instead.
 - **Need the unsent points off a phone.** **Settings → Export queue** shares them as NDJSON.

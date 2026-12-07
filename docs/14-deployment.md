@@ -4,39 +4,45 @@ The deployment is one app container plus Postgres + PostGIS and Redis, optionall
 
 ## Image
 
+Releases publish it to **`ghcr.io/tgxn/outside`** (linux/amd64): `:0.2.0`, `:0.2` and `:latest` for a stable release, and only `:0.2.0-rc.1` for a pre-release ([Releases](#releases)). There is no image for unreleased commits; build one from source with `docker build -t outside .`.
+
 There's a multi-stage `Dockerfile` at the repo root:
 
 1. `node:24-alpine` installs what the server and web builds need (`yarn workspaces focus @outside/server @outside/web`). Only `apps/mobile/package.json` is copied in (so the workspace list matches `yarn.lock`); the app itself and `example-data/` are excluded by `.dockerignore`.
 2. `@outside/web` is built with `vite build` → `apps/web/dist`.
 3. `@outside/server` is bundled with `tsup`, including the internal packages → `apps/server/dist/index.js`. Third-party dependencies of those packages (e.g. `yauzl`, `stream-json`) stay external, like the server's own.
 4. A `deps` stage runs `yarn workspaces focus @outside/server --production` to get the server's production `node_modules` only.
-5. The runtime stage (`node:24-alpine`, user `node`) copies those `node_modules`, the server `dist/` (which includes `migrations/`, copied there by tsup's `onSuccess`) and the web `dist/` → `/app/public` (`WEB_DIST`).
-6. `CMD ["node", "dist/index.js"]`. On start, the server runs migrations, then starts the API and/or the worker depending on `ROLE`. A `HEALTHCHECK` polls `/api/v1/health`.
+5. The runtime stage (`node:24-alpine`) copies those `node_modules`, the server `dist/` (which includes `migrations/`, copied there by tsup's `onSuccess`) and the web `dist/` → `/app/public` (`WEB_DIST`). The `APP_VERSION` build arg (the release tag's version; `0.0.0-dev` otherwise) is what `/health` reports.
+6. The entrypoint (`docker/entrypoint.sh`) starts as root only to make `DATA_DIR` writable by the `node` user (uid 1000), then runs `CMD ["node", "dist/index.js"]` as `node` via `su-exec`. It's there because Compose creates a missing bind-mounted `./data` owned by root, which `node` can't write to, so the first upload would fail. If compose sets `user:`, the entrypoint leaves ownership alone and runs as that user. On start, the server runs migrations, then starts the API and/or the worker depending on `ROLE`. A `HEALTHCHECK` polls `/api/v1/health`.
+
+The Dockerfile works with the legacy builder too (`docker build` without buildx), so it avoids BuildKit-only syntax such as `FROM --platform=$BUILDPLATFORM` and `COPY --chmod`.
 
 In production, Express serves `/app/public` with an SPA fallback to `index.html` for client routes (extensionless paths only; a missing asset such as a stale chunk gets a 404), and `/api/v1/*` alongside it.
 
 Verified 2026-12-01: the image builds (~210 MB), applies migrations, serves the SPA, and loads the argon2 native binary on Alpine (musl).
 
-## Compose files (`docker/`)
+## Install with Docker Compose
 
-Two examples, meant to be copied rather than edited in place (your copies are gitignored):
+These files live in `docker/`:
 
-- **`compose.example.yml`** runs the app, Postgres + PostGIS and Redis on the project's default network. Only the app is reachable, on port 3000; Postgres and Redis aren't published. Data lives next to the file in `./data`, `./postgres` and `./redis`.
+- **`compose.example.yml`** runs the published image (`ghcr.io/tgxn/outside:${OUTSIDE_VERSION:-latest}`), Postgres + PostGIS and Redis on the project's default network. Only the app is reachable, on port 3000; Postgres and Redis aren't published. Data lives next to the file in `./data`, `./postgres` and `./redis`. Every release attaches it as `compose.yml`.
+- **`.env.example`** lists the variables the compose file reads (`POSTGRES_PASSWORD`, `APP_SECRET`, `PUBLIC_URL`, `OUTSIDE_VERSION`) with what each one is for. Every release attaches it as `env.example`. Compose refuses to start while either secret is empty.
 - **`compose.override.example.yml`** puts it behind Traefik. It joins the app to an external `traefik-net`, stops publishing port 3000 (`ports: !reset []`, Compose 2.24+), sets `TRUST_PROXY=true`, and adds the router labels (an http → https redirect and an https router with a cert resolver). Change the host, entrypoints, middleware and resolver to match your Traefik.
 
 ```sh
-cd docker
-cp compose.example.yml compose.yml
-cp compose.override.example.yml compose.override.yml   # only if you use Traefik
-cat > .env <<EOF
-POSTGRES_PASSWORD=$(openssl rand -hex 24)
-APP_SECRET=$(openssl rand -base64 32)
-PUBLIC_URL=https://outside.example.int
-EOF
-docker compose up -d --build
+mkdir outside && cd outside
+curl -fsSLO https://github.com/tgxn/outside/releases/latest/download/compose.yml
+curl -fsSLo .env https://github.com/tgxn/outside/releases/latest/download/env.example
+# generate both secrets in .env, then set PUBLIC_URL in it:
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|; s|^APP_SECRET=.*|APP_SECRET=$(openssl rand -base64 32)|" .env
+# only if you use Traefik:
+curl -fsSLo compose.override.yml https://raw.githubusercontent.com/tgxn/outside/main/docker/compose.override.example.yml
+docker compose up -d
 ```
 
-`PUBLIC_URL` is the address phones use to reach the server (it goes into pairing QR codes); behind Traefik it's the host in the router rule. The password is hex because it's embedded in `DATABASE_URL`. Docker Compose merges `compose.override.yml` into `compose.yml` automatically.
+`PUBLIC_URL` is the address phones use to reach the server (it goes into pairing QR codes); behind Traefik it's the host in the router rule. The password is hex because it's embedded in `DATABASE_URL`, and Postgres keeps the one it was first started with. Docker Compose merges `compose.override.yml` into `compose.yml` automatically. From a clone of the repo the same works in `docker/` with `cp compose.example.yml compose.yml` and `cp .env.example .env` (your copies there are gitignored).
+
+**Run your own build** with the same file: `docker build -t ghcr.io/tgxn/outside:local .` at the repo root, then `OUTSIDE_VERSION=local` in `.env`. Compose uses a local image when there is one and only pulls when it's missing.
 
 Notes:
 
@@ -68,7 +74,7 @@ Notes:
 | `MAP_RASTER_OSM`            | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | OSM Standard raster source                                                                                                                                                           |
 | `WEB_DIST`                  | unset (`/app/public` in the image)               | Built web app to serve; unset in dev, where Vite serves it                                                                                                                           |
 | `MIGRATIONS_DIR`            | next to the bundle                               | Where the server finds its SQL migrations                                                                                                                                            |
-| `APP_VERSION`               | `0.1.0-dev` (build arg in the image)             | Reported by `/health`                                                                                                                                                                |
+| `APP_VERSION`               | `0.0.0-dev` (build arg in the image)             | Reported by `/health`. Release images carry the tag's version                                                                                                                        |
 
 MQTT and Home Assistant connection details aren't environment variables. They're set in the web UI and stored encrypted in `integrations` ([13](13-home-assistant.md)).
 
@@ -79,9 +85,33 @@ MQTT and Home Assistant connection details aren't environment variables. They're
 
 ## Upgrades
 
-1. Pull or build the new image, then `docker compose up -d outside`.
+1. `docker compose pull && docker compose up -d`. If you pin `OUTSIDE_VERSION` in `.env`, change it first. Check the release notes for changes to `compose.yml`.
 2. Migrations run automatically on start. A failed migration stops startup, and the previous container keeps the data untouched.
 3. If `@outside/pipeline`'s `PIPELINE_VERSION` changed, the daily cron re-processes tracks in the background. Existing versions are served meanwhile.
+
+## Releases
+
+Releases are cut by pushing a version tag. The tag is the only place a version is set ([ADR 0019](adr/0019-tag-driven-releases.md)):
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0      # v0.2.0-rc.1 makes a pre-release
+```
+
+The committed `package.json` files all say `0.0.0-dev`. `.github/workflows/release.yml` then:
+
+1. **Checks** the tag is a version and runs CI (the same workflow as pushes to `main` and pull requests: typecheck, lint, format, tests against Postgres + Redis, the Android JS bundle and a Docker build).
+2. **Image:** stamps the version into every `package.json` (`scripts/set-version.mjs`), builds the Dockerfile with `APP_VERSION` set, and pushes `ghcr.io/tgxn/outside:0.2.0`, `:0.2` and `:latest` (a pre-release gets only its own tag).
+3. **APK:** stamps the version the same way, so `app.config.ts` gives the APK that versionName, then builds the EAS `production` profile. By default that's `eas build --local` on the GitHub runner (no EAS build minutes); with the repository variable `APK_BUILD_ON_EAS=true` it builds on EAS's servers instead. Either way EAS supplies the signing keystore and the next versionCode. The job then checks the APK's package name, versionName and signing certificate before it's published.
+4. **GitHub Release** with `outside-0.2.0.apk`, `compose.yml` and `env.example` (copies of `docker/compose.example.yml` and `docker/.env.example`; GitHub renames assets that start with a dot) and `SHA256SUMS`, plus notes on installing and upgrading, followed by the generated changelog.
+
+If a job fails, re-run it from the Actions page. Re-running the release job on an existing release replaces its files.
+
+One-time setup on GitHub:
+
+- **Secret `EXPO_TOKEN`:** an Expo access token (expo.dev → Account settings → Access tokens) for an account that can build `@tgxn/outside`.
+- **Variable `APK_CERT_SHA256`:** the SHA-256 fingerprint of the app's signing certificate, from `eas credentials -p android` or from the warning the first release prints. Once it's set, a release fails instead of publishing an APK that phones can't install over their current app.
+- **Package visibility:** GHCR makes a new package private. After the first release, open the package (Your profile → Packages → `outside`) → Package settings → Change visibility → Public, or `docker compose pull` fails for everyone else.
+- Keep an offline backup of the keystore (`eas credentials -p android` → download). If it's ever lost, no future APK can update an installed app.
 
 ## Observability
 

@@ -1,16 +1,19 @@
-# Production example: the app, Postgres + PostGIS and Redis (docs/14-deployment.md).
+# Outside: the app, Postgres + PostGIS and Redis (docs/14-deployment.md).
+# Each GitHub release attaches this file as compose.yml and docker/.env.example as env.example.
 #
-#   cd docker
-#   cp compose.example.yml compose.yml
-#   # create .env: POSTGRES_PASSWORD (openssl rand -hex 24), APP_SECRET (openssl rand -base64 32), PUBLIC_URL
-#   docker compose up -d --build
+#   mkdir outside && cd outside
+#   curl -fsSLO https://github.com/tgxn/outside/releases/latest/download/compose.yml
+#   curl -fsSLo .env https://github.com/tgxn/outside/releases/latest/download/env.example
+#   # fill in .env (it says how), then:
+#   docker compose up -d
 #
+# Upgrade: docker compose pull && docker compose up -d (migrations run on start).
+# Pin a release with OUTSIDE_VERSION=0.2.0 in .env; the default is the latest release.
 # Behind Traefik? Also copy compose.override.example.yml to compose.override.yml.
 
 services:
   outside:
-    build:
-      context: ..
+    image: ghcr.io/tgxn/outside:${OUTSIDE_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -20,11 +23,11 @@ services:
       redis:
         condition: service_started
     environment:
-      DATABASE_URL: postgres://outside:${POSTGRES_PASSWORD}@postgres:5432/outside
+      DATABASE_URL: postgres://outside:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/outside
       REDIS_URL: redis://redis:6379
       # The URL phones use to reach the server (it goes into pairing QR codes).
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
-      APP_SECRET: ${APP_SECRET}
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
       ROLE: all
       TRUST_PROXY: "false"
       LOG_LEVEL: info
@@ -37,7 +40,7 @@ services:
     environment:
       POSTGRES_DB: outside
       POSTGRES_USER: outside
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       - ./postgres:/var/lib/postgresql/data
     shm_size: 256mb

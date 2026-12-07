@@ -52,7 +52,10 @@ yarn build                                   # web → apps/web/dist, server bun
 yarn workspace @outside/server db:generate   # drizzle-kit: SQL migration from schema diff (review + commit it)
 yarn workspace @outside/server db:migrate    # apply (the server also migrates on start)
 docker build -t outside .                    # production image (API + web + worker)
+git tag v0.2.0 && git push origin v0.2.0     # release: GHCR image + APK + GitHub Release (docs/14-deployment.md#releases)
 ```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, lint, format, tests, the Android JS bundle and a Docker build on pushes to `main` and PRs into it. Nothing is published except by a `v*` tag (`release.yml`).
 
 Mobile (`apps/mobile`, Android only, EAS project `@tgxn/outside`, app ID `net.tgxn.outside`):
 
@@ -73,7 +76,10 @@ cd apps/mobile && npx expo export --platform android --output-dir /tmp/x   # qui
 - **Cursors:** Mantine 7 leaves buttons on the default arrow. `apps/web/src/styles.css` gives every button, menu item, link and option a pointer app-wide (and `cursorType: "pointer"` in the theme covers checkboxes). Anything else made clickable (a `Box` with `onClick`) needs `cursor: pointer` itself.
 - **Don't disturb the user's dev environment:** they run their own `yarn dev` (:3000/:5173) against the `outside` DB. For checks, run a built server on a spare port against `outside_test`, under `timeout`.
 - **Mobile phones only ever install EAS-signed builds** (`preview`). A locally signed APK would force an uninstall later, which wipes the phone's unsent queue.
-- **All Android builds go through EAS; never build locally.** No Gradle, `expo prebuild` or emulator runs: they make the user's machine unusable. Checks for mobile changes are `typecheck`, lint and the `expo export` bundle check; the user installs the preview build to test native changes.
+- **All Android builds go through EAS; never build locally.** No Gradle, `expo prebuild` or emulator runs: they make the user's machine unusable. Checks for mobile changes are `typecheck`, lint and the `expo export` bundle check; the user installs the preview build to test native changes. (The release workflow's `eas build --local` runs on a GitHub runner, never here.)
+- **Versions come from the release tag.** Every `package.json` says `0.0.0-dev`; don't bump it. `release.yml` stamps the tag's version in with `scripts/set-version.mjs` before building, and `app.config.ts` reads the app's versionName from `apps/mobile/package.json`. EAS builds include uncommitted files only because `eas.json` has no `requireCommit`: keep it that way.
+- **The EAS keystore is permanent.** Public installs are signed with it, so never regenerate or replace Android credentials for `net.tgxn.outside`. The release fails if the APK's certificate doesn't match the `APK_CERT_SHA256` repository variable.
+- **The Dockerfile must build with the legacy builder** (this machine has no buildx): no `FROM --platform=$BUILDPLATFORM`, `COPY --chmod` or other BuildKit-only syntax. The image is linux/amd64 only. Its entrypoint (`docker/entrypoint.sh`) starts as root to chown `DATA_DIR`, then runs the server as `node` via `su-exec`, so `docker exec` defaults to root.
 - **Preview (release) builds are minified with R8 (full mode, Expo SDK 58's default); dev client builds aren't.** Build 3 crashed on launch because R8 stripped WorkManager's `WorkDatabase_Impl()` constructor. When touching native code or adding native deps, think about reflection and add keep rules in `modules/outside-tracker/android/proguard-rules.pro`.
 - **Expo SDK 58 native modules:** `outside-tracker` uses the classic `Module`/`ModuleDefinition` Kotlin DSL (still supported; SDK 58 also has an annotation-based "v2" API). Keep types used by public functions `internal`-consistent, or Kotlin won't compile.
 - **MapLibre RN v11** renamed its components (`Map`, `Camera` with `initialViewState`/`fitBounds`, `GeoJSONSource`, `Layer`). Pass styles as a JSON string: it bundles its own copy of the style-spec types.

@@ -245,10 +245,13 @@ Step-by-step instructions (setup, installing on a phone, dev client, checking a 
 }
 ```
 
-- **EAS project:** `@tgxn/outside` (project ID in `app.config.ts`). App ID `net.tgxn.outside`. Version codes are managed remotely and auto-incremented.
+- **EAS project:** `@tgxn/outside` (project ID in `app.config.ts`). App ID `net.tgxn.outside`. Version codes are managed remotely and auto-incremented, shared by every profile, so each build installs over the last whatever its profile.
+- **Version name:** `app.config.ts` reads it from `apps/mobile/package.json`, which is `0.0.0-dev` in the repo. Only release builds carry a real one; the release workflow stamps the tag's version in first ([14 Deployment](14-deployment.md#releases)).
+- **Releases:** pushing a `v*` tag builds the `production` profile in GitHub Actions and attaches the APK to the GitHub Release. By default it runs `eas build --local` on the GitHub runner; `APK_BUILD_ON_EAS=true` moves it to EAS's servers. Either way the keystore is the one EAS holds, so release APKs install over preview builds and the other way round.
 - `yarn workspace @outside/mobile build:preview` (= `eas build -p android --profile preview`) builds an installable release APK. Install it from the EAS link or QR code; this also works for a partner's phone. **Always install EAS-signed builds**, so updates keep the same signing key; an APK signed differently would need an uninstall, which wipes the phone's queue.
 - `yarn workspace @outside/mobile build:dev` builds the dev client for live JS reloading (`yarn workspace @outside/mobile start`).
-- **No local builds.** Everything is built by EAS, so no JDK or Android SDK is needed. A native change is checked by installing its preview build (on a spare phone first when possible).
+- **No local builds** on a developer machine. Everything is built by EAS (or by `eas build --local` on a GitHub runner for releases), so no JDK or Android SDK is needed. A native change is checked by installing its preview build (on a spare phone first when possible).
+- **The signing key can't change.** Every installed copy is signed with the EAS-held keystore, and an APK signed with another key won't install over it. Keep an offline backup (`eas credentials -p android` → download the keystore). The release workflow refuses to publish an APK whose certificate doesn't match the `APK_CERT_SHA256` repository variable.
 - **R8:** preview builds are minified release builds; dev client builds aren't, so they can't catch R8 stripping something that's only reached by reflection. Keep rules for the tracker and its dependencies are in `modules/outside-tracker/android/proguard-rules.pro`, applied as consumer rules. One rule is there because WorkManager's Room 2.6 rules don't keep `WorkDatabase_Impl()` under R8 full mode, which made the app crash on launch.
 
 ## Reliability test plan

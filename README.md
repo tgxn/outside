@@ -27,6 +27,25 @@ What's left for step 2 is the reliability tests on a real phone; step 4 (process
 
 The design lives in [docs/](docs/README.md). Start with [00 Vision & scope](docs/00-vision-and-scope.md), then [01 Architecture](docs/01-architecture.md).
 
+## Install
+
+Each [release](https://github.com/tgxn/outside/releases) has the server image, a compose file and the Android APK.
+
+**Server (Docker):** needs Docker with Compose.
+
+```sh
+mkdir outside && cd outside
+curl -fsSLO https://github.com/tgxn/outside/releases/latest/download/compose.yml
+curl -fsSLo .env https://github.com/tgxn/outside/releases/latest/download/env.example
+sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|; s|^APP_SECRET=.*|APP_SECRET=$(openssl rand -base64 32)|" .env
+# set PUBLIC_URL in .env to the address phones will use, e.g. http://192.168.1.10:3000
+docker compose up -d
+```
+
+Open `PUBLIC_URL` and create the first admin. Traefik, upgrades and every setting: [docs/14-deployment.md](docs/14-deployment.md).
+
+**Android app:** download `outside-<version>.apk` from the release on the phone and install it. To update, install the new APK over the old one. **Never uninstall first**: that deletes the points the phone hasn't sent yet.
+
 ## Quick start (development)
 
 Needs Node 22+ and Docker.
@@ -58,7 +77,9 @@ packages/map-styles  @outside/map-styles  MapLibre themes shared by web + mobile
 packages/importers   @outside/importers   streaming import parsers                 ✅
 packages/pipeline    @outside/pipeline    pure-TS track processing                 (step 4)
 docs/                design docs and ADRs
-docker/              dev + production compose files; Dockerfile at the root
+docker/              dev + production compose files, image entrypoint; Dockerfile at the root
+.github/workflows/   CI (main and pull requests) and the tag-driven release
+scripts/             set-version.mjs: stamps a release's version into every package.json
 ```
 
 ## License

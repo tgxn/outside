@@ -43,6 +43,7 @@
 | [0016](adr/0016-tracks-hold-points.md)                           | A track holds points; imports don't create tracks without them (amends 0015)         |
 | [0017](adr/0017-timelines-on-the-personal-map.md)                | Timelines belong to the personal map and show every track you can read (amends 0014) |
 | [0018](adr/0018-tracks-and-custom-maps.md)                       | Proposed: tracks and custom maps on one main map (supersedes 0014 and 0017)          |
+| [0019](adr/0019-tag-driven-releases.md)                          | Tag-driven releases: a GHCR image and an EAS-signed APK on GitHub Releases           |
 
 ## Conventions used in these docs
 

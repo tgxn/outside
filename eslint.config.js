@@ -24,7 +24,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/server/**/*.ts", "packages/importers/**/*.ts", "**/*.config.{js,ts}", "eslint.config.js"],
+    files: [
+      "apps/server/**/*.ts",
+      "packages/importers/**/*.ts",
+      "**/*.config.{js,ts}",
+      "eslint.config.js",
+      "scripts/**/*.mjs",
+    ],
     languageOptions: { globals: globals.node },
   },
   {

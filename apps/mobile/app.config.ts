@@ -1,4 +1,5 @@
 import type { ExpoConfig } from "expo/config";
+import pkg from "./package.json";
 
 // Android only (docs/adr/0010-android-expo-native-tracker.md). EAS project: owner "tgxn".
 const config: ExpoConfig = {
@@ -6,7 +7,9 @@ const config: ExpoConfig = {
   slug: "outside",
   owner: "tgxn",
   scheme: "outside",
-  version: "0.1.0",
+  // versionName: 0.0.0-dev, except in release builds, where scripts/set-version.mjs stamps the tag's
+  // version first. The versionCode is EAS's (remote, auto-incremented).
+  version: pkg.version,
   orientation: "portrait",
   userInterfaceStyle: "automatic",
   platforms: ["android"],

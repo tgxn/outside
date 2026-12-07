@@ -30,7 +30,7 @@ const envSchema = z.object({
   WEB_DIST: z.string().optional(),
   /** Override for the drizzle migrations folder (production image sets this). */
   MIGRATIONS_DIR: z.string().optional(),
-  APP_VERSION: z.string().default("0.1.0-dev"),
+  APP_VERSION: z.string().default("0.0.0-dev"),
 });
 
 export interface Config {
