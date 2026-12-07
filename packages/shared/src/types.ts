@@ -687,8 +687,8 @@ export type MapItemKind = "track" | "segments" | "layer" | "tag" | "tag_group" |
 export const MARKER_ICONS = ["dot", "star", "pin", "heart", "flag", "square"] as const;
 export type MarkerIcon = (typeof MARKER_ICONS)[number];
 
-/** How an item is drawn; anything unset uses the default for its kind. */
-export interface MapItemStyle {
+/** How a marker, line or area is drawn; anything unset follows its custom map (then the app's default). */
+export interface ItemStyle {
   color?: string;
   opacity?: number;
   /** Points: marker shape. */
@@ -698,6 +698,8 @@ export interface MapItemStyle {
   /** Lines: width in pixels. */
   width?: number;
 }
+
+export type MapItemStyle = ItemStyle;
 
 export interface MapSummary {
   id: string;

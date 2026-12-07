@@ -57,6 +57,27 @@
       "when": 1796569297570,
       "tag": "0007_place_details",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796640456660,
+      "tag": "0008_custom_maps",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796640678493,
+      "tag": "0009_custom_maps_data",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796640679360,
+      "tag": "0010_retire_maps_and_layers",
+      "breakpoints": true
     }
   ]
 }

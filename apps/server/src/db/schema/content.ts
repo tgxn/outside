@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { bigint, index, jsonb, pgSequence, pgTable, real, text, uuid } from "drizzle-orm/pg-core";
+import type { ItemStyle } from "@outside/shared";
+import { bigint, index, jsonb, pgSequence, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { geometryCol, pointGeom } from "../geo";
 import { tstz } from "./common";
 import { imports } from "./imports";
@@ -47,15 +48,23 @@ export const tags = pgTable(
     ...syncColumns(),
     name: text("name").notNull(),
     color: text("color"),
-    /** Marker for the list's places on maps (one of MARKER_ICONS); null = dot. */
+    /** Default marker for the custom map's points (one of MARKER_ICONS); null = dot. */
     icon: text("icon"),
     groupId: uuid("group_id").references(() => tagGroups.id, { onDelete: "set null" }),
+    description: text("description"),
+    /** The rest of the custom map's default style (size, opacity, width); colour and icon are columns. */
+    style: jsonb("style").$type<ItemStyle>(),
+    /** A custom map the app made and relies on: `my-places` (one per owner, can't be deleted). */
+    system: text("system"),
   },
   (t) => [
     index("tags_owner_seq_idx").on(t.ownerId, t.seq),
     index("tags_import_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
+    uniqueIndex("tags_my_places_uq")
+      .on(t.ownerId)
+      .where(sql`${t.system} = 'my-places' and ${t.deletedAt} is null`),
   ],
 );
 
@@ -77,6 +86,8 @@ export const places = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
+    /** The marker's own style; anything unset follows its custom map. */
+    style: jsonb("style").$type<ItemStyle>(),
   },
   (t) => [
     index("places_owner_seq_idx").on(t.ownerId, t.seq),
@@ -101,6 +112,8 @@ export const notes = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
+    /** The marker's own style; anything unset follows its custom map. */
+    style: jsonb("style").$type<ItemStyle>(),
   },
   (t) => [
     index("notes_owner_seq_idx").on(t.ownerId, t.seq),
@@ -109,5 +122,34 @@ export const notes = pgTable(
       .where(sql`${t.importId} is not null`),
     index("notes_geom_gist").using("gist", t.geom),
     index("notes_tag_ids_gin").using("gin", t.tagIds),
+  ],
+);
+
+/** A custom map's lines and areas (its points are places). Not synced to phones. */
+export const layerFeatures = pgTable(
+  "layer_features",
+  {
+    id: uuid("id").primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** The custom map it belongs to (lines and areas belong to exactly one). */
+    tagId: uuid("tag_id")
+      .notNull()
+      .references(() => tags.id, { onDelete: "cascade" }),
+    geom: geometryCol("Geometry")("geom").notNull(),
+    /** Everything the source said about the feature (imports keep all of it). */
+    properties: jsonb("properties").$type<Record<string, unknown>>(),
+    /** The feature's own style; anything unset follows its custom map. */
+    style: jsonb("style").$type<ItemStyle>(),
+    importId: uuid("import_id").references(() => imports.id),
+    createdAt: tstz("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("layer_features_tag_idx").on(t.tagId),
+    index("layer_features_import_idx")
+      .on(t.importId)
+      .where(sql`${t.importId} is not null`),
+    index("layer_features_geom_gist").using("gist", t.geom),
   ],
 );
