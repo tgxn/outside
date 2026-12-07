@@ -1,0 +1,8 @@
+# Trivy findings accepted on purpose (.github/workflows/security.yml). Each one says why.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - Dockerfile
+    statement: >-
+      No USER instruction on purpose. docker/entrypoint.sh starts as root only to make a bind-mounted
+      DATA_DIR writable, then runs the server as `node` via su-exec (docs/14-deployment.md#image).
