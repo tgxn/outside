@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, jsonb, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
-import { geometryCol } from "../geo";
 import { tstz } from "./common";
 import { tracks } from "./tracks";
 import { users } from "./users";
@@ -30,32 +29,6 @@ export const imports = pgTable(
 );
 
 export type ImportRow = typeof imports.$inferSelect;
-
-export const layers = pgTable("layers", {
-  id: uuid("id").primaryKey(),
-  ownerId: uuid("owner_id")
-    .notNull()
-    .references(() => users.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  kind: text("kind", { enum: ["geojson", "raster"] }).notNull(),
-  style: jsonb("style").$type<Record<string, unknown>>(),
-  sourceUrl: text("source_url"),
-  importId: uuid("import_id").references(() => imports.id),
-  createdAt: tstz("created_at").notNull().defaultNow(),
-});
-
-export const layerFeatures = pgTable(
-  "layer_features",
-  {
-    id: uuid("id").primaryKey(),
-    layerId: uuid("layer_id")
-      .notNull()
-      .references(() => layers.id, { onDelete: "cascade" }),
-    geom: geometryCol("Geometry")("geom").notNull(),
-    properties: jsonb("properties").$type<Record<string, unknown>>(),
-  },
-  (t) => [index("layer_features_layer_idx").on(t.layerId), index("layer_features_geom_gist").using("gist", t.geom)],
-);
 
 export const integrations = pgTable(
   "integrations",

@@ -17,6 +17,7 @@ import Map, {
 } from "react-map-gl/maplibre";
 import { useMapConfig } from "../map/useMapConfig";
 import { KIND_INFO, type PointKind } from "./flags";
+import { FLAT_MAP } from "../map/flat";
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -156,6 +157,7 @@ export function ProcessingMap({
   return (
     <Map
       ref={map}
+      {...FLAT_MAP}
       initialViewState={{ longitude: 0, latitude: 20, zoom: 1 }}
       mapStyle={style}
       style={{ width: "100%", height: "100%" }}

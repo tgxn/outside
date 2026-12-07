@@ -74,6 +74,7 @@ Planned scope:
 - **Step 3:** import a real OwnTracks store copy (add it to `example-data/`), and check the unverified importers (on-device Timeline, Saved Places JSON, GPX/TCX/FIT, Strava) when real files turn up.
 - **Step 3c:** built; check in the browser and on the phone. Left over: the profile panel and the phone map catching up with the web.
 - **Step 3d:** built; check in the browser (merge "Default list(1)" into "Want to go", move places between lists, right-click to add a place) and that the edits reach the phone. **Step 3e:** tracks and devices on one page, one name, and the account overview.
+- **Step 3f:** built; check in the browser (tick a My Maps file, a Google list and My places from the picker; restyle one pin, then reset it; write a note; the collections page's places, notes and lines & areas).
 - **Step 4:** tune your known-bad days in the processing editor and commit them as fixtures (`packages/pipeline/test/fixtures/`).
 - **Steps 5–7** as below. Long ranges (a year, all history) stay in step 5. Activities (workouts) get a viewer in step 5.
 
@@ -100,12 +101,12 @@ Status: built. Typecheck, lint and all tests pass (new server tests for `GET /tr
 - **Timelines on the personal map** (built, [ADR 0017](adr/0017-timelines-on-the-personal-map.md)): every track you can read, your own on by default, shared ones off; no timelines when the personal map is off.
 - **Visits & trips with the timelines** (built): the shown tracks' Google Timeline visits & trips are drawn (dotted trips, ringed stays) and listed in time order under Timelines; click one to fly to it.
 - **A colour per track** (built): 16-colour palette, new tracks take an unused one, and the Tracks page can recolour tracks that share a colour.
-- **Track styling and inspection** (built 2026-12-05): tracks are a thin long-dash line (custom-map lines stay solid, trips dotted). Hovering a track snaps a marker to the nearest point with a quick card (time, speed, altitude, accuracy, battery); clicking pins a full popup from `GET /points/detail`. Tracks can be coloured by **speed** (10 km/h bands, a hard switch to magenta over 120, 200+ capped), **elevation** (any range: day lines bring altitudes with `alt=1`) or **activity** (walking, cycling, driving, bus, train, boat, flying, at a place; Google Timeline's mode, else processing's), with legends; stretches with no value are grey. In those modes the hover card leads with the value. Visit, trip and custom-map popups list every property.
+- **Track styling and inspection** (built 2026-12-05): tracks are a thin long-dash line (collection lines stay solid, trips dotted). Hovering a track snaps a marker to the nearest point with a quick card (time, speed, altitude, accuracy, battery); clicking pins a full popup from `GET /points/detail`. Tracks can be coloured by **speed** (10 km/h bands, a hard switch to magenta over 120, 200+ capped), **elevation** (any range: day lines bring altitudes with `alt=1`) or **activity** (walking, cycling, driving, bus, train, boat, flying, at a place; Google Timeline's mode, else processing's), with legends; stretches with no value are grey. In those modes the hover card leads with the value. Visit, trip and collection popups list every property.
 - **Better modes from speed** (built 2026-12-06, pipeline 2): reported speed when present, 15 s windows otherwise, median-based walk/run/cycle, and no "flight" from the jump into a move ([09](09-processing.md)). Runs 120 → 24 on samsung24, flights 56 → 4 on the main Google track. Bumping `PIPELINE_VERSION` re-processes every track when the worker starts (it did in your dev environment).
 - **No filtering preset** (built 2026-12-06): pick "No filtering" under Processing to show a track exactly as recorded ([09](09-processing.md)).
 - **Still to do from 3c:**
   - An elevation/speed profile panel for a track (charts along the selected range, hover linked to the map marker; climb/descent, max speed, low/high altitude).
-  - **Phone map like the web** (your feedback 2026-12-05): the same track colours and line style already apply; still missing are the personal map's places, lists and layers, a per-track show/hide (own on, shared off, like the web), and the Speed / Elevation / Activity colouring.
+  - **Phone map like the web** (your feedback 2026-12-05): the same track colours and line style already apply; still missing are collections (places, notes, lines and areas, with their styles), a per-track show/hide (own on, shared off, like the web), and the Speed / Elevation / Activity colouring.
   - On-device activity recognition for our own phones (they record none, so modes come from speed alone): see Ideas.
 - **Stepping keeps the unit** (built): week/month/year selections step and jump by week, calendar month or year on the map; the processing page gets « » (previous/next day with data), ‹ › step by its 1–3 day span, and the span is remembered.
 - **Done when:** the phone shows every track you can read on any day, the map picker stays one line however many maps there are, and every track's contents can be seen before you decide to keep or delete it.
@@ -123,15 +124,27 @@ Imported lists (9 Google lists, Reviews, Saved places: 164 saved places, 192 rev
 - **Phone (after):** choose lists when creating or editing a place; favourite toggle.
 - **Done when:** the Google lists can be tidied (merge "Default list(1)" into "Want to go", rename, delete), a place can be moved between lists on the web and the change reaches the phone.
 
-### 3f. Tracks and custom maps (planned 2026-12-07, [ADR 0018](adr/0018-tracks-and-custom-maps.md))
+### 3f. Tracks and collections (built 2026-12-07; **your check in the browser is next**)
 
-Agreed with you on 2026-12-07 after the map panel had grown disjointed: two kinds of content (**tracks**, recorded over time; **custom maps**, points/lines/areas you keep, in one level of folders, points shared between them) on **one main map** whose contents are picked in the browser.
+Agreed with you on 2026-12-07 after the map panel had grown disjointed: two kinds of content (**tracks**, recorded over time; **collections**, points/lines/areas you keep, in one level of folders, points shared between them) on **one main map** whose contents are picked in the browser. Decisions while building it are in [ADR 0018's amendment](adr/0018-tracks-and-collections.md#amendment-2026-12-07-as-built): notes are in collections like places, every marker can have its own style or follow its collection's, and places and notes show when they're from and all their metadata.
 
-1. **Data and imports:** custom maps get a description; layer lines/areas move into custom maps (migration); `maps`/`map_items` go. My Maps files, untimed GeoJSON/KML/GPX and OwnTracks regions each become a custom map (in a folder per source); Google lists, saved places and reviews already are. Everyone gets a "My places" custom map.
-2. **API:** one GeoJSON per custom map (its points, lines and areas); custom-map CRUD stays on `/tags` (folders on `/tag-groups`) with counts for lines and areas.
-3. **Map page:** docked, minimisable left panel (Tracks: rows, colour by, visits & trips switch; Custom maps: by folder, with a picker) and right panel (Places / Visits & trips tabs); map controls at the map's right edge; what's on is browser state.
-4. **Custom maps page** (from the Places page): folders, custom maps, their contents; edit, merge, move, show on map. The Library page goes.
-5. **Done when:** a My Maps file, a Google list and your own places each show as one custom map, can be ticked on the main map from one place, and the panel has no other sections.
+Status: built. Typecheck, lint and all tests pass (`apps/server/test/collections.test.ts` replaces the maps tests: My places, notes, KMZ → one collection with re-import and undo, lines and areas, merge, styles; plus places and sync tests). Migrations `0008_custom_maps` (columns), `0009_custom_maps_data` (data) and `0010_retire_maps_and_layers` were run on a copy of your dev data: 29 layers became 29 collections, 1,124 features became 880 places (155 of them in two files) and 72 lines and areas, and everyone got My places. Your dev database got `0008` while it was being written (the dev server applied it), and `0009` and `0010` on its next start.
+
+- **Data:** collections (tags) get `description`, a default `style` and `system` (My places); places and notes get their own `style`; `layer_features` belong to a collection (`tag_id`, `owner_id`, `import_id`, `style`); `layers`, `maps` and `map_items` are gone.
+- **Imports:** My Maps, untimed GeoJSON and GPX each become one collection (folders "My Maps", "GeoJSON", "GPX"; points become places, the rest lines and areas; no more KML options); OwnTracks regions go to "OwnTracks ▸ Regions", the phone Timeline's labelled places to "Google Maps ▸ Labeled places"; new Saved places / Starred lists get a star.
+- **API:** `GET /tags` (with counts), `GET /tags/:id/geojson`, notes CRUD, `/features`, `POST /styles`; `/maps`, `/library` and `/layers` are gone ([06](06-api.md#collections-places-notes-lines--areas-step-3f)).
+- **Web:** the map's left panel has Tracks and Collections only, the right panel Places & notes and Visits & trips; the Places and Library pages became **Collections** (`/collections`) with places, notes, and lines & areas ([11](11-web-frontend.md#map-as-built-step-3f)).
+- **Your first look (2026-12-07):** "custom maps" read badly, so they're **collections** (`/collections`); timed imports (Strava, FIT, TCX, timed GPX) stay tracks. Markers are drawn per shape and colour at 4× with their own white outline (the tinted SDF stars looked soft, with a white blob from the halo). Folders in the map panel are headings that fold away with "Show all / Hide all", not a second tickbox. Popups, hover cards and the right-click menu share one card style that follows light and dark mode; right-click offers add a place, add a note and copy coordinates, and the place and note dialogs say where they are.
+- **Markers like My Maps (2026-12-07):** a coloured disc with a white symbol, a teardrop pin, or a dot, each with a darker rim and a soft shadow, drawn at the screen's pixel density and final size (1:1, so they stay sharp on 1× screens). 25 markers, the symbols from Google's Material Icons (Apache 2.0); a grid picker shows them in the collection's colour. My Maps icons come across on import (re-import a My Maps file to bring them to pins already imported). Markers now load through MapLibre's missing-image resolver, which fixed them not appearing on first load. Maps are flat: no tilting into 3D. Markers draw above tracks (collection lines and areas stay beneath), are smaller zoomed out, and a click on a marker over a track opens the marker. A place or note can only be taken out of a collection while it's in another (the popup's Collections menu; bulk "Remove from" keeps the rest and says so); out of its only one, delete it instead.
+- **Still to do from 3f:** the phone (collection picker for places and notes, styles, lines and areas), and a feature's own name edit.
+
+Planned scope:
+
+1. **Data and imports:** collections get a description; layer lines/areas move into collections (migration); `maps`/`map_items` go. My Maps files, untimed GeoJSON/KML/GPX and OwnTracks regions each become a collection (in a folder per source); Google lists, saved places and reviews already are. Everyone gets a "My places" collection.
+2. **API:** one GeoJSON per collection (its points, lines and areas); collection CRUD stays on `/tags` (folders on `/tag-groups`) with counts for lines and areas.
+3. **Map page:** docked, minimisable left panel (Tracks: rows, colour by, visits & trips switch; Collections: by folder, with a picker) and right panel (Places / Visits & trips tabs); map controls at the map's right edge; what's on is browser state.
+4. **Collections page** (from the Places page): folders, collections, their contents; edit, merge, move, show on map. The Library page goes.
+5. **Done when:** a My Maps file, a Google list and your own places each show as one collection, can be ticked on the main map from one place, and the panel has no other sections.
 
 ### 3e. Tracks, timelines and devices in one place (planned, from your feedback 2026-12-06)
 
@@ -181,7 +194,7 @@ Planned scope:
 ### 7. Life-map extras
 
 - Places polygons and the draw tool, tag groups as filters, place suggestions.
-- Overlay layers (upload, style, toggle).
+- Overlay layers (upload, style, toggle): mostly done by collections in step 3f (import a file, style, tick on the map); raster overlays remain.
 - Heatmap and fog of war, with `cell_months` (H3 res 7 and 9) built from processed points (moved from step 4).
 - Stats page:
   - distance by mode per year;

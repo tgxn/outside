@@ -9,9 +9,11 @@ import type { AppContext } from "../context";
 import { notFound } from "../lib/errors";
 import { authRoutes } from "../modules/auth/routes";
 import { importRoutes } from "../modules/imports/routes";
-import { libraryRoutes } from "../modules/library/routes";
+import { collectionRoutes } from "../modules/places/collections";
+import { featureRoutes } from "../modules/places/features";
+import { noteRoutes } from "../modules/places/notes";
 import { placesRoutes } from "../modules/places/routes";
-import { mapRoutes } from "../modules/maps/routes";
+import { rangeRoutes } from "../modules/ranges/routes";
 import { deviceRoutes } from "../modules/devices/routes";
 import { ingestRoutes } from "../modules/ingest/routes";
 import { liveRoutes } from "../modules/live/routes";
@@ -59,9 +61,11 @@ export function createApp(ctx: AppContext): Express {
   api.use(liveRoutes(ctx));
   api.use(syncRoutes(ctx));
   api.use(importRoutes(ctx));
-  api.use(mapRoutes(ctx));
+  api.use(collectionRoutes(ctx));
   api.use(placesRoutes(ctx));
-  api.use(libraryRoutes(ctx));
+  api.use(noteRoutes(ctx));
+  api.use(featureRoutes(ctx));
+  api.use(rangeRoutes(ctx));
   api.use((_req, _res, next) => next(notFound("Endpoint")));
   app.use(API_PREFIX, api);
 

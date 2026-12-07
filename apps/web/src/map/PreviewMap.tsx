@@ -7,6 +7,7 @@ import Map, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
 import { useMapTheme } from "./mapTheme";
 import { sampleColor } from "./sampleColor";
 import { useMapConfig } from "./useMapConfig";
+import { FLAT_MAP } from "./flat";
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -49,6 +50,7 @@ export function PreviewMap({ samples, order }: { samples: PreviewSample[]; order
 
   return (
     <Map
+      {...FLAT_MAP}
       initialViewState={
         bounds ? { bounds, fitBoundsOptions: { padding: 30, maxZoom: 14 } } : { longitude: 0, latitude: 20, zoom: 1 }
       }

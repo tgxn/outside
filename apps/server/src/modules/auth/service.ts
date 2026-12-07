@@ -8,6 +8,7 @@ import { newId } from "../../lib/ids";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "../../lib/passwords";
 import { randomToken, sha256 } from "../../lib/tokens";
 import { keys } from "../../redis";
+import { myPlacesTagId } from "../places/common";
 
 export function toUserDto(u: UserRow): User {
   return {
@@ -137,6 +138,8 @@ export async function createUser(ctx: AppContext, input: NewUser): Promise<UserR
       timezone,
     })
     .returning();
+  // Everyone has a "My places" collection from the start (docs/adr/0018-tracks-and-collections.md).
+  await myPlacesTagId(ctx.pool, row!.id);
   return row!;
 }
 

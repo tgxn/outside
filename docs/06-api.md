@@ -179,22 +179,28 @@ An incoming change is applied when its `updatedAt` is newer than the stored `upd
 
 **Pull:** `GET /sync?since=<seq>&limit=1000` → `{ changes: [{ entity, id, seq, updatedAt, deletedAt, data }], cursor, hasMore }`. Covers rows owned by the user. The client stores `cursor`.
 
-The web app uses ordinary CRUD (`/places`, `/tags`, `/tag-groups`; step 3d) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way.
+The web app uses ordinary CRUD (`/places`, `/notes`, `/tags`, `/tag-groups`) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way. A **new** place or note pushed with no collections goes into My places.
 
-### Places, notes, tags, layers
+### Collections, places, notes, lines & areas (step 3f)
 
-| Method & path                                                                     | Purpose                                                                                     |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `GET /places/list?q&tag&tagGroup&source&offset&limit`                             | Places page: search and filters, paged (`tag=none`: in no list; visited only via `source`)  |
-| `GET /places/:id`                                                                 | One place with its source record (`details`), external ids and dates                        |
-| `POST /places` / `PATCH` / `DELETE /places/:id`                                   | Create (source `manual`), edit, delete (soft) a place                                       |
-| `POST /places/tags { placeIds, add?, remove? }`                                   | Add places to, or remove them from, lists in bulk                                           |
-| `GET /places/suggestions?…range`                                                  | Frequently visited stays not linked to any place (clustered on demand)                      |
-| `GET /notes?…range&bbox` / CRUD                                                   | Notes                                                                                       |
-| `POST /tags` / `PATCH` / `DELETE /tags/:id`, `POST /tags/:id/merge { into }`      | Lists: name, group, colour, icon; delete keeps the places; merge moves places and map items |
-| `POST /tag-groups` / `PATCH` / `DELETE /tag-groups/:id`                           | List groups; delete keeps the lists, ungrouped                                              |
-| `GET /layers` / `POST /layers` (multipart GeoJSON, KML, GPX) / `PATCH` / `DELETE` | Overlay layers                                                                              |
-| `GET /layers/:id/features?bbox`                                                   | GeoJSON FeatureCollection (simplified per zoom via `ST_SimplifyPreserveTopology`)           |
+A collection is a tag, a folder a tag group ([ADR 0018](adr/0018-tracks-and-collections.md)). Types: `Collection`, `Folder`, `PlaceRow`, `NoteRow`, `FeatureRow`, `ItemStyle` in `@outside/shared`.
+
+| Method & path                                                                | Purpose                                                                                                                                         |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tags`                                                                  | `{ folders, collections, placeSources }`: every collection with its counts of places, notes, lines and areas                                    |
+| `GET /tags/:id/geojson`                                                      | One collection as GeoJSON: places, notes and features (`kind`), with times, and each item's own style as `styleColor`/`styleIcon`/`styleSize`/… |
+| `POST /tags` / `PATCH` / `DELETE /tags/:id`, `POST /tags/:id/merge { into }` | Name, folder, description, colour, marker, default `style`; delete keeps the points and deletes the lines and areas; merge moves everything     |
+| `POST /tag-groups` / `PATCH` / `DELETE /tag-groups/:id`                      | Folders; delete keeps the collections, outside any folder                                                                                       |
+| `GET /places?place=` / `?note=`                                              | One place or note as GeoJSON (the map's "show on map")                                                                                          |
+| `GET /places/list?q&tag&tagGroup&source&offset&limit`                        | Places: search and filters, paged (`tag=none`: in no collection; visited only via `source`)                                                     |
+| `GET /places/:id`                                                            | One place with its source record (`details`), external ids, style and dates                                                                     |
+| `POST /places` / `PATCH` / `DELETE /places/:id`                              | Create (source `manual`; no `tagIds` → My places), edit (name, notes, position, `style`), delete (soft)                                         |
+| `POST /places/tags { placeIds, add?, remove?, keepInOne? }`                  | Add places to, or remove them from, collections in bulk; with `keepInOne`, nothing leaves its only collection (`{ updated, kept }`)             |
+| `GET /notes/list?q&tag&tagGroup&offset&limit`, `GET /notes/:id`              | Notes, newest first                                                                                                                             |
+| `POST /notes` / `PATCH` / `DELETE /notes/:id`, `POST /notes/tags`            | Write (no `tagIds` → My places), edit (title, body, time, position, `style`), delete (soft), bulk collection membership                         |
+| `GET /features/list?tag&offset&limit`, `PATCH` / `DELETE /features/:id`      | A collection's lines and areas (with length, area and bbox); move (`tagId`), style, delete                                                      |
+| `POST /styles { places?, notes?, features?, style }`                         | Set (or with `null`, clear) the own style of many items at once                                                                                 |
+| `GET /places/suggestions?…range`                                             | Planned (step 7): frequently visited stays not linked to any place                                                                              |
 
 ### Imports
 
@@ -208,15 +214,15 @@ Uploaders only (`can_upload`, or admin). Types are in `@outside/shared` (`Import
 | `GET /imports` / `GET /imports/:id` | List (newest 200) / detail: `status`, `sections` (one per importer, each with its analysis), `unrecognised` files, `run`, `progress`, `stats`, `duplicateOf` (earlier imports with a file of the same hash)                                                                                                   |
 | `POST /imports/:id/run`             | Only when `ready`. Body `{ sections: [{ importerId, skip?, mapping: { [sourceKey]: { kind: "new", name, sourceType, color? } \| { kind: "existing", trackId } \| { kind: "skip" } }, defaultTarget?, options }], from?, to? }`. Unmapped sources get a new track (or the existing one with that `origin_key`) |
 | `POST /imports/:id/cancel`          | A queued or running job stops within about a second (rows already written stay; undo removes them). A `ready` import is cancelled immediately                                                                                                                                                                 |
-| `DELETE /imports/:id/data`          | **Undo** (202, runs in the worker): deletes the import's points, segments, activities and layers, soft-deletes its places and tags, deletes tracks it created that are now empty, and sets status `undone`. Only for `done`, `failed` or `cancelled` imports                                                  |
+| `DELETE /imports/:id/data`          | **Undo** (202, runs in the worker): deletes the import's points, segments, activities, lines and areas, soft-deletes its places and collections, deletes tracks it created that are now empty, and sets status `undone`. Only for `done`, `failed` or `cancelled` imports                                     |
 
 Not built yet: `DELETE /imports/:id` (remove the record itself). Uploaded files are deleted when an import finishes, is cancelled or is undone; inbox originals are never touched.
 
 See [08 Importers](08-importers.md).
 
-### Maps, library & content (step 3b)
+### Ranges (step 3b, kept)
 
-`GET/POST /maps`, `GET/PATCH/DELETE /maps/:id`, `POST /maps/:id/items`, `PATCH/DELETE /maps/:id/items/:itemId`, `GET /library`, `GET /layers/:id/features`, `GET /places?tag=|tagGroup=|place=|source=|own=1`, `GET /segments?track&from&to&source` (≤ 31 days), and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Details and shapes: [16](16-maps-and-library.md#api) and `@outside/shared` (`MapDetail`, `LibraryResponse`, `SegmentOut`, `DayCount`). Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track.
+`GET /segments?track&from&to&source` (≤ 31 days) and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Shapes: `SegmentOut`, `DayCount` in `@outside/shared`. Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track. The step 3b maps API (`/maps`, `/library`, `/layers/:id/features`) went with step 3f.
 
 ### Integrations
 

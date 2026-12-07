@@ -1,10 +1,9 @@
-// Places & lists management (docs/16-maps-and-library.md#places--lists).
+// Collections and their places (docs/adr/0018-tracks-and-collections.md).
 import type {
+  Collection,
+  CollectionsResponse,
+  Folder,
   GeoFeatureCollection,
-  LibraryResponse,
-  LibraryTag,
-  LibraryTagGroup,
-  MapDetail,
   PlaceDetail,
   PlaceListResponse,
   PlaceRow,
@@ -22,7 +21,8 @@ let bob: ReturnType<typeof webAgent>;
 
 const list = (q = "") => alice.get(`${API}/places/list${q}`).then((r) => r.body as PlaceListResponse);
 const names = (r: PlaceListResponse) => r.items.map((p) => p.name);
-const newTag = (b: object) => alice.post(`${API}/tags`, b).then((r) => r.body as LibraryTag);
+const newTag = (b: object) => alice.post(`${API}/tags`, b).then((r) => r.body as Collection);
+const collections = () => alice.get(`${API}/tags`).then((r) => r.body as CollectionsResponse);
 const newPlace = (b: object) => alice.post(`${API}/places`, b).then((r) => r.body as PlaceRow);
 
 beforeAll(async () => {
@@ -37,17 +37,36 @@ afterAll(async () => {
   await env?.close();
 });
 
-describe("places & lists", () => {
-  let group: LibraryTagGroup;
-  let food: LibraryTag;
-  let cafes: LibraryTag;
+describe("collections and places", () => {
+  let group: Folder;
+  let food: Collection;
+  let cafes: Collection;
+  let myPlaces: Collection;
   let cafe: PlaceRow;
   let park: PlaceRow;
 
-  it("creates lists, groups and places", async () => {
-    group = (await alice.post(`${API}/tag-groups`, { name: "Eating" })).body as LibraryTagGroup;
-    food = await newTag({ name: "Food", groupId: group.id, color: "#ff0000", icon: "heart" });
-    expect(food).toMatchObject({ name: "Food", groupId: group.id, groupName: "Eating", icon: "heart", placeCount: 0 });
+  it("creates collections, folders and places; a place with no collection goes in My places", async () => {
+    myPlaces = (await collections()).collections.find((m) => m.system === "my-places")!;
+    expect(myPlaces).toMatchObject({ name: "My places", placeCount: 0 });
+    group = (await alice.post(`${API}/tag-groups`, { name: "Eating" })).body as Folder;
+    food = await newTag({
+      name: "Food",
+      groupId: group.id,
+      color: "#ff0000",
+      icon: "heart",
+      description: "Where to eat",
+      style: { size: 1.4, width: 3, color: "#000000" },
+    });
+    expect(food).toMatchObject({
+      name: "Food",
+      groupId: group.id,
+      groupName: "Eating",
+      icon: "heart",
+      description: "Where to eat",
+      // Colour and icon have their own fields; the default style keeps the rest.
+      style: { size: 1.4, width: 3 },
+      placeCount: 0,
+    });
     cafes = await newTag({ name: "Cafes" });
     expect((await alice.post(`${API}/tags`, { name: "food", groupId: group.id })).status).toBe(409);
     expect((await alice.post(`${API}/tags`, { name: "X", icon: "rocket" })).status).toBe(400);
@@ -55,6 +74,7 @@ describe("places & lists", () => {
     cafe = await newPlace({ name: "Corner Cafe", lat: -31.95, lon: 115.86, tagIds: [food.id] });
     expect(cafe).toMatchObject({ name: "Corner Cafe", source: "manual", lat: -31.95, lon: 115.86, tagIds: [food.id] });
     park = await newPlace({ name: "Kings Park", notes: "Big park with a view", lat: -31.96, lon: 115.84 });
+    expect(park.tagIds).toEqual([myPlaces.id]);
     expect((await alice.post(`${API}/places`, { name: "Bad", lat: 200, lon: 0 })).status).toBe(400);
     expect((await alice.post(`${API}/places`, { name: "Bad", lat: 0, lon: 0, tagIds: [v7()] })).status).toBe(400);
   });
@@ -70,7 +90,8 @@ describe("places & lists", () => {
     expect(names(await list("?q=VIEW"))).toEqual(["Kings Park"]);
     expect(names(await list(`?tag=${food.id}`))).toEqual(["Corner Cafe"]);
     expect(names(await list(`?tagGroup=${group.id}`))).toEqual(["Corner Cafe"]);
-    expect(names(await list("?tag=none"))).toEqual(["Kings Park"]);
+    expect(names(await list(`?tag=${myPlaces.id}`))).toEqual(["Kings Park"]);
+    expect(names(await list("?tag=none"))).toEqual([]);
     expect(await list("?limit=1&offset=1")).toMatchObject({ total: 2, items: [{ name: "Kings Park" }] });
   });
 
@@ -91,61 +112,97 @@ describe("places & lists", () => {
       details: { Comment: "keep me" },
     });
     const fc = (await alice.get(`${API}/places?place=${id}`)).body as GeoFeatureCollection;
-    expect(fc.features[0]!.properties).toMatchObject({ savedTs: Date.parse("2021-03-04T05:06:07Z") });
+    expect(fc.features[0]!.properties).toMatchObject({ ts: Date.parse("2021-03-04T05:06:07Z") });
     expect((await bob.get(`${API}/places/${id}`)).status).toBe(404);
     await alice.del(`${API}/places/${id}`);
   });
 
-  it("edits and moves places between lists in bulk", async () => {
+  it("edits, styles and moves places between collections in bulk", async () => {
     const edited = (await alice.patch(`${API}/places/${park.id}`, { name: "Kings Park WA", notes: null })).body;
     expect(edited).toMatchObject({ name: "Kings Park WA", notes: null });
     const both = [cafe.id, park.id];
-    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({ updated: 2 });
+    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({
+      updated: 2,
+      kept: 0,
+    });
     // Already in it: nothing changes, nothing is touched.
-    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({ updated: 0 });
+    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({
+      updated: 0,
+      kept: 0,
+    });
     await alice.post(`${API}/places/tags`, { placeIds: [cafe.id], remove: [food.id] });
     expect(names(await list(`?tag=${cafes.id}`))).toEqual(["Corner Cafe", "Kings Park WA"]);
     expect(names(await list(`?tag=${food.id}`))).toEqual([]);
+    // keepInOne never takes a place out of its only collection: Corner Cafe is only in Cafes now,
+    // Kings Park is in My places too.
+    const out = await alice.post(`${API}/places/tags`, { placeIds: both, remove: [cafes.id], keepInOne: true });
+    expect(out.body).toEqual({ updated: 1, kept: 1 });
+    expect(names(await list(`?tag=${cafes.id}`))).toEqual(["Corner Cafe"]);
+    await alice.post(`${API}/places/tags`, { placeIds: [park.id], add: [cafes.id] });
+
+    const starred = (await alice.patch(`${API}/places/${cafe.id}`, { style: { icon: "star", size: 1.5 } })).body;
+    expect(starred.style).toEqual({ icon: "star", size: 1.5 });
+    expect((await alice.patch(`${API}/places/${cafe.id}`, { style: { icon: "rocket" } })).status).toBe(400);
+    expect((await alice.patch(`${API}/places/${cafe.id}`, { style: null })).body.style).toBeNull();
+    // Many at once, and back to following the collection.
+    expect((await alice.post(`${API}/styles`, { places: both, style: { color: "#00ff00" } })).body).toEqual({
+      updated: 2,
+    });
+    expect((await list(`?tag=${cafes.id}`)).items.map((p) => p.style)).toEqual([
+      { color: "#00ff00" },
+      { color: "#00ff00" },
+    ]);
+    await alice.post(`${API}/styles`, { places: both, style: null });
+    expect((await list(`?tag=${cafes.id}`)).items.map((p) => p.style)).toEqual([null, null]);
   });
 
-  it("shows list icons and place ids on the map's GeoJSON", async () => {
+  it("serves a collection's GeoJSON with each point's own style", async () => {
     await alice.patch(`${API}/tags/${cafes.id}`, { icon: "flag", color: "#00ff00" });
-    const fc = (await alice.get(`${API}/places?tag=${cafes.id}`)).body as GeoFeatureCollection;
+    await alice.patch(`${API}/places/${cafe.id}`, { style: { color: "#0000ff" } });
+    const fc = (await alice.get(`${API}/tags/${cafes.id}/geojson`)).body as GeoFeatureCollection;
     expect(fc.features.map((f) => f.properties)).toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: cafe.id, tagIds: [cafes.id], icon: "flag" })]),
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "place", id: cafe.id, tagIds: [cafes.id], styleColor: "#0000ff" }),
+        expect.objectContaining({ kind: "place", id: park.id, createdAt: expect.any(Number) }),
+      ]),
     );
-    const lib = (await alice.get(`${API}/library`)).body as LibraryResponse;
-    expect(lib.tags.find((t) => t.id === cafes.id)).toMatchObject({ icon: "flag", color: "#00ff00", placeCount: 2 });
+    expect(fc.features.find((f) => f.id === park.id)!.properties.styleColor).toBeUndefined();
+    const all = await collections();
+    expect(all.collections.find((t) => t.id === cafes.id)).toMatchObject({
+      icon: "flag",
+      color: "#00ff00",
+      placeCount: 2,
+    });
+    expect((await bob.get(`${API}/tags/${cafes.id}/geojson`)).status).toBe(404);
   });
 
-  it("merges a list into another, moving its places and map items", async () => {
+  it("merges a collection into another, moving its places", async () => {
     const want = await newTag({ name: "Want to go" });
     const dup = await newTag({ name: "Default list(1)" });
     await alice.post(`${API}/places/tags`, { placeIds: [park.id], add: [dup.id] });
-    const map = (await alice.post(`${API}/maps`, { name: "Trip" })).body as MapDetail;
-    await alice.post(`${API}/maps/${map.id}/items`, { kind: "tag", refId: dup.id });
 
-    const merged = (await alice.post(`${API}/tags/${dup.id}/merge`, { into: want.id })).body as LibraryTag;
+    const merged = (await alice.post(`${API}/tags/${dup.id}/merge`, { into: want.id })).body as Collection;
     expect(merged).toMatchObject({ id: want.id, placeCount: 1 });
     expect(names(await list(`?tag=${want.id}`))).toEqual(["Kings Park WA"]);
     expect((await alice.get(`${API}/places/list?tag=${dup.id}`)).body.items).toEqual([]);
-    const items = ((await alice.get(`${API}/maps/${map.id}`)).body as MapDetail).items;
-    expect(items.map((i) => [i.kind, i.refId])).toEqual([["tag", want.id]]);
     expect((await alice.patch(`${API}/tags/${dup.id}`, { name: "x" })).status).toBe(404);
+    // My places can take others in, but can't be merged away or deleted.
+    expect((await alice.post(`${API}/tags/${myPlaces.id}/merge`, { into: want.id })).status).toBe(409);
+    expect((await alice.del(`${API}/tags/${myPlaces.id}`)).status).toBe(409);
   });
 
-  it("deletes a list (its places stay) and a group (its lists stay, ungrouped)", async () => {
+  it("deletes a collection (its places stay) and a folder (its collections stay, outside it)", async () => {
     expect((await alice.del(`${API}/tags/${cafes.id}`)).status).toBe(204);
     expect(names(await list())).toEqual(["Corner Cafe", "Kings Park WA"]);
     expect((await list()).items.every((p) => !p.tagIds.includes(cafes.id))).toBe(true);
 
     expect((await alice.del(`${API}/tag-groups/${group.id}`)).status).toBe(204);
-    const lib = (await alice.get(`${API}/library`)).body as LibraryResponse;
-    expect(lib.tagGroups.find((g) => g.id === group.id)).toBeUndefined();
-    expect(lib.tags.find((t) => t.id === food.id)).toMatchObject({ groupId: null });
+    const all = await collections();
+    expect(all.folders.find((g) => g.id === group.id)).toBeUndefined();
+    expect(all.collections.find((t) => t.id === food.id)).toMatchObject({ groupId: null });
   });
 
-  it("sends web edits to phones through /sync, with the icon", async () => {
+  it("sends web edits to phones through /sync, with the icon and description", async () => {
     const before = ((await alice.get(`${API}/sync?since=0`)).body as SyncPullResult).cursor;
     await alice.patch(`${API}/places/${cafe.id}`, { name: "Corner Cafe & Bakery" });
     await alice.patch(`${API}/tags/${food.id}`, { icon: "star" });
@@ -154,15 +211,16 @@ describe("places & lists", () => {
       ["place", "Corner Cafe & Bakery"],
       ["tag", "Food"],
     ]);
-    expect(after.changes[1]!.data).toMatchObject({ icon: "star" });
+    expect(after.changes[1]!.data).toMatchObject({ icon: "star", description: "Where to eat" });
     // A phone that doesn't know icons keeps the list's icon when it edits the list.
     const res = await alice.post(`${API}/sync`, {
       changes: [{ entity: "tag", id: food.id, op: "upsert", updatedAt: Date.now() + 1000, data: { name: "Food!" } }],
     });
     expect(res.body.results[0].status).toBe("applied");
-    expect((await alice.get(`${API}/library`)).body.tags.find((t: LibraryTag) => t.id === food.id)).toMatchObject({
+    expect((await collections()).collections.find((t) => t.id === food.id)).toMatchObject({
       name: "Food!",
       icon: "star",
+      description: "Where to eat",
     });
   });
 

@@ -7,6 +7,7 @@ import type {
   ImportProgress,
   ImportRecordKind,
   IngestPoint,
+  MarkerIcon,
   TrackSourceType,
 } from "@outside/shared";
 
@@ -39,6 +40,8 @@ export interface GeoGeometry {
 export interface GeoFeature {
   geometry: GeoGeometry;
   properties: Record<string, unknown>;
+  /** How the source draws it, in our terms (e.g. a My Maps pin's colour and icon); becomes its own style. */
+  style?: { color?: string; icon?: MarkerIcon };
 }
 
 export interface NormalisedPlace {
@@ -57,6 +60,18 @@ export interface NormalisedPlace {
   details?: Record<string, unknown>;
   /** When the source says it was saved, reviewed or labelled (epoch ms), if it says. */
   ts?: number | null;
+  /** The marker's own style (e.g. a My Maps pin's colour and icon); unset follows its collection. */
+  style?: { color?: string; icon?: MarkerIcon } | null;
+}
+
+/** The collection an untimed file's contents go into (docs/adr/0018-tracks-and-collections.md). */
+export interface CollectionTarget {
+  /** Folder (tag group), e.g. "My Maps". */
+  group: string;
+  /** Collection (tag), e.g. the file's name. */
+  tag: string;
+  /** `source` of the places its points become, e.g. "kml". */
+  placeSource: string;
 }
 
 export interface NormalisedSegment {
@@ -86,9 +101,6 @@ export interface NormalisedActivity {
   sourceFile?: string | null;
 }
 
-/** Something an import-created map should contain (docs/16-maps-and-library.md). */
-export type MapRequestItem = { kind: "layer"; layerName: string } | { kind: "tag"; group: string; tag: string };
-
 /** Where importers send records. Implemented by the server (apps/server/src/modules/imports/sink.ts). */
 export interface ImportSink {
   points(sourceKey: string, batch: IngestPoint[]): Promise<void>;
@@ -96,10 +108,12 @@ export interface ImportSink {
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>;
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
   places(batch: NormalisedPlace[]): Promise<void>;
-  /** Features for an overlay layer, created on first use and named `layerName`. */
-  features(layerName: string, batch: GeoFeature[]): Promise<void>;
-  /** Create a map (once per name and owner) holding layers or tagged places this import wrote. */
-  map(name: string, items: MapRequestItem[]): Promise<void>;
+  /**
+   * An untimed file's contents for one collection (created on first use). Points become places in it
+   * (named by `properties.name`, notes from `description`, the whole record kept, `color` as their
+   * style); lines and areas belong to it. Identical repeats count as duplicates.
+   */
+  features(target: CollectionTarget, batch: GeoFeature[]): Promise<void>;
   /** A record that can't be placed (e.g. a saved place without coordinates). */
   unresolved(label: string, reason: string): void;
   /** A record that's malformed. */

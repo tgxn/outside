@@ -1,19 +1,22 @@
-// Map overlays: layers, places and visits/trips drawn from a map's items (docs/16-maps-and-library.md).
-import type { GeoFeatureCollection, MapItemStyle, SegmentOut } from "@outside/shared";
+// Map overlays: collections (points, lines, areas) and tracks' visits/trips
+// (docs/adr/0018-tracks-and-collections.md).
+import type { GeoFeatureCollection, MarkerIcon, SegmentOut } from "@outside/shared";
 import type { FeatureCollection } from "geojson";
 
 export interface Overlay {
-  /** Map item id. */
+  /** A collection's id, `visits-<trackId>`, or `shown-<id>` for a single place/note. */
   id: string;
-  kind: "layer" | "places" | "segments";
+  kind: "custom" | "segments";
+  /** The default colour; a feature's own `styleColor` (collections) or `color` (trips by mode) wins. */
   color: string;
+  /** Collections: their default marker, size, opacity and line width. Features may set their own. */
+  icon?: MarkerIcon | null;
+  size?: number;
   opacity?: number;
-  /** The item's icon / size / width overrides. */
-  style?: MapItemStyle | null;
+  width?: number;
   data: FeatureCollection;
 }
 
-/** Imported features may carry their own colour (My Maps); otherwise the item's colour. */
 export const asCollection = (g: GeoFeatureCollection): FeatureCollection => g as unknown as FeatureCollection;
 
 /** Visits & trips as features; `colorOf` gives a trip its own colour (e.g. by travel mode). */

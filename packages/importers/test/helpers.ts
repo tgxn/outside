@@ -7,7 +7,7 @@ import type {
   ImportContext,
   ImportFile,
   ImportSink,
-  MapRequestItem,
+  CollectionTarget,
   NormalisedActivity,
   NormalisedPlace,
   NormalisedSegment,
@@ -54,9 +54,10 @@ export class MemorySink implements ImportSink {
   segments_: { key: string | null; seg: NormalisedSegment }[] = [];
   activities: { key: string; a: NormalisedActivity }[] = [];
   places_: NormalisedPlace[] = [];
+  /** By collection name (the target's `tag`). */
   features_ = new Map<string, GeoFeature[]>();
+  targets_ = new Map<string, CollectionTarget>();
   unresolved_: { label: string; reason: string }[] = [];
-  maps_: { name: string; items: MapRequestItem[] }[] = [];
   rejected_: { reason: string; detail?: string }[] = [];
 
   async points(key: string, batch: IngestPoint[]) {
@@ -71,11 +72,9 @@ export class MemorySink implements ImportSink {
   async places(batch: NormalisedPlace[]) {
     this.places_.push(...batch);
   }
-  async features(name: string, batch: GeoFeature[]) {
-    this.features_.set(name, [...(this.features_.get(name) ?? []), ...batch]);
-  }
-  async map(name: string, items: MapRequestItem[]) {
-    this.maps_.push({ name, items });
+  async features(target: CollectionTarget, batch: GeoFeature[]) {
+    this.targets_.set(target.tag, target);
+    this.features_.set(target.tag, [...(this.features_.get(target.tag) ?? []), ...batch]);
   }
   unresolved(label: string, reason: string) {
     this.unresolved_.push({ label, reason });

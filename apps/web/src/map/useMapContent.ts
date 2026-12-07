@@ -1,16 +1,14 @@
-// What the map shows for a time selection: timelines (the personal map's tracks) and map data
-// (layers, places, visits & trips) from the enabled maps. Several maps stack like layers; an item on
-// two maps is drawn once. Track items stored on maps are not drawn: the personal map's timelines
-// decide which tracks are shown (docs/adr/0017-timelines-on-the-personal-map.md).
+// What the map shows for a time selection (docs/adr/0018-tracks-and-collections.md): the tracks that are
+// switched on (with their visits & trips), and the collections that are on. A point in several custom
+// maps on the map is drawn once, by the first of them.
 import {
+  type Collection,
   dayRange,
+  type GeoFeatureCollection,
   type LinesResponse,
   type Lod,
-  type MapDetail,
-  type MapItem,
   type SegmentOut,
   type Track,
-  TRACK_COLORS,
 } from "@outside/shared";
 import { useQueries } from "@tanstack/react-query";
 import type { FeatureCollection } from "geojson";
@@ -21,6 +19,7 @@ import type { TrackData } from "./MapView";
 import type { ColorBy } from "./trackColor";
 import { asCollection, segmentFeatures, type Overlay } from "./overlays";
 
+/** Collections without a colour of their own take one of these, by position. */
 const OVERLAY_COLORS = ["#e8590c", "#7048e8", "#0c8599", "#d6336c", "#2f9e44", "#f08c00"];
 
 /** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
@@ -28,47 +27,27 @@ export const POINTS_MAX_DAYS = 3;
 /** Visits and trips are shown for spans up to this many days. */
 export const SEGMENTS_MAX_DAYS = 31;
 
-export const TIMELINE_KINDS: MapItem["kind"][] = ["track", "segments"];
-export const isTimeline = (i: MapItem): boolean => TIMELINE_KINDS.includes(i.kind);
-
-/** An item as shown in the panel: which map it lives on. */
-export interface ViewItem extends MapItem {
-  mapId: string;
-  mapName: string;
-}
-
-export const itemKey = (i: { kind: string; refId?: string | null; params?: Record<string, unknown> | null }): string =>
-  `${i.kind}:${i.refId ?? ""}:${typeof i.params?.source === "string" ? i.params.source : ""}`;
-
-type PlaceQuery = { tag?: string; tagGroup?: string; place?: string; source?: string; own?: boolean };
-
-/** The GeoJSON query for a map item that holds places (lists, groups, your own, one place). */
-export function placeQuery(item: MapItem): PlaceQuery | null {
-  if (item.kind === "tag") return { tag: item.refId! };
-  if (item.kind === "tag_group") return { tagGroup: item.refId! };
-  if (item.kind === "place") return { place: item.refId! };
-  if (item.kind === "own_content") {
-    const source = typeof item.params?.source === "string" ? item.params.source : undefined;
-    return source ? { source } : { own: true };
-  }
-  return null;
-}
-
 export interface TrackLines {
   track: Track;
   data: FeatureCollection;
-  style?: MapItem["style"];
   /** Visits & trips (imported and found), for activity colouring. */
   segments?: SegmentOut[];
 }
 
+/** A collection that's on, its colour on the map, and its GeoJSON once loaded. */
+export interface ShownCollection {
+  map: Collection;
+  color: string;
+  data: GeoFeatureCollection | undefined;
+}
+
 export interface MapContent {
-  /** All items of the enabled maps, in map order (for the panel). */
-  items: ViewItem[];
   data: TrackData[];
   lines: TrackLines[];
   lod: Lod | null;
   overlays: Overlay[];
+  /** The collections that are on, with their data (for the side list). */
+  collections: ShownCollection[];
   /** Tracks shown (for the timeline, days-with-data and fitting). */
   trackIds: string[];
   /** Google Timeline visits & trips of the shown tracks, in time order (spans up to a month). */
@@ -78,10 +57,13 @@ export interface MapContent {
   loading: boolean;
 }
 
+export const collectionColor = (m: Collection, i: number): string =>
+  m.color ?? OVERLAY_COLORS[i % OVERLAY_COLORS.length]!;
+
 export function useMapContent(
-  maps: MapDetail[],
-  tracks: Track[],
-  /** The personal map's timelines that are switched on (none when the personal map is off). */
+  /** Collections that are on, in panel order. */
+  collections: Collection[],
+  /** Tracks that are switched on. */
   timelineTracks: Track[],
   /** Also load and draw the shown tracks' imported visits & trips (Google Timeline). */
   showVisits: boolean,
@@ -90,25 +72,6 @@ export function useMapContent(
   sel: { fromDay: string; toDay: string; days: number },
   tz: string,
 ): MapContent {
-  const items = useMemo<ViewItem[]>(
-    () =>
-      maps.flatMap((m) =>
-        m.items.filter((i) => i.kind !== "track").map((i) => ({ ...i, mapId: m.id, mapName: m.name })),
-      ),
-    [maps],
-  );
-  // Visible items, each drawn once even if it's on several maps (the first map's style wins).
-  const drawn = useMemo(() => {
-    const seen = new Set<string>();
-    return items.filter((i) => {
-      if (!i.visible) return false;
-      const k = itemKey(i);
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-  }, [items]);
-
   const range = useMemo(
     () => ({ from: dayRange(sel.fromDay, tz).from, to: dayRange(sel.toDay, tz).to }),
     [sel.fromDay, sel.toDay, tz],
@@ -151,25 +114,15 @@ export function useMapContent(
           })),
   });
 
-  const layerItems = drawn.filter((i) => i.kind === "layer");
-  const layers = useQueries({
-    queries: layerItems.map((i) => ({
-      queryKey: qk.layer(i.refId!),
-      queryFn: () => api.layerFeatures(i.refId!),
-      staleTime: 5 * 60_000,
+  const geojson = useQueries({
+    queries: collections.map((m) => ({
+      queryKey: qk.collection(m.id),
+      queryFn: () => api.collectionGeojson(m.id),
+      staleTime: 60_000,
     })),
   });
 
-  const placeItems = drawn.filter((i) => placeQuery(i) !== null);
-  const places = useQueries({
-    queries: placeItems.map((i) => {
-      const q = placeQuery(i)!;
-      return { queryKey: qk.places(q), queryFn: () => api.places(q), staleTime: 60_000 };
-    }),
-  });
-
-  // Visits & trips of the shown tracks come with the timelines; a map's own visits & trips item for
-  // one of those tracks would only draw them twice.
+  // Visits & trips belong to the shown tracks.
   const visitsAvailable = sel.days <= SEGMENTS_MAX_DAYS;
   const visitTracks = showVisits && visitsAvailable ? timelineTracks : [];
   const visitQueries = useQueries({
@@ -187,16 +140,6 @@ export function useMapContent(
     })),
   });
   const segmentsOf = (id: string) => modeQueries[modeTracks.findIndex((t) => t.id === id)]?.data?.items;
-
-  const segmentItems = visitsAvailable
-    ? drawn.filter((i) => i.kind === "segments" && !visitTracks.some((t) => t.id === i.refId))
-    : [];
-  const segments = useQueries({
-    queries: segmentItems.map((i) => ({
-      queryKey: qk.segments(i.refId!, rangeKey),
-      queryFn: () => api.segments({ track: i.refId!, from: range.from, to: range.to }),
-    })),
-  });
 
   const data: TrackData[] = usePoints
     ? shownTracks.map(({ track }, i) => ({
@@ -216,45 +159,34 @@ export function useMapContent(
         segments: segmentsOf(track.id),
       }));
 
+  const shownMaps: ShownCollection[] = collections.map((map, i) => ({
+    map,
+    color: collectionColor(map, i),
+    data: geojson[i]?.data,
+  }));
   const overlays: Overlay[] = [];
-  const overlayColor = (item: MapItem, i: number) => item.color ?? OVERLAY_COLORS[i % OVERLAY_COLORS.length]!;
-  layerItems.forEach((it, i) => {
-    const d = layers[i]?.data;
-    if (d)
-      overlays.push({
-        id: it.id,
-        kind: "layer",
-        color: overlayColor(it, i),
-        opacity: it.style?.opacity,
-        style: it.style,
-        data: asCollection(d),
-      });
-  });
-  placeItems.forEach((it, i) => {
-    const d = places[i]?.data;
-    if (d)
-      overlays.push({
-        id: it.id,
-        kind: "places",
-        color: overlayColor(it, i + 2),
-        opacity: it.style?.opacity,
-        style: it.style,
-        data: asCollection(d),
-      });
-  });
-  segmentItems.forEach((it, i) => {
-    const d = segments[i]?.data;
-    const track = tracks.find((t) => t.id === it.refId);
-    if (d)
-      overlays.push({
-        id: it.id,
-        kind: "segments",
-        color: it.style?.color ?? track?.color ?? TRACK_COLORS[0],
-        opacity: it.style?.opacity,
-        style: it.style,
-        data: segmentFeatures(d.items),
-      });
-  });
+  // A place or note in two collections that are both on is drawn once, by the first (its style wins).
+  const drawnPoints = new Set<string>();
+  for (const { map, color, data } of shownMaps) {
+    if (!data) continue;
+    const features = data.features.filter((f) => {
+      if (f.properties.kind !== "place" && f.properties.kind !== "note") return true;
+      const id = String(f.properties.id);
+      if (drawnPoints.has(id)) return false;
+      drawnPoints.add(id);
+      return true;
+    });
+    overlays.push({
+      id: map.id,
+      kind: "custom",
+      color,
+      icon: map.icon,
+      size: map.style?.size,
+      opacity: map.style?.opacity,
+      width: map.style?.width,
+      data: asCollection({ ...data, features }),
+    });
+  }
 
   const visits: MapContent["visits"] = [];
   visitTracks.forEach((track, i) => {
@@ -271,10 +203,18 @@ export function useMapContent(
   });
   visits.sort((a, b) => a.segment.startTs - b.segment.startTs);
 
-  const loading = [...points, ...layers, ...places, ...segments, ...visitQueries, ...modeQueries, ...lineChunks].some(
-    (q) => q.isLoading,
-  );
-  return { items, data, lines, lod: usePoints ? null : lod, overlays, trackIds, visits, visitsAvailable, loading };
+  const loading = [...points, ...geojson, ...visitQueries, ...modeQueries, ...lineChunks].some((q) => q.isLoading);
+  return {
+    data,
+    lines,
+    lod: usePoints ? null : lod,
+    overlays,
+    collections: shownMaps,
+    trackIds,
+    visits,
+    visitsAvailable,
+    loading,
+  };
 }
 
 /** One MultiLineString feature per day; vertices keep their time as a third coordinate. */

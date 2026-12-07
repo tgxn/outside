@@ -19,7 +19,7 @@ async function importerOf(dir: string): Promise<string[]> {
 }
 
 describe("gpx", () => {
-  it("imports timed tracks as an activity with metrics; the rest as a layer", async () => {
+  it("imports timed tracks as an activity with metrics; the rest as a collection", async () => {
     expect(await importerOf("gpx")).toEqual(["gpx"]);
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "points" }));
@@ -49,9 +49,10 @@ describe("gpx", () => {
       ["LineString", "route"],
       ["Point", "waypoint"],
     ]);
+    expect(sink.targets_.get("Morning Run")).toEqual({ group: "GPX", tag: "Morning Run", placeSource: "gpx" });
   });
 
-  it("puts everything in a layer when asked", async () => {
+  it("puts everything in a collection when asked", async () => {
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "layer" }));
     expect(sink.allPoints()).toEqual([]);
@@ -178,58 +179,47 @@ describe("strava-export", () => {
 });
 
 describe("kml", () => {
-  it("reads My Maps KMZ: layer named after the map, colours, folders, timed tracks", async () => {
+  it("reads My Maps KMZ: one collection named after the map, colours, folders, timed tracks", async () => {
     expect(await importerOf("kml")).toEqual(["kml"]);
     const sink = new MemorySink();
-    await kml.run(await fixtureFiles("kml"), sink, ctx({ pointsAs: "layer" }));
-    const layer = sink.features_.get("Test Trip")!;
-    expect(layer.map((f) => [f.geometry.type, f.properties.name, f.properties.color ?? null])).toEqual([
+    await kml.run(await fixtureFiles("kml"), sink, ctx());
+    expect(sink.targets_.get("Test Trip")).toEqual({ group: "My Maps", tag: "Test Trip", placeSource: "kml" });
+    // Pins, lines and areas all go to the collection; the sink makes the pins places.
+    const map = sink.features_.get("Test Trip")!;
+    expect(map.map((f) => [f.geometry.type, f.properties.name, f.properties.color ?? null])).toEqual([
       ["Point", "Lookout", "#DB4436"],
       ["LineString", "Path", "#0ba9cc"],
       ["Polygon", "Park", null],
     ]);
-    expect(layer[0]!.properties).toMatchObject({
+    expect(map[0]!.properties).toMatchObject({
       description: "Great view\nbring water",
       folder: "Day 1",
       rating: "5",
+      styleUrl: "#icon-503-DB4436-nodesc",
     });
-    expect(sink.maps_).toEqual([{ name: "Test Trip", items: [{ kind: "layer", layerName: "Test Trip" }] }]);
+    // My Maps' colour and icon (503 is its classic pin) become the pin's own style.
+    expect(map.map((f) => f.style)).toEqual([{ color: "#DB4436", icon: "pin" }, { color: "#0ba9cc" }, {}]);
+    expect(sink.places_).toEqual([]);
     expect(sink.points_.get("kml:test-trip")).toEqual([
       { ts: T("2024-07-01T00:00:00Z"), lat: -31.95, lon: 115.86, alt: 3, src: "gps" },
       { ts: T("2024-07-01T00:00:10Z"), lat: -31.951, lon: 115.861, alt: 4, src: "gps" },
     ]);
   });
 
-  it("can turn pins into places tagged with the map name", async () => {
-    const sink = new MemorySink();
-    await kml.run(await fixtureFiles("kml"), sink, ctx({ pointsAs: "places" }));
-    expect(sink.places_).toEqual([
-      {
-        name: "Lookout",
-        notes: "Great view\nbring water",
-        lat: -31.95,
-        lon: 115.86,
-        source: "kml",
-        tags: [{ group: "My Maps", tag: "Test Trip" }],
-        // The placemark's own fields are kept.
-        details: expect.objectContaining({ name: "Lookout" }),
-      },
-    ]);
-    expect(sink.features_.get("Test Trip")).toHaveLength(2);
-    expect(sink.maps_[0]!.items).toEqual([
-      { kind: "layer", layerName: "Test Trip" },
-      { kind: "tag", group: "My Maps", tag: "Test Trip" },
-    ]);
+  it("counts pins as places and the rest as lines and areas", async () => {
+    const a = await kml.analyse(await fixtureFiles("kml"), ctx());
+    expect(a.counts).toMatchObject({ places: 1, features: 2 });
   });
 });
 
 describe("geojson", () => {
-  it("defaults to a layer; timed points can become track points", async () => {
+  it("defaults to a collection; timed points can become track points", async () => {
     expect(await importerOf("geojson")).toEqual(["geojson"]);
     const files = await fixtureFiles("geojson");
     const layer = new MemorySink();
     await geojson.run(files, layer, ctx({ as: "layer" }));
     expect(layer.features_.get("stops")).toHaveLength(3);
+    expect(layer.targets_.get("stops")).toEqual({ group: "GeoJSON", tag: "stops", placeSource: "geojson" });
 
     const pts = new MemorySink();
     await geojson.run(files, pts, ctx({ as: "points", timeProperty: "" }));
@@ -284,7 +274,12 @@ describe("owntracks-rec", () => {
       { ts: 1704067320000, lat: -31.951, lon: 115.861, chg: false, net: "cell" },
     ]);
     expect(sink.places_).toEqual([
-      expect.objectContaining({ name: "Home", radiusM: 100, source: "owntracks-waypoint" }),
+      expect.objectContaining({
+        name: "Home",
+        radiusM: 100,
+        source: "owntracks-waypoint",
+        tags: [{ group: "OwnTracks", tag: "Regions" }],
+      }),
     ]);
     expect(sink.rejected_).toHaveLength(1);
   });

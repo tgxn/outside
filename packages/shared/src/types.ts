@@ -474,6 +474,8 @@ export interface PlaceData {
   source?: string;
   externalIds?: Record<string, string> | null;
   tagIds?: string[];
+  /** Pulled only: the web sets it, and a push without it leaves it alone. */
+  style?: ItemStyle | null;
 }
 
 export interface NoteData {
@@ -483,14 +485,22 @@ export interface NoteData {
   body?: string | null;
   placeId?: string | null;
   tagIds?: string[];
+  /** Pulled only, like PlaceData.style. */
+  style?: ItemStyle | null;
 }
 
+/** A collection. */
 export interface TagData {
   name: string;
   color?: string | null;
-  /** Marker for the list's places on maps (null/absent = dot). */
+  /** Default marker for its points (null/absent = dot). */
   icon?: MarkerIcon | null;
+  /** Its folder. */
   groupId?: string | null;
+  /** Pulled only: description, default style and system role are edited on the web. */
+  description?: string | null;
+  style?: ItemStyle | null;
+  system?: CollectionSystem | null;
 }
 
 export interface TagGroupData {
@@ -679,127 +689,101 @@ export interface InboxEntry {
   isDir: boolean;
 }
 
-// ---------- maps & library (docs/16-maps-and-library.md) ----------
+// ---------- collections (docs/adr/0018-tracks-and-collections.md) ----------
+// A collection is a tag and a folder is a tag group, the rows phones already sync. Its points are places
+// and notes (tag_ids membership, so one point can be in several collections); its lines and areas are
+// features that belong to it alone. Web edits bump seq, so /sync carries them to phones.
 
-export type MapItemKind = "track" | "segments" | "layer" | "tag" | "tag_group" | "place" | "own_content";
-
-/** Marker shapes for points (places, layer pins). */
-export const MARKER_ICONS = ["dot", "star", "pin", "heart", "flag", "square"] as const;
+/** Markers for points (places, notes): a dot, a pin, or a coloured disc with a symbol (like My Maps). */
+export const MARKER_ICONS = [
+  "dot",
+  "pin",
+  "star",
+  "heart",
+  "flag",
+  "home",
+  "work",
+  "bed",
+  "food",
+  "cafe",
+  "bar",
+  "shop",
+  "walk",
+  "mountain",
+  "tree",
+  "camera",
+  "museum",
+  "plane",
+  "train",
+  "car",
+  "parking",
+  "hospital",
+  "info",
+  "question",
+  "square",
+] as const;
 export type MarkerIcon = (typeof MARKER_ICONS)[number];
 
-/** How an item is drawn; anything unset uses the default for its kind. */
-export interface MapItemStyle {
+/**
+ * How a point, line or area is drawn. On a collection it's the default for everything in it; on a
+ * place, note or feature it's that item's own style, and anything unset follows its collection.
+ */
+export interface ItemStyle {
   color?: string;
+  /** 0–1. */
   opacity?: number;
   /** Points: marker shape. */
   icon?: MarkerIcon;
   /** Points: marker scale (1 = normal). */
   size?: number;
-  /** Lines: width in pixels. */
+  /** Lines and outlines: width in pixels. */
   width?: number;
 }
 
-export interface MapSummary {
+/** A collection the app made and relies on. `my-places`: everyone's own places (can't be deleted). */
+export type CollectionSystem = "my-places";
+
+export interface Collection {
   id: string;
   name: string;
   description: string | null;
-  kind: "personal" | "standard";
-  theme: string | null;
-  itemCount: number;
-  /** Created by this import (undoing it deletes the map). */
-  importId: string | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface MapItem {
-  id: string;
-  kind: MapItemKind;
-  refId: string | null;
-  params: Record<string, unknown> | null;
-  visible: boolean;
-  sort: number;
-  label: string | null;
-  style: MapItemStyle | null;
-  // Resolved by the server:
-  name: string;
-  /** Points, features, places or segments, depending on the kind. */
-  count: number | null;
-  color: string | null;
-  /** For track and segments items: the track's data range. */
-  from?: number | null;
-  to?: number | null;
-}
-
-export interface MapDetail extends MapSummary {
-  items: MapItem[];
-}
-
-export interface CreateMapRequest {
-  name: string;
-  description?: string | null;
-}
-
-export interface UpdateMapRequest {
-  name?: string;
-  description?: string | null;
-  theme?: string | null;
-}
-
-export interface AddMapItemRequest {
-  kind: MapItemKind;
-  refId?: string | null;
-  params?: Record<string, unknown> | null;
-  label?: string | null;
-}
-
-export interface UpdateMapItemRequest {
-  visible?: boolean;
-  sort?: number;
-  label?: string | null;
-  style?: MapItemStyle | null;
-}
-
-export interface LibraryLayer {
-  id: string;
-  name: string;
-  featureCount: number;
-  importId: string | null;
-  createdAt: number;
-  mapIds: string[];
-}
-
-export interface LibraryTag {
-  id: string;
-  name: string;
+  /** Default colour and marker (these sync to phones). */
   color: string | null;
   icon: MarkerIcon | null;
+  /** The rest of the default style: size, opacity, width. */
+  style: ItemStyle | null;
+  /** Its folder (a tag group). */
   groupId: string | null;
   groupName: string | null;
+  system: CollectionSystem | null;
   placeCount: number;
+  noteCount: number;
+  lineCount: number;
+  areaCount: number;
+  /** Made by this import (undoing the import deletes it). */
+  importId: string | null;
+  createdAt: number;
 }
 
-export interface LibraryTagGroup {
+/** A folder of collections (one level). */
+export interface Folder {
   id: string;
   name: string;
   color: string | null;
+  mapCount: number;
   placeCount: number;
 }
 
-export interface LibraryResponse {
-  maps: MapSummary[];
-  layers: LibraryLayer[];
-  tagGroups: LibraryTagGroup[];
-  tags: LibraryTag[];
-  /** Places by source (`manual`, `google-visit`, …). */
+export interface CollectionsResponse {
+  folders: Folder[];
+  collections: Collection[];
+  /** Places by source (`manual`, `kml`, `google-saved`, …), for filters. */
   placeSources: { source: string; count: number }[];
-  tracks: Track[];
 }
 
-// ---------- places & lists (docs/16-maps-and-library.md#places--lists) ----------
-// A list is a tag; a group of lists is a tag group. Web edits bump seq, so /sync carries them to phones.
+// ---------- places, notes, lines & areas (the contents of collections) ----------
 
-/** A place as the Places page lists it. */
+/** A place as the collections page lists it. */
 export interface PlaceRow {
   id: string;
   name: string;
@@ -807,9 +791,13 @@ export interface PlaceRow {
   lat: number;
   lon: number;
   source: string;
+  /** The collections it's in. */
   tagIds: string[];
   /** When the source says it was saved, reviewed or labelled (null: it doesn't say). */
   ts: number | null;
+  /** Its own style (null: it follows its collection). */
+  style: ItemStyle | null;
+  createdAt: number;
   updatedAt: number;
 }
 
@@ -818,7 +806,6 @@ export interface PlaceDetail extends PlaceRow {
   /** The source's own record, kept whole by the importer. */
   details: Record<string, unknown> | null;
   externalIds: Record<string, string> | null;
-  createdAt: number;
 }
 
 export interface PlaceListResponse {
@@ -850,20 +837,130 @@ export interface UpdatePlaceRequest {
   notes?: string | null;
   lat?: number;
   lon?: number;
+  /** null: follow its collection again. */
+  style?: ItemStyle | null;
 }
 
-/** Bulk list membership: every place gains `add` and loses `remove`. */
+/** Bulk collection membership: every place gains `add` and loses `remove`. */
 export interface PlaceTagsRequest {
   placeIds: string[];
   add?: string[];
   remove?: string[];
+  /** Don't take anything out of its only collection (those are left as they are, and counted). */
+  keepInOne?: boolean;
+}
+
+/** What a bulk membership change did: rows changed, and rows left in their only collection. */
+export interface TagsResult {
+  updated: number;
+  kept: number;
+}
+
+/** A note (written on the phone or the web): a point with a time. */
+export interface NoteRow {
+  id: string;
+  title: string | null;
+  body: string | null;
+  /** When the note is about (the phone sets it when it's written). */
+  ts: number;
+  lat: number;
+  lon: number;
+  placeId: string | null;
+  /** The collections it's in. */
+  tagIds: string[];
+  style: ItemStyle | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteListResponse {
+  items: NoteRow[];
+  total: number;
+}
+
+export interface NoteListQuery {
+  q?: string;
+  /** A collection id, or `none` for notes in none. */
+  tag?: string;
+  tagGroup?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface CreateNoteRequest {
+  title?: string | null;
+  body?: string | null;
+  lat: number;
+  lon: number;
+  /** Defaults to now. */
+  ts?: number;
+  tagIds?: string[];
+}
+
+export interface UpdateNoteRequest {
+  title?: string | null;
+  body?: string | null;
+  lat?: number;
+  lon?: number;
+  ts?: number;
+  style?: ItemStyle | null;
+}
+
+export interface NoteTagsRequest {
+  noteIds: string[];
+  add?: string[];
+  remove?: string[];
+  keepInOne?: boolean;
+}
+
+/** A line or area of a collection. */
+export interface FeatureRow {
+  id: string;
+  tagId: string;
+  kind: "line" | "area" | "point";
+  /** GeoJSON geometry type (LineString, MultiPolygon, …). */
+  geometryType: string;
+  name: string | null;
+  /** Everything the source said about it. */
+  properties: Record<string, unknown>;
+  style: ItemStyle | null;
+  /** Lines: length; areas: perimeter. */
+  lengthM: number | null;
+  /** Areas only. */
+  areaM2: number | null;
+  /** Bounding box [west, south, east, north], for "show on map". */
+  bbox: [number, number, number, number] | null;
+  importId: string | null;
+  createdAt: number;
+}
+
+export interface FeatureListResponse {
+  items: FeatureRow[];
+  total: number;
+}
+
+export interface UpdateFeatureRequest {
+  /** Move it to another collection. */
+  tagId?: string;
+  style?: ItemStyle | null;
+}
+
+/** Set (or with null, clear) the own style of many items at once. */
+export interface StyleRequest {
+  places?: string[];
+  notes?: string[];
+  features?: string[];
+  style: ItemStyle | null;
 }
 
 export interface CreateTagRequest {
   name: string;
   groupId?: string | null;
+  description?: string | null;
   color?: string | null;
   icon?: MarkerIcon | null;
+  /** Default size, opacity and width (colour and icon have their own fields). */
+  style?: ItemStyle | null;
 }
 
 export type UpdateTagRequest = Partial<CreateTagRequest>;
@@ -873,7 +970,7 @@ export interface TagGroupRequest {
   color?: string | null;
 }
 
-/** GeoJSON returned by /layers/:id/features and /places. */
+/** GeoJSON returned by /tags/:id/geojson and /places. */
 export interface GeoFeatureCollection {
   type: "FeatureCollection";
   features: {

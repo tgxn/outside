@@ -1,15 +1,15 @@
-// The places in the lists shown on the map, for the right-hand panel: search, and click one to fly to
-// it and open its popup (where its lists can be changed).
+// The places and notes of the collections on the map, for the right-hand panel: search, when each is from,
+// and click one to fly to it and open its popup (where its collections and style can be changed).
 import { Anchor, Box, Group, Stack, Text, TextInput } from "@mantine/core";
 import type { MarkerIcon } from "@outside/shared";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useUser } from "../auth";
-import { formatCount } from "../format";
-import { ICON_GLYPH } from "../map/markers";
-import { formatDate } from "./PlaceDetails";
+import { formatCount, formatDateTime } from "../format";
+import { MarkerBadge } from "../map/markerIcons";
+import { placeWhen, sourceLabel } from "./PlaceDetails";
 
-/** A set of places on the map: a list, a group of lists, your own places. */
+/** A collection that's on. */
 export interface ShownList {
   id: string;
   name: string;
@@ -17,16 +17,29 @@ export interface ShownList {
   icon: MarkerIcon | null;
 }
 
+/** A place or note of the collections that are on. */
 export interface ListPlace {
   id: string;
   lon: number;
   lat: number;
   props: Record<string, unknown>;
-  /** The shown lists it's in. */
+  /** The shown collections it's in. */
   lists: ShownList[];
 }
 
-/** The places of the lists on the map, for the right-hand panel: search, click one to fly to it. */
+const num = (v: unknown) => (typeof v === "number" ? v : null);
+
+/** "Saved 3 Mar 2021, 14:05 · Google saved places", or a note's own time. */
+function whenOf(p: ListPlace, tz: string): string | null {
+  const ts = num(p.props.ts);
+  if (p.props.kind === "note") return ts !== null ? `Note · ${formatDateTime(ts, tz)}` : "Note";
+  const source = String(p.props.source ?? "manual");
+  const when = placeWhen(source, ts, num(p.props.createdAt), tz);
+  return [when, sourceLabel(source)].filter(Boolean).join(" · ");
+}
+
+type Sort = "name" | "newest";
+
 export function PlacesList({
   places,
   lists,
@@ -40,18 +53,22 @@ export function PlacesList({
 }) {
   const tz = useUser().timezone;
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<Sort>("name");
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     const text = (p: ListPlace, k: string) => String(p.props[k] ?? "").toLowerCase();
+    const time = (p: ListPlace) => num(p.props.ts) ?? num(p.props.createdAt) ?? 0;
     return places
       .filter((p) => !q || text(p, "name").includes(q) || text(p, "description").includes(q))
-      .sort((a, b) => String(a.props.name ?? "").localeCompare(String(b.props.name ?? "")));
-  }, [places, query]);
+      .sort((a, b) =>
+        sort === "newest" ? time(b) - time(a) : String(a.props.name ?? "").localeCompare(String(b.props.name ?? "")),
+      );
+  }, [places, query, sort]);
 
   if (lists.length === 0)
     return (
       <Text size="sm" c="dimmed">
-        Tick a list under <b>Lists</b> to see its places here.
+        Tick a collection under <b>Collections</b> to see its places and notes here.
       </Text>
     );
 
@@ -59,19 +76,25 @@ export function PlacesList({
     <Stack gap={6}>
       <Group justify="space-between" wrap="nowrap">
         <Text size="xs" c="dimmed" truncate>
-          {lists.length === 1 ? lists[0]!.name : `${lists.length} lists`} ·{" "}
-          {loading ? "…" : `${formatCount(places.length)} places`}
+          {lists.length === 1 ? lists[0]!.name : `${lists.length} collections`} ·{" "}
+          {loading ? "…" : `${formatCount(places.length)} places & notes`}
         </Text>
-        <Anchor component={Link} to="/places" size="xs">
+        <Anchor component={Link} to="/collections" size="xs">
           Manage
         </Anchor>
       </Group>
-      <TextInput
-        size="xs"
-        placeholder="Search these places"
-        value={query}
-        onChange={(e) => setQuery(e.currentTarget.value)}
-      />
+      <Group gap={6} wrap="nowrap">
+        <TextInput
+          size="xs"
+          placeholder="Search these"
+          value={query}
+          onChange={(e) => setQuery(e.currentTarget.value)}
+          style={{ flex: 1 }}
+        />
+        <Anchor size="xs" component="button" onClick={() => setSort(sort === "name" ? "newest" : "name")}>
+          {sort === "name" ? "A–Z" : "Newest"}
+        </Anchor>
+      </Group>
       <Stack gap={0}>
         {shown.map((p) => (
           <Box
@@ -83,26 +106,24 @@ export function PlacesList({
             onClick={() => onPick(p)}>
             <Group gap={6} wrap="nowrap" justify="space-between">
               <Text size="sm" truncate>
-                {p.props.name ? String(p.props.name) : "Place"}
+                {p.props.name ? String(p.props.name) : p.props.kind === "note" ? "Note" : "Place"}
               </Text>
               <Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
                 {p.lists.map((t) => (
-                  <Text key={t.id} size="xs" c={t.color ?? "dimmed"} title={t.name}>
-                    {t.icon ? ICON_GLYPH[t.icon] : "●"}
-                  </Text>
+                  <span key={t.id} title={t.name}>
+                    <MarkerBadge icon={t.icon ?? "dot"} color={t.color ?? "#868e96"} size={14} />
+                  </span>
                 ))}
               </Group>
             </Group>
-            {typeof p.props.savedTs === "number" && (
-              <Text size="xs" c="dimmed">
-                {formatDate(p.props.savedTs, tz)}
-              </Text>
-            )}
+            <Text size="xs" c="dimmed" truncate>
+              {whenOf(p, tz)}
+            </Text>
           </Box>
         ))}
         {!loading && shown.length === 0 && (
           <Text size="sm" c="dimmed" p="xs">
-            {places.length ? "No places match." : "These lists are empty."}
+            {places.length ? "Nothing matches." : "These collections have no places or notes."}
           </Text>
         )}
       </Stack>

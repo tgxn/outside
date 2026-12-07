@@ -1,6 +1,6 @@
 # ADR 0014: Maps are collections of references
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0018](0018-tracks-and-collections.md) (2026-12-07, step 3f: `maps` and `map_items` were dropped)
 - **Date:** 2026-12-02
 
 ## Context

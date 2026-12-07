@@ -1,84 +1,48 @@
-// Marker shapes drawn once on a canvas and registered with MapLibre as SDF images, so one image can
-// be tinted any colour (icon-color) and scaled (icon-size).
-import { MARKER_ICONS, type MarkerIcon } from "@outside/shared";
+// Marker images for collections' places and notes on the map. Each marker is painted the first time
+// the map asks for it (its missing-image resolver), at its final size and at the screen's pixel density, so the
+// map shows it 1:1: crisp, anti-aliased by the canvas. (Painting bigger and letting the map scale it
+// down aliased badly on 1× screens.) Ids are `outside-marker-<shape>-<rrggbb>-<size × 10>`; MapView
+// builds them from each feature's own style or its collection's. The shapes are in markerIcons.tsx.
+import { MARKER_ICONS } from "@outside/shared";
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { NOTE_MARKER, paintMarker, type Shape } from "./markerIcons";
 
-const PX = 48; // drawn at 2× for a 24 px marker
+export { NOTE_MARKER } from "./markerIcons";
 
-/** Text stand-ins for the marker shapes, for menus and pickers. */
-export const ICON_GLYPH: Record<MarkerIcon, string> = {
-  dot: "●",
-  star: "★",
-  pin: "📍",
-  heart: "♥",
-  flag: "⚑",
-  square: "■",
-};
+/** Logical size of a marker at size 1 (the disc is 20/24 of it, so about 17 px across). */
+const SIZE = 21;
+const SHAPES: readonly string[] = [...MARKER_ICONS, NOTE_MARKER];
 
-function draw(ctx: CanvasRenderingContext2D, icon: MarkerIcon): void {
-  const c = PX / 2;
-  ctx.fillStyle = "#fff";
-  ctx.beginPath();
-  switch (icon) {
-    case "dot":
-      ctx.arc(c, c, PX * 0.3, 0, Math.PI * 2);
-      break;
-    case "square":
-      ctx.rect(PX * 0.22, PX * 0.22, PX * 0.56, PX * 0.56);
-      break;
-    case "star": {
-      const outer = PX * 0.46;
-      const inner = outer * 0.45;
-      for (let i = 0; i < 10; i++) {
-        const r = i % 2 === 0 ? outer : inner;
-        const a = -Math.PI / 2 + (i * Math.PI) / 5;
-        ctx.lineTo(c + r * Math.cos(a), c + r * Math.sin(a) + PX * 0.04);
-      }
-      ctx.closePath();
-      break;
-    }
-    case "heart": {
-      const s = PX * 0.42;
-      ctx.moveTo(c, c + s * 0.85);
-      ctx.bezierCurveTo(c - s * 1.3, c - s * 0.1, c - s * 0.55, c - s * 0.95, c, c - s * 0.35);
-      ctx.bezierCurveTo(c + s * 0.55, c - s * 0.95, c + s * 1.3, c - s * 0.1, c, c + s * 0.85);
-      break;
-    }
-    case "pin": {
-      const r = PX * 0.24;
-      ctx.arc(c, PX * 0.34, r, Math.PI * 0.85, Math.PI * 0.15);
-      ctx.lineTo(c, PX * 0.92);
-      ctx.closePath();
-      break;
-    }
-    case "flag":
-      ctx.rect(PX * 0.26, PX * 0.14, PX * 0.07, PX * 0.74);
-      ctx.moveTo(PX * 0.33, PX * 0.14);
-      ctx.lineTo(PX * 0.8, PX * 0.3);
-      ctx.lineTo(PX * 0.33, PX * 0.46);
-      ctx.closePath();
-      break;
-  }
-  ctx.fill();
+export const MARKER_PREFIX = "outside-marker-";
+
+/** Device pixels per CSS pixel, at least 1 (and whole, so edges land on pixels). */
+const density = () => Math.max(1, Math.ceil(window.devicePixelRatio || 1));
+
+/** The image for `outside-marker-<shape>-<rrggbb>-<size×10>`, or null for an id that isn't ours. */
+function drawMarker(id: string, ratio: number): ImageData | null {
+  const m = new RegExp(`^${MARKER_PREFIX}([a-z]+)-([0-9a-f]{6})-(\\d+)$`).exec(id);
+  if (!m || !SHAPES.includes(m[1]!)) return null;
+  const size = Math.min(Math.max(Number(m[3]) / 10, 0.3), 3);
+  const px = Math.round(SIZE * size * ratio);
+  const canvas = document.createElement("canvas");
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  paintMarker(ctx, m[1] as Shape, `#${m[2]}`, px);
+  return ctx.getImageData(0, 0, px, px);
 }
 
-export const markerImage = (icon: MarkerIcon): string => `outside-marker-${icon}`;
-
-/** Add any marker images the style is missing (styles drop images when the theme changes). */
-export function addMarkerImages(map: MapLibreMap): void {
-  for (const icon of MARKER_ICONS) {
-    const id = markerImage(icon);
-    if (map.hasImage(id)) continue;
-    const canvas = document.createElement("canvas");
-    canvas.width = PX;
-    canvas.height = PX;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    draw(ctx, icon);
-    map.addImage(id, ctx.getImageData(0, 0, PX, PX), { sdf: true, pixelRatio: 2 });
-  }
+/**
+ * Paint marker images as the map asks for them (also after a theme change drops them). This has to be
+ * MapLibre's missing-image resolver: since 6.x a `styleimagemissing` listener can't supply the image
+ * for the request that's waiting for it, so markers only showed up after a later redraw.
+ */
+export function registerMarkerImages(map: MapLibreMap): void {
+  map.setMissingStyleImageResolver((id) => {
+    if (!id.startsWith(MARKER_PREFIX) || map.hasImage(id)) return;
+    const ratio = density();
+    const img = drawMarker(id, ratio);
+    if (img) map.addImage(id, img, { pixelRatio: ratio });
+  });
 }
-
-/** Where a marker's anchor sits: pins and flags stand on their point, the rest are centred. */
-export const markerAnchor = (icon: MarkerIcon): "bottom" | "center" =>
-  icon === "pin" || icon === "flag" ? "bottom" : "center";

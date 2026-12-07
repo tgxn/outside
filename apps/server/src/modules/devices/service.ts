@@ -8,7 +8,6 @@ import {
 } from "@outside/shared";
 import { eq } from "drizzle-orm";
 import type { AppContext } from "../../context";
-import { addTrackToPersonalMap } from "../maps/service";
 import { devices, type DeviceRow, type TrackRow } from "../../db/schema";
 import { notFound } from "../../lib/errors";
 import { newId } from "../../lib/ids";
@@ -68,8 +67,6 @@ export async function createDeviceWithTrack(
       .returning();
     return { device: device!, track };
   });
-  // A new phone shows up on its owner's personal map.
-  await addTrackToPersonalMap(ctx, input.userId, created.track.id);
   return created;
 }
 

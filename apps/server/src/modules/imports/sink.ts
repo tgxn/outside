@@ -1,9 +1,9 @@
 // The server side of ImportSink (docs/08-importers.md#lifecycle): resolves each source to a track,
 // writes idempotently (re-imports report duplicates), stamps import_id on everything for undo.
 import type {
+  CollectionTarget,
   GeoFeature,
   ImportSink,
-  MapRequestItem,
   NormalisedActivity,
   NormalisedPlace,
   NormalisedSegment,
@@ -19,12 +19,14 @@ import type {
 import { checkIngestPoint } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
 import type { UserRow } from "../../db/schema";
+import { COLOR_RE } from "../../lib/body";
 import { newId } from "../../lib/ids";
 import { insertTrack, requireTrackAccess } from "../tracks/service";
-import { addToPersonalMap, DEFAULT_LIST_RE } from "../maps/service";
 
 const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 const SAMPLE_MAX = 20;
+/** Lists of favourites: a new one gets a star as its marker. */
+const STARRED_RE = /^(saved places|starred)/i;
 
 const INSERT_POINTS = `
 INSERT INTO points (track_id, ts, geom, accuracy, altitude, vertical_accuracy, speed, bearing,
@@ -62,11 +64,8 @@ export class RunState {
   private placeKeys: Map<string, string> | null = null;
   private tagGroups = new Map<string, string>();
   private tags = new Map<string, string>();
-  private layers = new Map<string, string | null>();
   /** Group id → its track, shared by every section of the run (docs/adr/0015). */
   private groupTracks = new Map<string, Promise<string>>();
-  /** Tracks created for groups, so later members also record their origin key. */
-  readonly mapsCreated: string[] = [];
 
   constructor(
     readonly ctx: AppContext,
@@ -176,7 +175,7 @@ export class RunState {
     return this.placeKeys;
   }
 
-  /** Find or create a tag group / tag by name (owner-wide), created rows carry the import_id. */
+  /** Find or create a folder / collection (tag group / tag) by name, owner-wide; created rows carry the import_id. */
   async tagId(group: string, tag: string): Promise<string> {
     const tKey = `${group}\u0000${tag}`;
     const cached = this.tags.get(tKey);
@@ -203,11 +202,9 @@ export class RunState {
     const id = found.rows[0]?.id ?? newId();
     if (!found.rows[0]) {
       await this.ctx.pool.query(
-        "INSERT INTO tags (id, owner_id, updated_at, name, group_id, import_id) VALUES ($1, $2, now(), $3, $4, $5)",
-        [id, this.owner.id, tag, groupId, this.importId],
+        "INSERT INTO tags (id, owner_id, updated_at, name, group_id, import_id, icon) VALUES ($1, $2, now(), $3, $4, $5, $6)",
+        [id, this.owner.id, tag, groupId, this.importId, STARRED_RE.test(tag) ? "star" : null],
       );
-      // Saved / starred / favourite places are on the personal map from the start.
-      if (DEFAULT_LIST_RE.test(tag)) await addToPersonalMap(this.ctx, this.owner.id, "tag", id);
     }
     this.tags.set(tKey, id);
     return id;
@@ -223,15 +220,19 @@ export class RunState {
     if (existing) {
       // Same place again (re-import, or saved in several lists): add any new tags, and keep what this
       // source says about it too (its fields win where both have one; the earliest source time stays).
+      // A style from the source only fills what the place's own style doesn't set (yours wins), so
+      // re-importing a My Maps file brings its icons to pins imported before icons were kept.
       await this.ctx.pool.query(
         `UPDATE places SET tag_ids = ARRAY(SELECT DISTINCT unnest(tag_ids || $2::uuid[])),
                            details = CASE WHEN $3::jsonb IS NULL THEN details ELSE COALESCE(details, '{}') || $3::jsonb END,
                            source_ts = LEAST(source_ts, ${TS("$4")}),
+                           style = CASE WHEN $5::jsonb IS NULL THEN style ELSE $5::jsonb || COALESCE(style, '{}') END,
                            updated_at = now(), seq = nextval('sync_seq')
           WHERE id = $1 AND (NOT (tag_ids @> $2::uuid[])
                  OR ($3::jsonb IS NOT NULL AND NOT COALESCE(details, '{}') @> $3::jsonb)
-                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")})))`,
-        [existing, tagIds, json(p.details), p.ts ?? null],
+                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")}))
+                 OR ($5::jsonb IS NOT NULL AND NOT COALESCE(style, '{}') ?& ARRAY(SELECT jsonb_object_keys($5::jsonb))))`,
+        [existing, tagIds, json(p.details), p.ts ?? null, json(p.style)],
       );
       this.add("places", 0, 1);
       return existing;
@@ -239,9 +240,9 @@ export class RunState {
     const id = newId();
     await this.ctx.pool.query(
       `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, tag_ids, import_id,
-                           details, source_ts)
+                           details, source_ts, style)
        VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), $7, $8, $9::jsonb, $10::uuid[], $11,
-               $12::jsonb, ${TS("$13")})`,
+               $12::jsonb, ${TS("$13")}, $14::jsonb)`,
       [
         id,
         this.owner.id,
@@ -256,70 +257,11 @@ export class RunState {
         this.importId,
         json(p.details),
         p.ts ?? null,
+        json(p.style),
       ],
     );
     ids.set(key, id);
     this.add("places", 1, 0);
-    return id;
-  }
-
-  /** Create a map for this import (skipped when an import already made one with this name). */
-  async map(name: string, items: MapRequestItem[]): Promise<void> {
-    const exists = await this.ctx.pool.query(
-      "SELECT 1 FROM maps WHERE owner_id = $1 AND name = $2 AND import_id IS NOT NULL LIMIT 1",
-      [this.owner.id, name],
-    );
-    if (exists.rowCount) return;
-    const refs: { kind: "layer" | "tag"; refId: string }[] = [];
-    for (const item of items) {
-      if (item.kind === "layer") {
-        const id = (await this.layerId(item.layerName)) ?? (await this.existingLayerId(item.layerName));
-        if (id) refs.push({ kind: "layer", refId: id });
-      } else refs.push({ kind: "tag", refId: await this.tagId(item.group, item.tag) });
-    }
-    if (refs.length === 0) return;
-    const mapId = newId();
-    await this.ctx.pool.query(
-      "INSERT INTO maps (id, owner_id, name, kind, import_id) VALUES ($1, $2, $3, 'standard', $4)",
-      [mapId, this.owner.id, name.slice(0, 200), this.importId],
-    );
-    let sort = 0;
-    for (const r of refs) {
-      await this.ctx.pool.query("INSERT INTO map_items (id, map_id, kind, ref_id, sort) VALUES ($1, $2, $3, $4, $5)", [
-        newId(),
-        mapId,
-        r.kind,
-        r.refId,
-        sort++,
-      ]);
-    }
-    this.mapsCreated.push(mapId);
-  }
-
-  private async existingLayerId(name: string): Promise<string | null> {
-    const { rows } = await this.ctx.pool.query<{ id: string }>(
-      "SELECT id FROM layers WHERE owner_id = $1 AND name = $2 LIMIT 1",
-      [this.owner.id, name],
-    );
-    return rows[0]?.id ?? null;
-  }
-
-  /** One overlay layer per name per owner; a layer that already exists means a re-import (skipped). */
-  async layerId(name: string): Promise<string | null> {
-    if (this.layers.has(name)) return this.layers.get(name)!;
-    const found = await this.ctx.pool.query<{ id: string }>(
-      "SELECT id FROM layers WHERE owner_id = $1 AND name = $2 LIMIT 1",
-      [this.owner.id, name],
-    );
-    let id: string | null = null;
-    if (!found.rows[0]) {
-      id = newId();
-      await this.ctx.pool.query(
-        "INSERT INTO layers (id, owner_id, name, kind, import_id) VALUES ($1, $2, $3, 'geojson', $4)",
-        [id, this.owner.id, name.slice(0, 200), this.importId],
-      );
-    }
-    this.layers.set(name, id);
     return id;
   }
 }
@@ -552,28 +494,76 @@ export class ServerSink implements ImportSink {
     for (const p of batch) await this.run.place(p);
   }
 
-  async features(layerName: string, batch: GeoFeature[]): Promise<void> {
-    const layerId = await this.run.layerId(layerName);
-    if (!layerId) {
-      this.run.add("features", 0, batch.length);
-      return;
-    }
+  /** An untimed file's collection: points become its places, lines and areas belong to it. */
+  async features(target: CollectionTarget, batch: GeoFeature[]): Promise<void> {
+    const tagId = await this.run.tagId(target.group, target.tag);
     for (const f of batch) {
+      const props = f.properties ?? {};
+      // The importer's style hint (a My Maps colour and icon), else a colour property of the source's.
+      const color =
+        f.style?.color && COLOR_RE.test(f.style.color)
+          ? f.style.color
+          : typeof props.color === "string" && COLOR_RE.test(props.color)
+            ? props.color
+            : undefined;
+      if (f.geometry.type === "Point") {
+        const [lon, lat] = (f.geometry.coordinates as number[] | undefined) ?? [];
+        if (typeof lat !== "number" || typeof lon !== "number" || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+          this.run.reject("invalid_geometry", "point without valid coordinates");
+          continue;
+        }
+        // Built as the migration from layers built them (0009_custom_maps_data), so re-imports match.
+        await this.run.place({
+          name: typeof props.name === "string" && props.name ? props.name : "Pin",
+          notes: typeof props.description === "string" && props.description ? props.description : null,
+          lat,
+          lon,
+          source: target.placeSource,
+          tags: [{ group: target.group, tag: target.tag }],
+          details: { ...props },
+          style:
+            color || f.style?.icon
+              ? { ...(color ? { color } : {}), ...(f.style?.icon ? { icon: f.style.icon } : {}) }
+              : null,
+        });
+        continue;
+      }
       try {
+        // The same line or area (its geometry) already in this collection is a duplicate; anything new
+        // the source says about it now (e.g. a field an older import didn't keep) joins its properties.
+        const geom = JSON.stringify(f.geometry);
+        const found = await this.run.ctx.pool.query<{ id: string }>(
+          `SELECT id FROM layer_features
+            WHERE tag_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
+          [tagId, geom],
+        );
+        if (found.rows[0]) {
+          await this.run.ctx.pool.query(
+            `UPDATE layer_features SET properties = COALESCE(properties, '{}') || $2::jsonb
+              WHERE id = $1 AND NOT COALESCE(properties, '{}') @> $2::jsonb`,
+            [found.rows[0].id, JSON.stringify(props)],
+          );
+          this.run.add("features", 0, 1);
+          continue;
+        }
         await this.run.ctx.pool.query(
-          `INSERT INTO layer_features (id, layer_id, geom, properties)
-           VALUES ($1, $2, ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), $4::jsonb)`,
-          [newId(), layerId, JSON.stringify(f.geometry), JSON.stringify(f.properties)],
+          `INSERT INTO layer_features (id, owner_id, tag_id, geom, properties, style, import_id)
+           VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), $5::jsonb, $6::jsonb, $7)`,
+          [
+            newId(),
+            this.run.owner.id,
+            tagId,
+            geom,
+            JSON.stringify(props),
+            color ? JSON.stringify({ color }) : null,
+            this.run.importId,
+          ],
         );
         this.run.add("features", 1, 0);
       } catch (err) {
         this.run.reject("invalid_geometry", err instanceof Error ? err.message.slice(0, 200) : undefined);
       }
     }
-  }
-
-  async map(name: string, items: MapRequestItem[]): Promise<void> {
-    await this.run.map(name, items);
   }
 
   unresolved(label: string, reason: string): void {

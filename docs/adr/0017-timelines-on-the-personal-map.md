@@ -1,6 +1,6 @@
 # ADR 0017: Timelines belong to the personal map and show every track you can read
 
-- **Status:** accepted (amends [ADR 0014](0014-maps-as-collections.md))
+- **Status:** superseded by [ADR 0018](0018-tracks-and-collections.md) (2026-12-07: tracks are on the one main map; own on and shared off by default, as here)
 - **Date:** 2026-12-05
 
 ## Context
