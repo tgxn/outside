@@ -1,19 +1,30 @@
-// Which custom maps are on the map: a searchable dropdown grouped by folder. Tick a custom map (or a
+// Which collections are on the map: a searchable dropdown grouped by folder. Tick a collection (or a
 // whole folder) to add it to what's shown, click a name to show only that one.
-import { Button, Checkbox, Group, Popover, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
-import type { CustomMap } from "@outside/shared";
+import {
+  Anchor,
+  Button,
+  Checkbox,
+  Group,
+  Popover,
+  ScrollArea,
+  Stack,
+  Text,
+  TextInput,
+  UnstyledButton,
+} from "@mantine/core";
+import type { Collection } from "@outside/shared";
 import { useMemo, useState } from "react";
 import { formatCount } from "../format";
 
-/** Everything in a custom map: places, notes, lines and areas. */
-export const itemCount = (t: CustomMap) => t.placeCount + t.noteCount + t.lineCount + t.areaCount;
+/** Everything in a collection: places, notes, lines and areas. */
+export const itemCount = (t: Collection) => t.placeCount + t.noteCount + t.lineCount + t.areaCount;
 
-export function CustomMapPicker({
+export function CollectionPicker({
   tags,
   value,
   onChange,
 }: {
-  tags: CustomMap[];
+  tags: Collection[];
   value: string[];
   onChange: (ids: string[]) => void;
 }) {
@@ -22,16 +33,16 @@ export function CustomMapPicker({
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const hit = tags.filter((t) => !q || t.name.toLowerCase().includes(q) || t.groupName?.toLowerCase().includes(q));
-    const by = new Map<string, CustomMap[]>();
+    const by = new Map<string, Collection[]>();
     for (const t of hit) (by.get(t.groupName ?? "") ?? by.set(t.groupName ?? "", []).get(t.groupName ?? "")!).push(t);
     return [...by.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
   }, [tags, query]);
 
   const on = tags.filter((t) => value.includes(t.id));
   const summary =
-    on.length === 0 ? "Add custom maps" : on.length === 1 ? on[0]!.name : `${on[0]!.name} + ${on.length - 1} more`;
+    on.length === 0 ? "Add collections" : on.length === 1 ? on[0]!.name : `${on[0]!.name} + ${on.length - 1} more`;
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
-  const toggleAll = (items: CustomMap[]) => {
+  const toggleAll = (items: Collection[]) => {
     const ids = items.map((t) => t.id);
     const allOn = ids.every((id) => value.includes(id));
     onChange(allOn ? value.filter((id) => !ids.includes(id)) : [...new Set([...value, ...ids])]);
@@ -63,14 +74,14 @@ export function CustomMapPicker({
         <Stack gap="xs">
           <TextInput
             size="sm"
-            placeholder={`Search ${tags.length} custom maps`}
+            placeholder={`Search ${tags.length} collections`}
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             data-autofocus
           />
           <Group justify="space-between">
             <Text size="xs" c="dimmed">
-              Tick to add (a folder: all of it). Click a name to show only that one.
+              Tick to add. Click a name to show only that one.
             </Text>
             {value.length > 0 && (
               <Button size="compact-xs" variant="subtle" onClick={() => onChange([])}>
@@ -82,25 +93,20 @@ export function CustomMapPicker({
             <Stack gap={8}>
               {groups.length === 0 && (
                 <Text size="sm" c="dimmed">
-                  No custom maps match.
+                  No collections match.
                 </Text>
               )}
               {groups.map(([group, items]) => (
                 <Stack key={group} gap={2}>
                   {group && (
-                    <Group gap="sm" wrap="nowrap" px={4}>
-                      <Checkbox
-                        size="xs"
-                        checked={items.every((t) => value.includes(t.id))}
-                        indeterminate={
-                          !items.every((t) => value.includes(t.id)) && items.some((t) => value.includes(t.id))
-                        }
-                        onChange={() => toggleAll(items)}
-                        aria-label={`Show all of ${group}`}
-                      />
-                      <Text size="xs" fw={700} c="dimmed" tt="uppercase">
+                    // A folder is a heading with "add all", so it doesn't read as another tickbox.
+                    <Group gap="sm" wrap="nowrap" justify="space-between" px={4} mt={4}>
+                      <Text size="xs" fw={700} c="dimmed" tt="uppercase" truncate>
                         {group}
                       </Text>
+                      <Anchor size="xs" component="button" onClick={() => toggleAll(items)}>
+                        {items.every((t) => value.includes(t.id)) ? "Remove all" : "Add all"}
+                      </Anchor>
                     </Group>
                   )}
                   {items.map((t) => (

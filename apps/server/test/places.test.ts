@@ -1,7 +1,7 @@
-// Custom maps and their places (docs/adr/0018-tracks-and-custom-maps.md).
+// Collections and their places (docs/adr/0018-tracks-and-collections.md).
 import type {
-  CustomMap,
-  CustomMapsResponse,
+  Collection,
+  CollectionsResponse,
   Folder,
   GeoFeatureCollection,
   PlaceDetail,
@@ -21,8 +21,8 @@ let bob: ReturnType<typeof webAgent>;
 
 const list = (q = "") => alice.get(`${API}/places/list${q}`).then((r) => r.body as PlaceListResponse);
 const names = (r: PlaceListResponse) => r.items.map((p) => p.name);
-const newTag = (b: object) => alice.post(`${API}/tags`, b).then((r) => r.body as CustomMap);
-const customMaps = () => alice.get(`${API}/tags`).then((r) => r.body as CustomMapsResponse);
+const newTag = (b: object) => alice.post(`${API}/tags`, b).then((r) => r.body as Collection);
+const collections = () => alice.get(`${API}/tags`).then((r) => r.body as CollectionsResponse);
 const newPlace = (b: object) => alice.post(`${API}/places`, b).then((r) => r.body as PlaceRow);
 
 beforeAll(async () => {
@@ -37,16 +37,16 @@ afterAll(async () => {
   await env?.close();
 });
 
-describe("custom maps and places", () => {
+describe("collections and places", () => {
   let group: Folder;
-  let food: CustomMap;
-  let cafes: CustomMap;
-  let myPlaces: CustomMap;
+  let food: Collection;
+  let cafes: Collection;
+  let myPlaces: Collection;
   let cafe: PlaceRow;
   let park: PlaceRow;
 
-  it("creates custom maps, folders and places; a place with no custom map goes in My places", async () => {
-    myPlaces = (await customMaps()).customMaps.find((m) => m.system === "my-places")!;
+  it("creates collections, folders and places; a place with no collection goes in My places", async () => {
+    myPlaces = (await collections()).collections.find((m) => m.system === "my-places")!;
     expect(myPlaces).toMatchObject({ name: "My places", placeCount: 0 });
     group = (await alice.post(`${API}/tag-groups`, { name: "Eating" })).body as Folder;
     food = await newTag({
@@ -117,22 +117,34 @@ describe("custom maps and places", () => {
     await alice.del(`${API}/places/${id}`);
   });
 
-  it("edits, styles and moves places between custom maps in bulk", async () => {
+  it("edits, styles and moves places between collections in bulk", async () => {
     const edited = (await alice.patch(`${API}/places/${park.id}`, { name: "Kings Park WA", notes: null })).body;
     expect(edited).toMatchObject({ name: "Kings Park WA", notes: null });
     const both = [cafe.id, park.id];
-    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({ updated: 2 });
+    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({
+      updated: 2,
+      kept: 0,
+    });
     // Already in it: nothing changes, nothing is touched.
-    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({ updated: 0 });
+    expect((await alice.post(`${API}/places/tags`, { placeIds: both, add: [cafes.id] })).body).toEqual({
+      updated: 0,
+      kept: 0,
+    });
     await alice.post(`${API}/places/tags`, { placeIds: [cafe.id], remove: [food.id] });
     expect(names(await list(`?tag=${cafes.id}`))).toEqual(["Corner Cafe", "Kings Park WA"]);
     expect(names(await list(`?tag=${food.id}`))).toEqual([]);
+    // keepInOne never takes a place out of its only collection: Corner Cafe is only in Cafes now,
+    // Kings Park is in My places too.
+    const out = await alice.post(`${API}/places/tags`, { placeIds: both, remove: [cafes.id], keepInOne: true });
+    expect(out.body).toEqual({ updated: 1, kept: 1 });
+    expect(names(await list(`?tag=${cafes.id}`))).toEqual(["Corner Cafe"]);
+    await alice.post(`${API}/places/tags`, { placeIds: [park.id], add: [cafes.id] });
 
     const starred = (await alice.patch(`${API}/places/${cafe.id}`, { style: { icon: "star", size: 1.5 } })).body;
     expect(starred.style).toEqual({ icon: "star", size: 1.5 });
     expect((await alice.patch(`${API}/places/${cafe.id}`, { style: { icon: "rocket" } })).status).toBe(400);
     expect((await alice.patch(`${API}/places/${cafe.id}`, { style: null })).body.style).toBeNull();
-    // Many at once, and back to following the custom map.
+    // Many at once, and back to following the collection.
     expect((await alice.post(`${API}/styles`, { places: both, style: { color: "#00ff00" } })).body).toEqual({
       updated: 2,
     });
@@ -144,7 +156,7 @@ describe("custom maps and places", () => {
     expect((await list(`?tag=${cafes.id}`)).items.map((p) => p.style)).toEqual([null, null]);
   });
 
-  it("serves a custom map's GeoJSON with each point's own style", async () => {
+  it("serves a collection's GeoJSON with each point's own style", async () => {
     await alice.patch(`${API}/tags/${cafes.id}`, { icon: "flag", color: "#00ff00" });
     await alice.patch(`${API}/places/${cafe.id}`, { style: { color: "#0000ff" } });
     const fc = (await alice.get(`${API}/tags/${cafes.id}/geojson`)).body as GeoFeatureCollection;
@@ -155,8 +167,8 @@ describe("custom maps and places", () => {
       ]),
     );
     expect(fc.features.find((f) => f.id === park.id)!.properties.styleColor).toBeUndefined();
-    const all = await customMaps();
-    expect(all.customMaps.find((t) => t.id === cafes.id)).toMatchObject({
+    const all = await collections();
+    expect(all.collections.find((t) => t.id === cafes.id)).toMatchObject({
       icon: "flag",
       color: "#00ff00",
       placeCount: 2,
@@ -164,12 +176,12 @@ describe("custom maps and places", () => {
     expect((await bob.get(`${API}/tags/${cafes.id}/geojson`)).status).toBe(404);
   });
 
-  it("merges a custom map into another, moving its places", async () => {
+  it("merges a collection into another, moving its places", async () => {
     const want = await newTag({ name: "Want to go" });
     const dup = await newTag({ name: "Default list(1)" });
     await alice.post(`${API}/places/tags`, { placeIds: [park.id], add: [dup.id] });
 
-    const merged = (await alice.post(`${API}/tags/${dup.id}/merge`, { into: want.id })).body as CustomMap;
+    const merged = (await alice.post(`${API}/tags/${dup.id}/merge`, { into: want.id })).body as Collection;
     expect(merged).toMatchObject({ id: want.id, placeCount: 1 });
     expect(names(await list(`?tag=${want.id}`))).toEqual(["Kings Park WA"]);
     expect((await alice.get(`${API}/places/list?tag=${dup.id}`)).body.items).toEqual([]);
@@ -179,15 +191,15 @@ describe("custom maps and places", () => {
     expect((await alice.del(`${API}/tags/${myPlaces.id}`)).status).toBe(409);
   });
 
-  it("deletes a custom map (its places stay) and a folder (its custom maps stay, outside it)", async () => {
+  it("deletes a collection (its places stay) and a folder (its collections stay, outside it)", async () => {
     expect((await alice.del(`${API}/tags/${cafes.id}`)).status).toBe(204);
     expect(names(await list())).toEqual(["Corner Cafe", "Kings Park WA"]);
     expect((await list()).items.every((p) => !p.tagIds.includes(cafes.id))).toBe(true);
 
     expect((await alice.del(`${API}/tag-groups/${group.id}`)).status).toBe(204);
-    const all = await customMaps();
+    const all = await collections();
     expect(all.folders.find((g) => g.id === group.id)).toBeUndefined();
-    expect(all.customMaps.find((t) => t.id === food.id)).toMatchObject({ groupId: null });
+    expect(all.collections.find((t) => t.id === food.id)).toMatchObject({ groupId: null });
   });
 
   it("sends web edits to phones through /sync, with the icon and description", async () => {
@@ -205,7 +217,7 @@ describe("custom maps and places", () => {
       changes: [{ entity: "tag", id: food.id, op: "upsert", updatedAt: Date.now() + 1000, data: { name: "Food!" } }],
     });
     expect(res.body.results[0].status).toBe("applied");
-    expect((await customMaps()).customMaps.find((t) => t.id === food.id)).toMatchObject({
+    expect((await collections()).collections.find((t) => t.id === food.id)).toMatchObject({
       name: "Food!",
       icon: "star",
       description: "Where to eat",

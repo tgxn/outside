@@ -1,7 +1,7 @@
 // Generic geo files: KML/KMZ (incl. Google My Maps), GeoJSON and CSV point logs.
 // docs/08-importers.md#generic-geo-files
 import path from "node:path";
-import type { IngestPoint } from "@outside/shared";
+import type { IngestPoint, MarkerIcon } from "@outside/shared";
 import { parse as csvParse } from "csv-parse";
 import type { GeoFeature, GeoGeometry, Importer, ImportFile } from "../types";
 import { AnalysisBuilder } from "../util/analysis";
@@ -57,6 +57,27 @@ function styleColors(root: XmlNode): Map<string, string> {
   return colors;
 }
 
+/**
+ * My Maps' icon codes (the number in a style id like `icon-1603-880E4F`) for the markers we have too,
+ * checked against real My Maps exports. Other codes (and numbered `icon-seq-…` markers) follow the
+ * collection's marker; the style id stays in the properties either way.
+ */
+export const MY_MAPS_ICONS: Record<string, MarkerIcon> = {
+  "503": "pin", // the classic blank pin
+  "1899": "pin", // the default placemark
+  "1502": "star",
+  "1577": "food",
+  "1594": "question",
+  "1596": "walk",
+  "1602": "bed",
+  "1603": "home",
+};
+
+const iconFor = (styleUrl: string | undefined): MarkerIcon | undefined => {
+  const code = /(?:^|#)icon-(\d+)-/.exec(styleUrl ?? "")?.[1];
+  return code ? MY_MAPS_ICONS[code] : undefined;
+};
+
 function colorFor(styleUrl: string | undefined, colors: Map<string, string>): string | undefined {
   if (!styleUrl) return undefined;
   const id = styleUrl.replace(/^#/, "");
@@ -103,7 +124,7 @@ function trackPoints(pm: XmlNode): IngestPoint[] {
 
 interface KmlDoc {
   name: string;
-  /** Pins, lines and areas: the file's custom map (pins become places there). */
+  /** Pins, lines and areas: the file's collection (pins become places there). */
   features: GeoFeature[];
   /** Timed tracks (gx:Track). */
   points: IngestPoint[];
@@ -131,19 +152,24 @@ export async function parseKml(f: ImportFile): Promise<KmlDoc> {
         const extended: Record<string, unknown> = {};
         for (const d of descendants(c, "Data")) if (d.attrs.name) extended[d.attrs.name] = textOf(d, "value");
         for (const d of descendants(c, "SimpleData")) if (d.attrs.name) extended[d.attrs.name] = textOf(d);
+        const styleUrl = textOf(c, "styleUrl");
         const props = {
           ...extended,
           name: pmName,
           description,
           folder,
-          color: colorFor(textOf(c, "styleUrl"), colors),
+          color: colorFor(styleUrl, colors),
+          styleUrl,
         };
         for (const k of Object.keys(props))
           if (props[k as keyof typeof props] === undefined) delete props[k as keyof typeof props];
         const timed = trackPoints(c);
         if (timed.length > 0) out.points.push(...timed);
         // Everything the placemark carried (its extended data, folder, style colour) stays with it.
-        for (const g of geometries(c)) out.features.push({ geometry: g, properties: props });
+        // The pin's colour and (where we have it) its icon become its own style.
+        const icon = iconFor(styleUrl);
+        const style = { ...(props.color ? { color: props.color } : {}), ...(icon ? { icon } : {}) };
+        for (const g of geometries(c)) out.features.push({ geometry: g, properties: props, style });
       }
     }
   };
@@ -160,7 +186,7 @@ export const kml: Importer = {
     source: "Google Takeout → Maps (My Maps), Google Earth, most mapping apps",
     files: ".kml or .kmz files (one per map)",
     notes: [
-      "Each file becomes a custom map named after it, in the “My Maps” folder: its pins become places, and its lines and areas belong to it. All keep their names, descriptions and colours.",
+      "Each file becomes a collection named after it, in the “My Maps” folder: its pins become places, and its lines and areas belong to it. All keep their names, descriptions and colours.",
       "Timed tracks (gx:Track) become track points.",
     ],
     verified: true,
@@ -226,7 +252,7 @@ export const geojson: Importer = {
     source: "GIS tools (QGIS, geojson.io), overpass-turbo, many logger apps",
     files: ".geojson (or .json) FeatureCollections",
     notes: [
-      "By default each file becomes a custom map named after it, in the “GeoJSON” folder: points become places in it, lines and areas belong to it. Choose “Track points” for point features with a time property.",
+      "By default each file becomes a collection named after it, in the “GeoJSON” folder: points become places in it, lines and areas belong to it. Choose “Track points” for point features with a time property.",
     ],
     verified: false,
   },
@@ -236,7 +262,7 @@ export const geojson: Importer = {
       label: "Import as",
       type: "enum",
       values: [
-        { value: "layer", label: "Custom map" },
+        { value: "layer", label: "Collection" },
         { value: "points", label: "Track points (timed point features)" },
       ],
       default: "layer",

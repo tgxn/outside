@@ -48,13 +48,13 @@ export const tags = pgTable(
     ...syncColumns(),
     name: text("name").notNull(),
     color: text("color"),
-    /** Default marker for the custom map's points (one of MARKER_ICONS); null = dot. */
+    /** Default marker for the collection's points (one of MARKER_ICONS); null = dot. */
     icon: text("icon"),
     groupId: uuid("group_id").references(() => tagGroups.id, { onDelete: "set null" }),
     description: text("description"),
-    /** The rest of the custom map's default style (size, opacity, width); colour and icon are columns. */
+    /** The rest of the collection's default style (size, opacity, width); colour and icon are columns. */
     style: jsonb("style").$type<ItemStyle>(),
-    /** A custom map the app made and relies on: `my-places` (one per owner, can't be deleted). */
+    /** A collection the app made and relies on: `my-places` (one per owner, can't be deleted). */
     system: text("system"),
   },
   (t) => [
@@ -86,7 +86,7 @@ export const places = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
-    /** The marker's own style; anything unset follows its custom map. */
+    /** The marker's own style; anything unset follows its collection. */
     style: jsonb("style").$type<ItemStyle>(),
   },
   (t) => [
@@ -112,7 +112,7 @@ export const notes = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
-    /** The marker's own style; anything unset follows its custom map. */
+    /** The marker's own style; anything unset follows its collection. */
     style: jsonb("style").$type<ItemStyle>(),
   },
   (t) => [
@@ -125,7 +125,7 @@ export const notes = pgTable(
   ],
 );
 
-/** A custom map's lines and areas (its points are places). Not synced to phones. */
+/** A collection's lines and areas (its points are places). Not synced to phones. */
 export const layerFeatures = pgTable(
   "layer_features",
   {
@@ -133,14 +133,14 @@ export const layerFeatures = pgTable(
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    /** The custom map it belongs to (lines and areas belong to exactly one). */
+    /** The collection it belongs to (lines and areas belong to exactly one). */
     tagId: uuid("tag_id")
       .notNull()
       .references(() => tags.id, { onDelete: "cascade" }),
     geom: geometryCol("Geometry")("geom").notNull(),
     /** Everything the source said about the feature (imports keep all of it). */
     properties: jsonb("properties").$type<Record<string, unknown>>(),
-    /** The feature's own style; anything unset follows its custom map. */
+    /** The feature's own style; anything unset follows its collection. */
     style: jsonb("style").$type<ItemStyle>(),
     importId: uuid("import_id").references(() => imports.id),
     createdAt: tstz("created_at").notNull().defaultNow(),

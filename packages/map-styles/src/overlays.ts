@@ -15,7 +15,7 @@ type ColorValue = string | readonly unknown[];
 
 /**
  * Recorded tracks: a thin, fully opaque long-dash line, so they never look like a solid line from a
- * custom map (My Maps routes are plain 3 px lines) or a trip (round dots). Dash lengths are in line
+ * collection (My Maps routes are plain 3 px lines) or a trip (round dots). Dash lengths are in line
  * widths, and round caps eat half a width into each gap: 3 on, 2.5 off reads as long
  * dashes with a clear ~1.5-width gap.
  */

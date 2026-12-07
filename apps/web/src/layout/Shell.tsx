@@ -21,7 +21,7 @@ import { AppearanceModal } from "./AppearanceModal";
 
 const NAV = [
   { to: "/map", label: "Map" },
-  { to: "/custom-maps", label: "Custom maps" },
+  { to: "/collections", label: "Collections" },
   { to: "/tracks", label: "Tracks" },
   { to: "/devices", label: "Devices" },
   { to: "/imports", label: "Imports" },

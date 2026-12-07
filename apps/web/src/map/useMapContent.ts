@@ -1,8 +1,8 @@
-// What the map shows for a time selection (docs/adr/0018-tracks-and-custom-maps.md): the tracks that are
-// switched on (with their visits & trips), and the custom maps that are on. A point in several custom
+// What the map shows for a time selection (docs/adr/0018-tracks-and-collections.md): the tracks that are
+// switched on (with their visits & trips), and the collections that are on. A point in several custom
 // maps on the map is drawn once, by the first of them.
 import {
-  type CustomMap,
+  type Collection,
   dayRange,
   type GeoFeatureCollection,
   type LinesResponse,
@@ -19,7 +19,7 @@ import type { TrackData } from "./MapView";
 import type { ColorBy } from "./trackColor";
 import { asCollection, segmentFeatures, type Overlay } from "./overlays";
 
-/** Custom maps without a colour of their own take one of these, by position. */
+/** Collections without a colour of their own take one of these, by position. */
 const OVERLAY_COLORS = ["#e8590c", "#7048e8", "#0c8599", "#d6336c", "#2f9e44", "#f08c00"];
 
 /** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
@@ -34,9 +34,9 @@ export interface TrackLines {
   segments?: SegmentOut[];
 }
 
-/** A custom map that's on, its colour on the map, and its GeoJSON once loaded. */
-export interface ShownCustomMap {
-  map: CustomMap;
+/** A collection that's on, its colour on the map, and its GeoJSON once loaded. */
+export interface ShownCollection {
+  map: Collection;
   color: string;
   data: GeoFeatureCollection | undefined;
 }
@@ -46,8 +46,8 @@ export interface MapContent {
   lines: TrackLines[];
   lod: Lod | null;
   overlays: Overlay[];
-  /** The custom maps that are on, with their data (for the side list). */
-  customMaps: ShownCustomMap[];
+  /** The collections that are on, with their data (for the side list). */
+  collections: ShownCollection[];
   /** Tracks shown (for the timeline, days-with-data and fitting). */
   trackIds: string[];
   /** Google Timeline visits & trips of the shown tracks, in time order (spans up to a month). */
@@ -57,12 +57,12 @@ export interface MapContent {
   loading: boolean;
 }
 
-export const customMapColor = (m: CustomMap, i: number): string =>
+export const collectionColor = (m: Collection, i: number): string =>
   m.color ?? OVERLAY_COLORS[i % OVERLAY_COLORS.length]!;
 
 export function useMapContent(
-  /** Custom maps that are on, in panel order. */
-  customMaps: CustomMap[],
+  /** Collections that are on, in panel order. */
+  collections: Collection[],
   /** Tracks that are switched on. */
   timelineTracks: Track[],
   /** Also load and draw the shown tracks' imported visits & trips (Google Timeline). */
@@ -115,9 +115,9 @@ export function useMapContent(
   });
 
   const geojson = useQueries({
-    queries: customMaps.map((m) => ({
-      queryKey: qk.customMap(m.id),
-      queryFn: () => api.customMapGeojson(m.id),
+    queries: collections.map((m) => ({
+      queryKey: qk.collection(m.id),
+      queryFn: () => api.collectionGeojson(m.id),
       staleTime: 60_000,
     })),
   });
@@ -159,13 +159,13 @@ export function useMapContent(
         segments: segmentsOf(track.id),
       }));
 
-  const shownMaps: ShownCustomMap[] = customMaps.map((map, i) => ({
+  const shownMaps: ShownCollection[] = collections.map((map, i) => ({
     map,
-    color: customMapColor(map, i),
+    color: collectionColor(map, i),
     data: geojson[i]?.data,
   }));
   const overlays: Overlay[] = [];
-  // A place or note in two custom maps that are both on is drawn once, by the first (its style wins).
+  // A place or note in two collections that are both on is drawn once, by the first (its style wins).
   const drawnPoints = new Set<string>();
   for (const { map, color, data } of shownMaps) {
     if (!data) continue;
@@ -209,7 +209,7 @@ export function useMapContent(
     lines,
     lod: usePoints ? null : lod,
     overlays,
-    customMaps: shownMaps,
+    collections: shownMaps,
     trackIds,
     visits,
     visitsAvailable,

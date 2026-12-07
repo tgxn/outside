@@ -1,15 +1,15 @@
-// Map overlays: custom maps (points, lines, areas) and tracks' visits/trips
-// (docs/adr/0018-tracks-and-custom-maps.md).
+// Map overlays: collections (points, lines, areas) and tracks' visits/trips
+// (docs/adr/0018-tracks-and-collections.md).
 import type { GeoFeatureCollection, MarkerIcon, SegmentOut } from "@outside/shared";
 import type { FeatureCollection } from "geojson";
 
 export interface Overlay {
-  /** A custom map's id, `visits-<trackId>`, or `shown-<id>` for a single place/note. */
+  /** A collection's id, `visits-<trackId>`, or `shown-<id>` for a single place/note. */
   id: string;
   kind: "custom" | "segments";
-  /** The default colour; a feature's own `styleColor` (custom maps) or `color` (trips by mode) wins. */
+  /** The default colour; a feature's own `styleColor` (collections) or `color` (trips by mode) wins. */
   color: string;
-  /** Custom maps: their default marker, size, opacity and line width. Features may set their own. */
+  /** Collections: their default marker, size, opacity and line width. Features may set their own. */
   icon?: MarkerIcon | null;
   size?: number;
   opacity?: number;

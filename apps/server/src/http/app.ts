@@ -9,7 +9,7 @@ import type { AppContext } from "../context";
 import { notFound } from "../lib/errors";
 import { authRoutes } from "../modules/auth/routes";
 import { importRoutes } from "../modules/imports/routes";
-import { customMapRoutes } from "../modules/places/customMaps";
+import { collectionRoutes } from "../modules/places/collections";
 import { featureRoutes } from "../modules/places/features";
 import { noteRoutes } from "../modules/places/notes";
 import { placesRoutes } from "../modules/places/routes";
@@ -61,7 +61,7 @@ export function createApp(ctx: AppContext): Express {
   api.use(liveRoutes(ctx));
   api.use(syncRoutes(ctx));
   api.use(importRoutes(ctx));
-  api.use(customMapRoutes(ctx));
+  api.use(collectionRoutes(ctx));
   api.use(placesRoutes(ctx));
   api.use(noteRoutes(ctx));
   api.use(featureRoutes(ctx));

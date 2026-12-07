@@ -489,7 +489,7 @@ export interface NoteData {
   style?: ItemStyle | null;
 }
 
-/** A custom map. */
+/** A collection. */
 export interface TagData {
   name: string;
   color?: string | null;
@@ -500,7 +500,7 @@ export interface TagData {
   /** Pulled only: description, default style and system role are edited on the web. */
   description?: string | null;
   style?: ItemStyle | null;
-  system?: CustomMapSystem | null;
+  system?: CollectionSystem | null;
 }
 
 export interface TagGroupData {
@@ -689,18 +689,44 @@ export interface InboxEntry {
   isDir: boolean;
 }
 
-// ---------- custom maps (docs/adr/0018-tracks-and-custom-maps.md) ----------
-// A custom map is a tag and a folder is a tag group, the rows phones already sync. Its points are places
-// and notes (tag_ids membership, so one point can be in several custom maps); its lines and areas are
+// ---------- collections (docs/adr/0018-tracks-and-collections.md) ----------
+// A collection is a tag and a folder is a tag group, the rows phones already sync. Its points are places
+// and notes (tag_ids membership, so one point can be in several collections); its lines and areas are
 // features that belong to it alone. Web edits bump seq, so /sync carries them to phones.
 
-/** Marker shapes for points (places, notes). */
-export const MARKER_ICONS = ["dot", "star", "pin", "heart", "flag", "square"] as const;
+/** Markers for points (places, notes): a dot, a pin, or a coloured disc with a symbol (like My Maps). */
+export const MARKER_ICONS = [
+  "dot",
+  "pin",
+  "star",
+  "heart",
+  "flag",
+  "home",
+  "work",
+  "bed",
+  "food",
+  "cafe",
+  "bar",
+  "shop",
+  "walk",
+  "mountain",
+  "tree",
+  "camera",
+  "museum",
+  "plane",
+  "train",
+  "car",
+  "parking",
+  "hospital",
+  "info",
+  "question",
+  "square",
+] as const;
 export type MarkerIcon = (typeof MARKER_ICONS)[number];
 
 /**
- * How a point, line or area is drawn. On a custom map it's the default for everything in it; on a
- * place, note or feature it's that item's own style, and anything unset follows its custom map.
+ * How a point, line or area is drawn. On a collection it's the default for everything in it; on a
+ * place, note or feature it's that item's own style, and anything unset follows its collection.
  */
 export interface ItemStyle {
   color?: string;
@@ -714,10 +740,10 @@ export interface ItemStyle {
   width?: number;
 }
 
-/** A custom map the app made and relies on. `my-places`: everyone's own places (can't be deleted). */
-export type CustomMapSystem = "my-places";
+/** A collection the app made and relies on. `my-places`: everyone's own places (can't be deleted). */
+export type CollectionSystem = "my-places";
 
-export interface CustomMap {
+export interface Collection {
   id: string;
   name: string;
   description: string | null;
@@ -729,7 +755,7 @@ export interface CustomMap {
   /** Its folder (a tag group). */
   groupId: string | null;
   groupName: string | null;
-  system: CustomMapSystem | null;
+  system: CollectionSystem | null;
   placeCount: number;
   noteCount: number;
   lineCount: number;
@@ -739,7 +765,7 @@ export interface CustomMap {
   createdAt: number;
 }
 
-/** A folder of custom maps (one level). */
+/** A folder of collections (one level). */
 export interface Folder {
   id: string;
   name: string;
@@ -748,16 +774,16 @@ export interface Folder {
   placeCount: number;
 }
 
-export interface CustomMapsResponse {
+export interface CollectionsResponse {
   folders: Folder[];
-  customMaps: CustomMap[];
+  collections: Collection[];
   /** Places by source (`manual`, `kml`, `google-saved`, …), for filters. */
   placeSources: { source: string; count: number }[];
 }
 
-// ---------- places, notes, lines & areas (the contents of custom maps) ----------
+// ---------- places, notes, lines & areas (the contents of collections) ----------
 
-/** A place as the custom maps page lists it. */
+/** A place as the collections page lists it. */
 export interface PlaceRow {
   id: string;
   name: string;
@@ -765,11 +791,11 @@ export interface PlaceRow {
   lat: number;
   lon: number;
   source: string;
-  /** The custom maps it's in. */
+  /** The collections it's in. */
   tagIds: string[];
   /** When the source says it was saved, reviewed or labelled (null: it doesn't say). */
   ts: number | null;
-  /** Its own style (null: it follows its custom map). */
+  /** Its own style (null: it follows its collection). */
   style: ItemStyle | null;
   createdAt: number;
   updatedAt: number;
@@ -811,15 +837,23 @@ export interface UpdatePlaceRequest {
   notes?: string | null;
   lat?: number;
   lon?: number;
-  /** null: follow its custom map again. */
+  /** null: follow its collection again. */
   style?: ItemStyle | null;
 }
 
-/** Bulk custom-map membership: every place gains `add` and loses `remove`. */
+/** Bulk collection membership: every place gains `add` and loses `remove`. */
 export interface PlaceTagsRequest {
   placeIds: string[];
   add?: string[];
   remove?: string[];
+  /** Don't take anything out of its only collection (those are left as they are, and counted). */
+  keepInOne?: boolean;
+}
+
+/** What a bulk membership change did: rows changed, and rows left in their only collection. */
+export interface TagsResult {
+  updated: number;
+  kept: number;
 }
 
 /** A note (written on the phone or the web): a point with a time. */
@@ -832,7 +866,7 @@ export interface NoteRow {
   lat: number;
   lon: number;
   placeId: string | null;
-  /** The custom maps it's in. */
+  /** The collections it's in. */
   tagIds: string[];
   style: ItemStyle | null;
   createdAt: number;
@@ -846,7 +880,7 @@ export interface NoteListResponse {
 
 export interface NoteListQuery {
   q?: string;
-  /** A custom map id, or `none` for notes in none. */
+  /** A collection id, or `none` for notes in none. */
   tag?: string;
   tagGroup?: string;
   offset?: number;
@@ -876,9 +910,10 @@ export interface NoteTagsRequest {
   noteIds: string[];
   add?: string[];
   remove?: string[];
+  keepInOne?: boolean;
 }
 
-/** A line or area of a custom map. */
+/** A line or area of a collection. */
 export interface FeatureRow {
   id: string;
   tagId: string;
@@ -905,7 +940,7 @@ export interface FeatureListResponse {
 }
 
 export interface UpdateFeatureRequest {
-  /** Move it to another custom map. */
+  /** Move it to another collection. */
   tagId?: string;
   style?: ItemStyle | null;
 }

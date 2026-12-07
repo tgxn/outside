@@ -5,8 +5,8 @@ import type {
   ApiErrorCode,
   CreateDeviceRequest,
   CreateNoteRequest,
-  CustomMap,
-  CustomMapsResponse,
+  Collection,
+  CollectionsResponse,
   FeatureListResponse,
   FeatureRow,
   Folder,
@@ -15,6 +15,7 @@ import type {
   NoteRow,
   NoteTagsRequest,
   StyleRequest,
+  TagsResult,
   UpdateFeatureRequest,
   UpdateNoteRequest,
   CreatePlaceRequest,
@@ -248,24 +249,24 @@ export class ApiClient {
     uploadUrl: () => this.url("/imports"),
   };
 
-  /** Custom maps (tags) and folders (tag groups), with counts. */
-  customMaps = () => this.get<CustomMapsResponse>("/tags");
+  /** Collections (tags) and folders (tag groups), with counts. */
+  collections = () => this.get<CollectionsResponse>("/tags");
 
-  /** One custom map's places, notes, lines and areas, each with its own style where it has one. */
-  customMapGeojson = (id: string) => this.get<GeoFeatureCollection>(`/tags/${id}/geojson`);
+  /** One collection's places, notes, lines and areas, each with its own style where it has one. */
+  collectionGeojson = (id: string) => this.get<GeoFeatureCollection>(`/tags/${id}/geojson`);
 
   /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
   places = (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q);
 
-  /** Places in custom maps (the map's GeoJSON is `places` / `customMapGeojson`). */
+  /** Places in collections (the map's GeoJSON is `places` / `collectionGeojson`). */
   managePlaces = {
     list: (q: PlaceListQuery) => this.get<PlaceListResponse>("/places/list", { ...q }),
     get: (id: string) => this.get<PlaceDetail>(`/places/${id}`),
     create: (b: CreatePlaceRequest) => this.post<PlaceRow>("/places", b),
     update: (id: string, b: UpdatePlaceRequest) => this.patch<PlaceRow>(`/places/${id}`, b),
     remove: (id: string) => this.del<void>(`/places/${id}`),
-    /** Add places to, or remove them from, custom maps in bulk. */
-    setTags: (b: PlaceTagsRequest) => this.post<{ updated: number }>("/places/tags", b),
+    /** Add places to, or remove them from, collections in bulk. */
+    setTags: (b: PlaceTagsRequest) => this.post<TagsResult>("/places/tags", b),
   };
 
   notes = {
@@ -274,10 +275,10 @@ export class ApiClient {
     create: (b: CreateNoteRequest) => this.post<NoteRow>("/notes", b),
     update: (id: string, b: UpdateNoteRequest) => this.patch<NoteRow>(`/notes/${id}`, b),
     remove: (id: string) => this.del<void>(`/notes/${id}`),
-    setTags: (b: NoteTagsRequest) => this.post<{ updated: number }>("/notes/tags", b),
+    setTags: (b: NoteTagsRequest) => this.post<TagsResult>("/notes/tags", b),
   };
 
-  /** A custom map's lines and areas. */
+  /** A collection's lines and areas. */
   features = {
     list: (q: { tag: string; offset?: number; limit?: number }) => this.get<FeatureListResponse>("/features/list", q),
     update: (id: string, b: UpdateFeatureRequest) => this.patch<FeatureRow>(`/features/${id}`, b),
@@ -288,19 +289,19 @@ export class ApiClient {
   styles = (b: StyleRequest) => this.post<{ updated: number }>("/styles", b);
 
   tags = {
-    create: (b: CreateTagRequest) => this.post<CustomMap>("/tags", b),
-    update: (id: string, b: UpdateTagRequest) => this.patch<CustomMap>(`/tags/${id}`, b),
-    /** The custom map goes with its lines and areas; its places and notes stay (in their other maps). */
+    create: (b: CreateTagRequest) => this.post<Collection>("/tags", b),
+    update: (id: string, b: UpdateTagRequest) => this.patch<Collection>(`/tags/${id}`, b),
+    /** The collection goes with its lines and areas; its places and notes stay (in their other maps). */
     remove: (id: string) => this.del<void>(`/tags/${id}`),
-    /** Everything in this custom map moves to `into`, then this one is deleted. */
-    merge: (id: string, into: string) => this.post<CustomMap>(`/tags/${id}/merge`, { into }),
+    /** Everything in this collection moves to `into`, then this one is deleted. */
+    merge: (id: string, into: string) => this.post<Collection>(`/tags/${id}/merge`, { into }),
   };
 
-  /** Folders of custom maps. */
+  /** Folders of collections. */
   tagGroups = {
     create: (b: TagGroupRequest & { name: string }) => this.post<Folder>("/tag-groups", b),
     update: (id: string, b: TagGroupRequest) => this.patch<Folder>(`/tag-groups/${id}`, b),
-    /** The folder goes; its custom maps stay, outside any folder. */
+    /** The folder goes; its collections stay, outside any folder. */
     remove: (id: string) => this.del<void>(`/tag-groups/${id}`),
   };
 

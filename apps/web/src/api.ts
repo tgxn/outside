@@ -16,10 +16,10 @@ export const qk = {
   importers: ["importers"] as const,
   imports: ["imports"] as const,
   inbox: ["imports-inbox"] as const,
-  /** Custom maps and folders, with counts. */
-  customMaps: ["custom-maps"] as const,
-  /** One custom map's GeoJSON. */
-  customMap: (id: string) => ["custom-map", id] as const,
+  /** Collections and folders, with counts. */
+  collections: ["collections"] as const,
+  /** One collection's GeoJSON. */
+  collection: (id: string) => ["collection", id] as const,
   /** One place or note as GeoJSON (`?place=` / `?note=`). */
   places: (q: object) => ["places", q] as const,
   segments: (trackId: string, day: string) => ["segments", trackId, day] as const,

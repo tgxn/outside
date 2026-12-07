@@ -1,4 +1,4 @@
-// Notes on the web: points with a time, in custom maps like places (docs/adr/0018-tracks-and-custom-maps.md).
+// Notes on the web: points with a time, in collections like places (docs/adr/0018-tracks-and-collections.md).
 // Phones write them through /sync; every write here bumps seq so phones pull it (last write wins).
 import type { NoteListResponse, NoteRow } from "@outside/shared";
 import { type Request, Router } from "express";
@@ -51,7 +51,7 @@ export function noteRoutes(ctx: AppContext): Router {
     return toNote(rows[0]);
   }
 
-  /** Newest first: search title and text, by custom map (or `none`) or folder. */
+  /** Newest first: search title and text, by collection (or `none`) or folder. */
   r.get("/notes/list", requireUser, async (req: Request, res) => {
     const user = userOf(req);
     const where = ["n.owner_id = $1", "n.deleted_at IS NULL"];
@@ -67,7 +67,7 @@ export function noteRoutes(ctx: AppContext): Router {
     if (tag === "none")
       where.push("NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(n.tag_ids) AND t.deleted_at IS NULL)");
     else if (tag) {
-      if (!isUuid(tag)) throw badRequest("Invalid custom map");
+      if (!isUuid(tag)) throw badRequest("Invalid collection");
       add("n.tag_ids @> ARRAY[?::uuid]", tag);
     }
     if (group) {
@@ -92,7 +92,7 @@ export function noteRoutes(ctx: AppContext): Router {
     res.json(await getNote(userOf(req).id, idParam(req, "id", "Note")));
   });
 
-  /** A new note goes in the custom maps it names, or in My places. */
+  /** A new note goes in the collections it names, or in My places. */
   r.post("/notes", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
@@ -163,15 +163,17 @@ export function noteRoutes(ctx: AppContext): Router {
     const b = bodyOf(req);
     const noteIds = idList(b, "noteIds", MAX_BULK);
     if (!noteIds?.length) throw badRequest("noteIds is required");
-    const updated = await setTags(
+    // keepInOne: never take anything out of its only collection (the web always asks for this).
+    const result = await setTags(
       ctx,
       "notes",
       user.id,
       noteIds,
       idList(b, "add", 100) ?? [],
       idList(b, "remove", 100) ?? [],
+      b.keepInOne === true,
     );
-    res.json({ updated });
+    res.json(result);
   });
 
   return r;

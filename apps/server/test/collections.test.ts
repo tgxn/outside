@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url";
 import {
   CLIENT_HEADER,
   type CreateDeviceResult,
-  type CustomMap,
-  type CustomMapsResponse,
+  type Collection,
+  type CollectionsResponse,
   type FeatureListResponse,
   type GeoFeatureCollection,
   type ImportDto,
@@ -55,7 +55,7 @@ async function runImport(files: string[], sections: object[]): Promise<ImportDto
 }
 
 beforeAll(async () => {
-  dataDir = await mkdtemp(path.join(tmpdir(), "outside-custom-maps-"));
+  dataDir = await mkdtemp(path.join(tmpdir(), "outside-collections-"));
   env = await setupTestEnv({ DATA_DIR: dataDir });
   worker = await startWorker(env.ctx);
   alice = webAgent(env.app);
@@ -73,8 +73,8 @@ afterAll(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-const customMaps = async (agent = alice) => ((await agent.get(`${API}/tags`)).body as CustomMapsResponse).customMaps;
-const customMap = async (name: string) => (await customMaps()).find((m) => m.name === name);
+const collections = async (agent = alice) => ((await agent.get(`${API}/tags`)).body as CollectionsResponse).collections;
+const collection = async (name: string) => (await collections()).find((m) => m.name === name);
 const geojson = async (id: string) => (await alice.get(`${API}/tags/${id}/geojson`)).body as GeoFeatureCollection;
 
 async function undo(id: string): Promise<void> {
@@ -87,23 +87,23 @@ async function undo(id: string): Promise<void> {
 }
 
 describe("My places", () => {
-  it("everyone has one, and new places and notes that name no custom map go there", async () => {
-    const mine = (await customMaps()).filter((m) => m.system === "my-places");
+  it("everyone has one, and new places and notes that name no collection go there", async () => {
+    const mine = (await collections()).filter((m) => m.system === "my-places");
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ name: "My places", groupId: null, placeCount: 0, noteCount: 0 });
-    expect((await customMaps(bob)).map((m) => [m.name, m.system])).toEqual([["My places", "my-places"]]);
+    expect((await collections(bob)).map((m) => [m.name, m.system])).toEqual([["My places", "my-places"]]);
 
     const note = (await alice.post(`${API}/notes`, { title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 }))
       .body as NoteRow;
     expect(note).toMatchObject({ title: "Coffee", tagIds: [mine[0]!.id] });
     expect((await alice.post(`${API}/notes`, { lat: 0, lon: 0 })).status).toBe(400);
-    expect((await customMap("My places"))!.noteCount).toBe(1);
+    expect((await collection("My places"))!.noteCount).toBe(1);
   });
 });
 
 describe("notes", () => {
-  it("lists, edits, styles, moves between custom maps and deletes notes; only their owner sees them", async () => {
-    const trip = (await alice.post(`${API}/tags`, { name: "Trip notes" })).body as CustomMap;
+  it("lists, edits, styles, moves between collections and deletes notes; only their owner sees them", async () => {
+    const trip = (await alice.post(`${API}/tags`, { name: "Trip notes" })).body as Collection;
     const [note] = ((await alice.get(`${API}/notes/list`)).body as { items: NoteRow[] }).items;
     expect(note).toMatchObject({ title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 });
     const ts = Date.parse("2026-11-01T01:00:00Z");
@@ -121,19 +121,19 @@ describe("notes", () => {
     expect((await bob.get(`${API}/notes/${note!.id}`)).status).toBe(404);
     expect((await bob.patch(`${API}/notes/${note!.id}`, { title: "Mine" })).status).toBe(404);
     expect((await alice.del(`${API}/notes/${note!.id}`)).status).toBe(204);
-    expect((await customMap("Trip notes"))!.noteCount).toBe(0);
+    expect((await collection("Trip notes"))!.noteCount).toBe(0);
     await alice.del(`${API}/tags/${trip.id}`);
   });
 });
 
-describe("imports make custom maps", () => {
+describe("imports make collections", () => {
   let first: ImportDto;
-  let trip: CustomMap;
+  let trip: Collection;
 
-  it("a My Maps file becomes one custom map: pins are places, lines and areas belong to it", async () => {
+  it("a My Maps file becomes one collection: pins are places, lines and areas belong to it", async () => {
     first = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
     expect(first.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
-    trip = (await customMap("Test Trip"))!;
+    trip = (await collection("Test Trip"))!;
     expect(trip).toMatchObject({
       groupName: "My Maps",
       importId: first.id,
@@ -150,17 +150,21 @@ describe("imports make custom maps", () => {
     ]);
     // My Maps colours become the items' own style; the source's properties all stay.
     const [pin, line, park] = fc.features;
-    expect(pin!.properties).toMatchObject({ source: "kml", styleColor: "#DB4436" });
+    expect(pin!.properties).toMatchObject({ source: "kml", styleColor: "#DB4436", styleIcon: "pin" });
     expect(line!.properties).toMatchObject({ styleColor: "#0ba9cc", color: "#0ba9cc", folder: "Day 1" });
     expect(park!.properties.styleColor).toBeUndefined();
     const place = (await alice.get(`${API}/places/${String(pin!.properties.id)}`)).body;
     expect(place.details).toMatchObject({ rating: "5", folder: "Day 1" });
   });
 
-  it("importing the same file again finds what's there", async () => {
+  it("importing the same file again finds what's there, and fills in a pin's missing style", async () => {
+    // As for pins imported before icons were kept: no style of their own.
+    const pinId = String((await geojson(trip.id)).features[0]!.properties.id);
+    await alice.patch(`${API}/places/${pinId}`, { style: null });
     const again = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
     expect(again.stats).toMatchObject({ inserted: {}, duplicates: { places: 1, features: 2 } });
-    expect((await customMaps()).filter((m) => m.name === "Test Trip")).toHaveLength(1);
+    expect((await collections()).filter((m) => m.name === "Test Trip")).toHaveLength(1);
+    expect((await alice.get(`${API}/places/${pinId}`)).body.style).toEqual({ color: "#DB4436", icon: "pin" });
   });
 
   it("lists, moves, styles and deletes lines and areas", async () => {
@@ -180,32 +184,32 @@ describe("imports make custom maps", () => {
     // Lines have no marker.
     const relisted = (await alice.get(`${API}/features/list?tag=${trip.id}`)).body as FeatureListResponse;
     expect(relisted.items[0]!.style).toEqual({ opacity: 0.5 });
-    const other = (await alice.post(`${API}/tags`, { name: "Walks" })).body as CustomMap;
+    const other = (await alice.post(`${API}/tags`, { name: "Walks" })).body as Collection;
     await alice.patch(`${API}/features/${line.id}`, { tagId: other.id });
-    expect(await customMap("Walks")).toMatchObject({ lineCount: 1 });
+    expect(await collection("Walks")).toMatchObject({ lineCount: 1 });
     expect((await bob.patch(`${API}/features/${line.id}`, { tagId: other.id })).status).toBe(404);
     expect((await bob.get(`${API}/features/list?tag=${trip.id}`)).status).toBe(404);
-    // Deleting a custom map deletes its lines and areas.
+    // Deleting a collection deletes its lines and areas.
     await alice.del(`${API}/tags/${other.id}`);
     expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE id = $1", [line.id])).rowCount).toBe(0);
   });
 
-  it("undoing the import removes its custom map with its places, lines and areas", async () => {
+  it("undoing the import removes its collection with its places, lines and areas", async () => {
     await undo(first.id);
-    expect(await customMap("Test Trip")).toBeUndefined();
+    expect(await collection("Test Trip")).toBeUndefined();
     expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE tag_id = $1", [trip.id])).rowCount).toBe(0);
     const left = (await alice.get(`${API}/places/list?source=kml`)).body as PlaceListResponse;
     expect(left.items).toEqual([]);
   });
 
-  it("merging a custom map moves its places, lines and areas", async () => {
+  it("merging a collection moves its places, lines and areas", async () => {
     const imp = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
     expect(imp.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
-    const from = (await customMap("Test Trip"))!;
-    const into = (await alice.post(`${API}/tags`, { name: "Holidays", description: "Every trip" })).body as CustomMap;
-    const merged = (await alice.post(`${API}/tags/${from.id}/merge`, { into: into.id })).body as CustomMap;
+    const from = (await collection("Test Trip"))!;
+    const into = (await alice.post(`${API}/tags`, { name: "Holidays", description: "Every trip" })).body as Collection;
+    const merged = (await alice.post(`${API}/tags/${from.id}/merge`, { into: into.id })).body as Collection;
     expect(merged).toMatchObject({ name: "Holidays", placeCount: 1, lineCount: 1, areaCount: 1 });
-    expect(await customMap("Test Trip")).toBeUndefined();
+    expect(await collection("Test Trip")).toBeUndefined();
   });
 });
 
@@ -318,7 +322,7 @@ describe("tracks and content", () => {
       ["google-maps-places/Saved Places.json"],
       [{ importerId: "google-maps-places", mapping: {}, options: {} }],
     );
-    const saved = (await customMap("Saved places"))!;
+    const saved = (await collection("Saved places"))!;
     expect(saved).toMatchObject({ groupName: "Google Maps", icon: "star" });
     const fc = await geojson(saved.id);
     const old = fc.features.find((f) => f.properties.name === "Old Format Place")!;

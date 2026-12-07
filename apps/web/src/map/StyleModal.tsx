@@ -1,18 +1,26 @@
-// Styling (docs/adr/0018-tracks-and-custom-maps.md): a custom map's default style, or the own style of
-// some of its points, lines and areas. Anything an item doesn't set follows its custom map.
-import { Button, ColorInput, Group, Modal, SegmentedControl, Slider, Stack, Switch, Text } from "@mantine/core";
-import { type CustomMap, type ItemStyle, MARKER_ICONS, type MarkerIcon, TRACK_COLORS } from "@outside/shared";
+// Styling (docs/adr/0018-tracks-and-collections.md): a collection's default style, or the own style of
+// some of its points, lines and areas. Anything an item doesn't set follows its collection.
+import { Button, ColorInput, Group, Modal, Slider, Stack, Switch, Text } from "@mantine/core";
+import { type Collection, type ItemStyle, type MarkerIcon, TRACK_COLORS } from "@outside/shared";
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { api, notifyError } from "../api";
 import { useInvalidatePlaces } from "../places/common";
-import { ICON_GLYPH } from "./markers";
+import { IconPicker } from "./IconPicker";
 
-/** What a custom map draws its things with when they don't say otherwise. */
+/** The colour pickers preview markers in when nothing is chosen yet. */
+const NEUTRAL = "#868e96";
+
+/** What a collection draws its things with when they don't say otherwise. */
 export const DEFAULT_STYLE = { size: 1, opacity: 1, width: 3 } as const;
 
 export type StyleTarget =
-  | { kind: "map"; map: CustomMap }
+  | {
+      kind: "map";
+      map: Collection;
+      /** The colour it's drawn in now (an automatic one when it has none), for previews. */
+      color?: string;
+    }
   | {
       kind: "items";
       title: string;
@@ -21,13 +29,13 @@ export type StyleTarget =
       features?: string[];
       /** The items' current own style (the first one's, for several). */
       style: ItemStyle | null;
-      /** Their custom map, for showing what "follow" means. */
-      map?: CustomMap | null;
+      /** Their collection, for showing what "follow" means. */
+      map?: Collection | null;
     };
 
 export function StyleModal({ target, onClose }: { target: StyleTarget; onClose: () => void }) {
   return target.kind === "map" ? (
-    <MapStyleModal map={target.map} onClose={onClose} />
+    <MapStyleModal map={target.map} drawn={target.color} onClose={onClose} />
   ) : (
     <ItemStyleModal target={target} onClose={onClose} />
   );
@@ -47,8 +55,8 @@ function SliderRow({ label, children }: { label: string; children: ReactNode }) 
 const sizeLabel = (v: number) => `${v.toFixed(1)}×`;
 const pctLabel = (v: number) => `${Math.round(v * 100)}%`;
 
-/** A custom map's defaults: colour and marker (shared with phones), size, opacity and line width. */
-function MapStyleModal({ map, onClose }: { map: CustomMap; onClose: () => void }) {
+/** A collection's defaults: colour and marker (shared with phones), size, opacity and line width. */
+function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: string; onClose: () => void }) {
   const invalidate = useInvalidatePlaces();
   const [color, setColor] = useState(map.color ?? "");
   const [icon, setIcon] = useState<MarkerIcon>(map.icon ?? "dot");
@@ -78,7 +86,7 @@ function MapStyleModal({ map, onClose }: { map: CustomMap; onClose: () => void }
     <Modal opened onClose={onClose} title={`Style “${map.name}”`}>
       <Stack>
         <Text size="xs" c="dimmed">
-          The default for everything in this custom map. A place, note, line or area can still have its own.
+          The default for everything in this collection. A place, note, line or area can still have its own.
         </Text>
         <ColorInput
           label="Colour"
@@ -89,12 +97,7 @@ function MapStyleModal({ map, onClose }: { map: CustomMap; onClose: () => void }
           format="hex"
         />
         <SliderRow label="Marker">
-          <SegmentedControl
-            size="xs"
-            value={icon}
-            onChange={(v) => setIcon(v as MarkerIcon)}
-            data={MARKER_ICONS.map((i) => ({ value: i, label: ICON_GLYPH[i] }))}
-          />
+          <IconPicker value={icon} onChange={(v) => setIcon(v ?? "dot")} color={color || drawn || NEUTRAL} />
         </SliderRow>
         <SliderRow label="Marker size">
           <Slider min={0.5} max={2.5} step={0.1} value={size} onChange={setSize} label={sizeLabel} />
@@ -118,7 +121,7 @@ function MapStyleModal({ map, onClose }: { map: CustomMap; onClose: () => void }
   );
 }
 
-/** One "own value or follow the custom map" setting. */
+/** One "own value or follow the collection" setting. */
 function Own({
   label,
   own,
@@ -144,7 +147,7 @@ function Own({
         children
       ) : (
         <Text size="xs" c="dimmed">
-          Follows the custom map ({follows})
+          Follows the collection ({follows})
         </Text>
       )}
     </Stack>
@@ -202,8 +205,8 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
         )}
         <ColorInput
           label="Colour"
-          description="Empty: follow the custom map"
-          placeholder={def?.color ? `Custom map (${def.color})` : "Custom map"}
+          description="Empty: follow the collection"
+          placeholder={def?.color ? `Collection (${def.color})` : "Collection"}
           value={color}
           onChange={setColor}
           swatches={[...TRACK_COLORS]}
@@ -211,14 +214,11 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
         />
         {hasPoints && (
           <SliderRow label="Marker">
-            <SegmentedControl
-              size="xs"
-              value={icon || "map"}
-              onChange={(v) => setIcon(v === "map" ? "" : (v as MarkerIcon))}
-              data={[
-                { value: "map", label: `Map (${ICON_GLYPH[def?.icon ?? "dot"]})` },
-                ...MARKER_ICONS.map((i) => ({ value: i, label: ICON_GLYPH[i] })),
-              ]}
+            <IconPicker
+              value={icon || null}
+              onChange={(v) => setIcon(v ?? "")}
+              color={color || def?.color || NEUTRAL}
+              follow={{ icon: def?.icon ?? null, color: def?.color ?? NEUTRAL }}
             />
           </SliderRow>
         )}
@@ -241,7 +241,7 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
         </Own>
         <Group justify="space-between">
           <Button variant="subtle" color="gray" onClick={() => save.mutate(true)} loading={save.isPending}>
-            Reset to the custom map&apos;s
+            Reset to the collection&apos;s
           </Button>
           <Button onClick={() => save.mutate(false)} loading={save.isPending}>
             Apply

@@ -19,7 +19,7 @@ async function importerOf(dir: string): Promise<string[]> {
 }
 
 describe("gpx", () => {
-  it("imports timed tracks as an activity with metrics; the rest as a custom map", async () => {
+  it("imports timed tracks as an activity with metrics; the rest as a collection", async () => {
     expect(await importerOf("gpx")).toEqual(["gpx"]);
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "points" }));
@@ -52,7 +52,7 @@ describe("gpx", () => {
     expect(sink.targets_.get("Morning Run")).toEqual({ group: "GPX", tag: "Morning Run", placeSource: "gpx" });
   });
 
-  it("puts everything in a custom map when asked", async () => {
+  it("puts everything in a collection when asked", async () => {
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "layer" }));
     expect(sink.allPoints()).toEqual([]);
@@ -179,12 +179,12 @@ describe("strava-export", () => {
 });
 
 describe("kml", () => {
-  it("reads My Maps KMZ: one custom map named after the map, colours, folders, timed tracks", async () => {
+  it("reads My Maps KMZ: one collection named after the map, colours, folders, timed tracks", async () => {
     expect(await importerOf("kml")).toEqual(["kml"]);
     const sink = new MemorySink();
     await kml.run(await fixtureFiles("kml"), sink, ctx());
     expect(sink.targets_.get("Test Trip")).toEqual({ group: "My Maps", tag: "Test Trip", placeSource: "kml" });
-    // Pins, lines and areas all go to the custom map; the sink makes the pins places.
+    // Pins, lines and areas all go to the collection; the sink makes the pins places.
     const map = sink.features_.get("Test Trip")!;
     expect(map.map((f) => [f.geometry.type, f.properties.name, f.properties.color ?? null])).toEqual([
       ["Point", "Lookout", "#DB4436"],
@@ -195,7 +195,10 @@ describe("kml", () => {
       description: "Great view\nbring water",
       folder: "Day 1",
       rating: "5",
+      styleUrl: "#icon-503-DB4436-nodesc",
     });
+    // My Maps' colour and icon (503 is its classic pin) become the pin's own style.
+    expect(map.map((f) => f.style)).toEqual([{ color: "#DB4436", icon: "pin" }, { color: "#0ba9cc" }, {}]);
     expect(sink.places_).toEqual([]);
     expect(sink.points_.get("kml:test-trip")).toEqual([
       { ts: T("2024-07-01T00:00:00Z"), lat: -31.95, lon: 115.86, alt: 3, src: "gps" },
@@ -210,7 +213,7 @@ describe("kml", () => {
 });
 
 describe("geojson", () => {
-  it("defaults to a custom map; timed points can become track points", async () => {
+  it("defaults to a collection; timed points can become track points", async () => {
     expect(await importerOf("geojson")).toEqual(["geojson"]);
     const files = await fixtureFiles("geojson");
     const layer = new MemorySink();

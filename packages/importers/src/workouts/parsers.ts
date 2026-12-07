@@ -1,5 +1,5 @@
 // Workout file parsers (GPX, TCX, FIT). Each returns workouts (activity + timed points) and any
-// untimed geometry (routes, waypoints) as a custom map. docs/08-importers.md#watches-and-fitness-trackers
+// untimed geometry (routes, waypoints) as a collection. docs/08-importers.md#watches-and-fitness-trackers
 import path from "node:path";
 import { Decoder, Stream } from "@garmin/fitsdk";
 import type { IngestPoint } from "@outside/shared";
@@ -12,7 +12,7 @@ import { child, descendants, find, kids, numOf, parseXmlFile, textOf, type XmlNo
 export interface Parsed {
   workouts: Workout[];
   features: GeoFeature[];
-  /** Name of the custom map `features` go into (everything, in "layer" mode). */
+  /** Name of the collection `features` go into (everything, in "layer" mode). */
   mapName: string;
 }
 

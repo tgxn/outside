@@ -13,7 +13,7 @@ React + Vite + React Router + TanStack Query + Mantine, with MapLibre through `r
 | `/tracks`         | Your tracks and shared tracks: colour, source (owning device, or import/manual), stats, access, HA publish toggle. **Edit & share**: rename (renames the device too), recolour, and share with other users (`read` or `write`). Delete warns that the track's device goes too. Tracks are created by devices and imports, not by hand                                                                                    |
 | `/tracks/:id`     | Tabs: **Overview** (stats, calendar) · **Processing** (editor, [09](09-processing.md#processing-editor-web-track-detail--processing)) · **Versions** (list, activate, re-run) · **Overrides** · **Sharing** · **Danger zone** (delete range, delete track)                                                                                                                                                               |
 | `/activities`     | Recorded activities: filter by sport, track and date. Opening one shows it on the map, in playback and with a stats card. Metric charts come later                                                                                                                                                                                                                                                                       |
-| `/custom-maps`    | **Custom maps** (built in step 3f, [ADR 0018](adr/0018-tracks-and-custom-maps.md)): folders and custom maps on the left (new, edit, style, merge, delete); the chosen one's places, notes, and lines & areas on the right, each with when it's from, metadata, bulk add/remove/move, styling and "show on map". `/places` and `/library` redirect here. Planned: suggestions (frequent unmatched stays) → "Create place" |
+| `/collections`    | **Collections** (built in step 3f, [ADR 0018](adr/0018-tracks-and-collections.md)): folders and collections on the left (new, edit, style, merge, delete); the chosen one's places, notes, and lines & areas on the right, each with when it's from, metadata, bulk add/remove/move, styling and "show on map". `/places` and `/library` redirect here. Planned: suggestions (frequent unmatched stays) → "Create place" |
 | `/imports`        | Import flow and history ([08](08-importers.md#imports-ui-web-imports))                                                                                                                                                                                                                                                                                                                                                   |
 | `/devices`        | Your devices: state (waiting for phone / active / revoked), its track, last seen, battery, queue (unsent, oldest), health checklist state, config editor (modes, upload policy). **Add device**: creates the device and its track, then shows the pairing QR. **Pair phone / Re-pair**: fresh code for the same device and track. Rename, revoke, delete (keeps the track)                                               |
 | `/admin`          | Users: create, role, `can_upload`, disable, reset password. All devices (read-only overview)                                                                                                                                                                                                                                                                                                                             |
@@ -103,22 +103,22 @@ interface LayerRenderer<K extends MapLayerKind> {
 
 If performance suffers on huge areas, a server-rendered fog mask raster is a fallback option ([15](15-build-order.md#ideas)).
 
-## Places, notes, custom maps
+## Places, notes, collections
 
-- Places have a point plus radius or a drawn polygon (the draw tool is planned), with name, notes and the custom maps they're in.
-- Notes are points with a time; they're in custom maps like places, and show as a speech bubble unless they or their custom map pick a marker.
-- Every place, note, line and area can have its own style (colour, marker, size, opacity, line width) or follow its custom map's.
+- Places have a point plus radius or a drawn polygon (the draw tool is planned), with name, notes and the collections they're in.
+- Notes are points with a time; they're in collections like places, and show as a speech bubble unless they or their collection pick a marker.
+- Every place, note, line and area can have its own style (colour, marker, size, opacity, line width) or follow its collection's.
 - All edits bump `seq` like mobile sync, so last-write-wins stays consistent ([06](06-api.md#sync)).
 
 ## `/map` as built (step 3f)
 
-The plan above was the starting point; this is what the map page is now ([ADR 0018](adr/0018-tracks-and-custom-maps.md)):
+The plan above was the starting point; this is what the map page is now ([ADR 0018](adr/0018-tracks-and-collections.md)):
 
-- **Left panel** (docked, minimisable): **Tracks** (colour by track, speed, elevation or activity; every track you can read with a toggle, your own on and shared ones off by default; the visits & trips switch) and **Custom maps** (a picker grouped by folder, then the custom maps you've added, by folder, each with a show/hide tick and a menu: zoom to, show only this, style, edit, take off the map).
-- **Right panel**: **Places & notes** of the custom maps that are on (search, sort by name or newest, each with when it's from and its source; click one to fly to it) and **Visits & trips** of the shown tracks.
+- **Left panel** (docked, minimisable): **Tracks** (colour by track, speed, elevation or activity; every track you can read with a toggle, your own on and shared ones off by default; the visits & trips switch) and **Collections** (a picker grouped by folder, then the collections you've added, by folder, each with a show/hide tick and a menu: zoom to, show only this, style, edit, take off the map).
+- **Right panel**: **Places & notes** of the collections that are on (search, sort by name or newest, each with when it's from and its source; click one to fly to it) and **Visits & trips** of the shown tracks.
 - What's on is this browser's (`localStorage`: `outside.map.timelines`, `outside.map.customMaps`). With nothing chosen yet, My places and starred lists are on.
 - Popups of places, notes, lines and areas show all their metadata, with "Add to" / "Move to", Style…, Edit and Delete. Right-click the map to add a place or a note (into My places unless you pick others).
-- URLs: `?day=` or `?from=&to=`, `?maps=<id,…>` (adds and shows custom maps and fits to them), `?place=` and `?note=` (draws it on top and flies to it).
+- URLs: `?day=` or `?from=&to=`, `?collections=<id,…>` (adds and shows collections and fits to them), `?place=` and `?note=` (draws it on top and flies to it).
 
 ## Data fetching
 

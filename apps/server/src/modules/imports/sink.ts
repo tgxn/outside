@@ -1,7 +1,7 @@
 // The server side of ImportSink (docs/08-importers.md#lifecycle): resolves each source to a track,
 // writes idempotently (re-imports report duplicates), stamps import_id on everything for undo.
 import type {
-  CustomMapTarget,
+  CollectionTarget,
   GeoFeature,
   ImportSink,
   NormalisedActivity,
@@ -175,7 +175,7 @@ export class RunState {
     return this.placeKeys;
   }
 
-  /** Find or create a folder / custom map (tag group / tag) by name, owner-wide; created rows carry the import_id. */
+  /** Find or create a folder / collection (tag group / tag) by name, owner-wide; created rows carry the import_id. */
   async tagId(group: string, tag: string): Promise<string> {
     const tKey = `${group}\u0000${tag}`;
     const cached = this.tags.get(tKey);
@@ -220,15 +220,19 @@ export class RunState {
     if (existing) {
       // Same place again (re-import, or saved in several lists): add any new tags, and keep what this
       // source says about it too (its fields win where both have one; the earliest source time stays).
+      // A style from the source only fills what the place's own style doesn't set (yours wins), so
+      // re-importing a My Maps file brings its icons to pins imported before icons were kept.
       await this.ctx.pool.query(
         `UPDATE places SET tag_ids = ARRAY(SELECT DISTINCT unnest(tag_ids || $2::uuid[])),
                            details = CASE WHEN $3::jsonb IS NULL THEN details ELSE COALESCE(details, '{}') || $3::jsonb END,
                            source_ts = LEAST(source_ts, ${TS("$4")}),
+                           style = CASE WHEN $5::jsonb IS NULL THEN style ELSE $5::jsonb || COALESCE(style, '{}') END,
                            updated_at = now(), seq = nextval('sync_seq')
           WHERE id = $1 AND (NOT (tag_ids @> $2::uuid[])
                  OR ($3::jsonb IS NOT NULL AND NOT COALESCE(details, '{}') @> $3::jsonb)
-                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")})))`,
-        [existing, tagIds, json(p.details), p.ts ?? null],
+                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")}))
+                 OR ($5::jsonb IS NOT NULL AND NOT COALESCE(style, '{}') ?& ARRAY(SELECT jsonb_object_keys($5::jsonb))))`,
+        [existing, tagIds, json(p.details), p.ts ?? null, json(p.style)],
       );
       this.add("places", 0, 1);
       return existing;
@@ -490,12 +494,18 @@ export class ServerSink implements ImportSink {
     for (const p of batch) await this.run.place(p);
   }
 
-  /** An untimed file's custom map: points become its places, lines and areas belong to it. */
-  async features(target: CustomMapTarget, batch: GeoFeature[]): Promise<void> {
+  /** An untimed file's collection: points become its places, lines and areas belong to it. */
+  async features(target: CollectionTarget, batch: GeoFeature[]): Promise<void> {
     const tagId = await this.run.tagId(target.group, target.tag);
     for (const f of batch) {
       const props = f.properties ?? {};
-      const color = typeof props.color === "string" && COLOR_RE.test(props.color) ? props.color : undefined;
+      // The importer's style hint (a My Maps colour and icon), else a colour property of the source's.
+      const color =
+        f.style?.color && COLOR_RE.test(f.style.color)
+          ? f.style.color
+          : typeof props.color === "string" && COLOR_RE.test(props.color)
+            ? props.color
+            : undefined;
       if (f.geometry.type === "Point") {
         const [lon, lat] = (f.geometry.coordinates as number[] | undefined) ?? [];
         if (typeof lat !== "number" || typeof lon !== "number" || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
@@ -511,30 +521,45 @@ export class ServerSink implements ImportSink {
           source: target.placeSource,
           tags: [{ group: target.group, tag: target.tag }],
           details: { ...props },
-          style: color ? { color } : null,
+          style:
+            color || f.style?.icon
+              ? { ...(color ? { color } : {}), ...(f.style?.icon ? { icon: f.style.icon } : {}) }
+              : null,
         });
         continue;
       }
       try {
-        // The same line or area (geometry and properties) already in this custom map is a duplicate.
-        const res = await this.run.ctx.pool.query(
+        // The same line or area (its geometry) already in this collection is a duplicate; anything new
+        // the source says about it now (e.g. a field an older import didn't keep) joins its properties.
+        const geom = JSON.stringify(f.geometry);
+        const found = await this.run.ctx.pool.query<{ id: string }>(
+          `SELECT id FROM layer_features
+            WHERE tag_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
+          [tagId, geom],
+        );
+        if (found.rows[0]) {
+          await this.run.ctx.pool.query(
+            `UPDATE layer_features SET properties = COALESCE(properties, '{}') || $2::jsonb
+              WHERE id = $1 AND NOT COALESCE(properties, '{}') @> $2::jsonb`,
+            [found.rows[0].id, JSON.stringify(props)],
+          );
+          this.run.add("features", 0, 1);
+          continue;
+        }
+        await this.run.ctx.pool.query(
           `INSERT INTO layer_features (id, owner_id, tag_id, geom, properties, style, import_id)
-           SELECT $1, $2, $3, g.geom, $5::jsonb, $6::jsonb, $7
-             FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($4), 4326) AS geom) g
-            WHERE NOT EXISTS (SELECT 1 FROM layer_features x
-                               WHERE x.tag_id = $3 AND x.geom = g.geom AND x.properties IS NOT DISTINCT FROM $5::jsonb)`,
+           VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), $5::jsonb, $6::jsonb, $7)`,
           [
             newId(),
             this.run.owner.id,
             tagId,
-            JSON.stringify(f.geometry),
+            geom,
             JSON.stringify(props),
             color ? JSON.stringify({ color }) : null,
             this.run.importId,
           ],
         );
-        const inserted = res.rowCount ?? 0;
-        this.run.add("features", inserted, 1 - inserted);
+        this.run.add("features", 1, 0);
       } catch (err) {
         this.run.reject("invalid_geometry", err instanceof Error ? err.message.slice(0, 200) : undefined);
       }

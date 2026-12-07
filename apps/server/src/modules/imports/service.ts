@@ -345,7 +345,7 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
     );
   }
   // Lines and areas aren't synced, so they go for good: the ones it brought, and any others in the
-  // custom maps it made (they'd be left in a deleted custom map).
+  // collections it made (they'd be left in a deleted collection).
   await q("DELETE FROM layer_features WHERE import_id = $1");
   await q("DELETE FROM layer_features WHERE tag_id IN (SELECT id FROM tags WHERE import_id = $1)");
   const stats = row.stats as ImportStats | null;

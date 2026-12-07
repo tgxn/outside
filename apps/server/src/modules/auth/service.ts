@@ -138,7 +138,7 @@ export async function createUser(ctx: AppContext, input: NewUser): Promise<UserR
       timezone,
     })
     .returning();
-  // Everyone has a "My places" custom map from the start (docs/adr/0018-tracks-and-custom-maps.md).
+  // Everyone has a "My places" collection from the start (docs/adr/0018-tracks-and-collections.md).
   await myPlacesTagId(ctx.pool, row!.id);
   return row!;
 }

@@ -26,10 +26,142 @@ button:disabled,
   cursor: not-allowed;
 }
 
+/* Map popups, hover cards and the right-click menu: one card that follows the light/dark scheme.
+   The outline and shadow are a filter on the whole popup, so they wrap the tip too. */
+.maplibregl-popup {
+  filter: drop-shadow(0 0 0.6px var(--mantine-color-default-border)) drop-shadow(0 4px 12px rgba(0, 0, 0, 0.2));
+}
+
 .maplibregl-popup-content {
-  color: #222;
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  border-radius: var(--mantine-radius-md);
+  box-shadow: none;
+  padding: 10px 12px;
+  font-family: var(--mantine-font-family);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.maplibregl-popup-content:has(> .maplibregl-popup-close-button) {
+  padding-right: 32px;
+}
+
+.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--mantine-color-body);
+}
+
+.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--mantine-color-body);
+}
+
+.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--mantine-color-body);
+}
+
+.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--mantine-color-body);
+}
+
+.maplibregl-popup-close-button {
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mantine-color-dimmed);
+  font-size: 18px;
+  line-height: 22px;
+}
+
+.maplibregl-popup-close-button:hover {
+  background: var(--mantine-color-default-hover);
+  color: var(--mantine-color-text);
+}
+
+/* Hover cards are a quick look: tighter. */
+.hover-card .maplibregl-popup-content {
+  padding: 6px 10px;
+}
+
+/* The right-click menu: a menu at the cursor, no tip. */
+.map-menu .maplibregl-popup-tip {
+  display: none;
+}
+
+.map-menu .maplibregl-popup-content {
+  padding: 4px;
+  min-width: 190px;
+}
+
+.map-menu-label {
+  padding: 4px 10px 6px;
+  color: var(--mantine-color-dimmed);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: none;
+  color: var(--mantine-color-text);
+  font: inherit;
+  font-size: var(--mantine-font-size-sm);
+  text-align: left;
+}
+
+.map-menu-item:hover,
+.map-menu-item:focus-visible {
+  background: var(--mantine-color-default-hover);
+  outline: none;
+}
+
+.map-menu-item svg {
+  color: var(--mantine-color-dimmed);
+  flex-shrink: 0;
+}
+
+.map-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--mantine-color-default-border);
+}
+
+/* Panel lists (tracks, collections): one grid for every row. The first line of a row is the name
+   (size sm, 22px); the tick, the colour mark and the menu centre on it. */
+.panel-row {
+  display: grid;
+  grid-template-columns: 20px 18px minmax(0, 1fr) 22px;
+  column-gap: 10px;
+  align-items: start;
+}
+
+.panel-row-tick {
+  margin-top: 1px;
+}
+
+.panel-row-mark {
+  display: flex;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+}
+
+.panel-row-menu {
+  display: flex;
+  height: 22px;
+  align-items: center;
 }
 
 .map-picker-row {

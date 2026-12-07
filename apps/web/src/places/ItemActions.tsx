@@ -1,14 +1,14 @@
-// Actions in the map popup of a custom map's place, note, line or area: the custom maps it's in (✕ to
+// Actions in the map popup of a collection's place, note, line or area: the collections it's in (✕ to
 // take it out), "Add to" or "Move to", its own style, edit and delete, and when it's from.
 import { Button, Group, Menu, ScrollArea, Stack, Text } from "@mantine/core";
-import type { CustomMap, ItemStyle, NoteRow, PlaceRow } from "@outside/shared";
+import type { Collection, ItemStyle, NoteRow, PlaceRow } from "@outside/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, notifyError } from "../api";
 import { useUser } from "../auth";
 import { formatDateTime } from "../format";
 import { StyleModal } from "../map/StyleModal";
-import { MapChip, mapLabel, NoteModal, PlaceModal, useCustomMaps, useInvalidatePlaces } from "./common";
+import { CollectionChip, collectionLabel, NoteModal, PlaceModal, useCollections, useInvalidatePlaces } from "./common";
 import { PlaceDetails } from "./PlaceDetails";
 
 /** MapLibre hands array properties back as JSON strings. */
@@ -38,8 +38,16 @@ export function styleOf(props: Record<string, unknown>): ItemStyle | null {
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 const strOrNull = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
 
-/** Menu of custom maps to pick one from. */
-function MapMenu({ label, maps, onPick }: { label: string; maps: CustomMap[]; onPick: (m: CustomMap) => void }) {
+/** Menu of collections to pick one from. */
+function CollectionMenu({
+  label,
+  maps,
+  onPick,
+}: {
+  label: string;
+  maps: Collection[];
+  onPick: (m: Collection) => void;
+}) {
   return (
     <Menu position="bottom-start" withinPortal>
       <Menu.Target>
@@ -51,12 +59,66 @@ function MapMenu({ label, maps, onPick }: { label: string; maps: CustomMap[]; on
         <ScrollArea.Autosize mah={260}>
           {maps.length === 0 && (
             <Text size="xs" c="dimmed" p="xs">
-              No other custom maps
+              No other collections
             </Text>
           )}
           {maps.map((t) => (
             <Menu.Item key={t.id} onClick={() => onPick(t)}>
-              {mapLabel(t)}
+              {collectionLabel(t)}
+            </Menu.Item>
+          ))}
+        </ScrollArea.Autosize>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+/**
+ * Add a place or note to collections, or take it out of one. It can only be taken out of a collection
+ * while it's in another too: out of its only one it would vanish from every map (delete it instead).
+ */
+function CollectionsMenu({
+  mine,
+  others,
+  onAdd,
+  onRemove,
+}: {
+  mine: Collection[];
+  others: Collection[];
+  onAdd: (m: Collection) => void;
+  onRemove: (m: Collection) => void;
+}) {
+  return (
+    <Menu position="bottom-start" withinPortal>
+      <Menu.Target>
+        <Button size="compact-xs" variant="light">
+          Collections ▾
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <ScrollArea.Autosize mah={300}>
+          {/* Taking it out comes first (only while it's in another collection), then adding. */}
+          {mine.length > 1 &&
+            mine.map((t) => (
+              <Menu.Item key={t.id} color="red" onClick={() => onRemove(t)}>
+                Take out of {collectionLabel(t)}
+              </Menu.Item>
+            ))}
+          {mine.length === 1 && (
+            <Text size="xs" c="dimmed" px="sm" py={4} maw={260}>
+              Only in “{mine[0]!.name}”, so it stays there. Delete it to remove it from the map.
+            </Text>
+          )}
+          {mine.length > 0 && <Menu.Divider />}
+          <Menu.Label>Add to</Menu.Label>
+          {others.length === 0 && (
+            <Text size="xs" c="dimmed" px="sm" pb={4}>
+              It&apos;s in all your collections
+            </Text>
+          )}
+          {others.map((t) => (
+            <Menu.Item key={t.id} onClick={() => onAdd(t)}>
+              {collectionLabel(t)}
             </Menu.Item>
           ))}
         </ScrollArea.Autosize>
@@ -80,24 +142,26 @@ export function ItemActions({
   const tz = useUser().timezone;
   const id = String(props.id);
   const kind = props.kind as "place" | "note" | "feature";
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   // Updated here straight away; the map's data catches up when it refetches.
   const [tagIds, setTagIds] = useState(() => (kind === "feature" ? [String(props.tagId)] : idsOf(props.tagIds)));
   const [editing, setEditing] = useState(false);
   const [styling, setStyling] = useState(false);
-  const all = maps.data?.customMaps ?? [];
+  const all = maps.data?.collections ?? [];
   const mine = all.filter((t) => tagIds.includes(t.id));
   const others = all.filter((t) => !tagIds.includes(t.id));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
-      kind === "note" ? api.notes.setTags({ noteIds: [id], ...b }) : api.managePlaces.setTags({ placeIds: [id], ...b }),
+      kind === "note"
+        ? api.notes.setTags({ noteIds: [id], keepInOne: true, ...b })
+        : api.managePlaces.setTags({ placeIds: [id], keepInOne: true, ...b }),
     onMutate: (b) => setTagIds((cur) => [...cur.filter((t) => !b.remove?.includes(t)), ...(b.add ?? [])]),
     onSuccess: () => void invalidate(),
     onError: (err) => {
       setTagIds(idsOf(props.tagIds));
-      notifyError(err, "Couldn't change its custom maps");
+      notifyError(err, "Couldn't change its collections");
     },
   });
   const move = useMutation({
@@ -150,22 +214,24 @@ export function ItemActions({
 
   return (
     <Stack gap={6} mt={6}>
+      {/* Which collections it's in; changed through the menu, never by a stray click on a chip. */}
       {mine.length > 0 && (
         <Group gap={4}>
-          {mine.map((t) =>
-            kind === "feature" ? (
-              <MapChip key={t.id} tag={t} />
-            ) : (
-              <MapChip key={t.id} tag={t} onRemove={() => setTags.mutate({ remove: [t.id] })} />
-            ),
-          )}
+          {mine.map((t) => (
+            <CollectionChip key={t.id} tag={t} />
+          ))}
         </Group>
       )}
       <Group gap={4}>
         {kind === "feature" ? (
-          <MapMenu label="Move to" maps={others} onPick={(t) => move.mutate(t.id)} />
+          <CollectionMenu label="Move to" maps={others} onPick={(t) => move.mutate(t.id)} />
         ) : (
-          <MapMenu label="Add to" maps={others} onPick={(t) => setTags.mutate({ add: [t.id] })} />
+          <CollectionsMenu
+            mine={mine}
+            others={others}
+            onAdd={(t) => setTags.mutate({ add: [t.id] })}
+            onRemove={(t) => setTags.mutate({ remove: [t.id] })}
+          />
         )}
         <Button size="compact-xs" variant="subtle" onClick={() => setStyling(true)}>
           Style…

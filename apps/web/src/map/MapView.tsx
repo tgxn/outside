@@ -1,4 +1,4 @@
-import { Button, Stack } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import {
   buildStyle,
   livePointPaint,
@@ -21,7 +21,9 @@ import Map, {
   Source,
 } from "react-map-gl/maplibre";
 import { boundsOf, liveFeatures, lineFeatures, pointFeatures } from "./geo";
-import { addMarkerImages, MARKER_PREFIX, NOTE_MARKER } from "./markers";
+import { CopyIcon, NoteIcon, PinIcon } from "../icons";
+import { MARKER_PREFIX, NOTE_MARKER, registerMarkerImages } from "./markers";
+import { FLAT_MAP } from "./flat";
 import { featureBounds, type Overlay } from "./overlays";
 import { modeInfo, modeLookup } from "./activity";
 import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
@@ -71,7 +73,7 @@ interface Props {
   timezone: string;
   /** Changes when the user picks a new day/selection: triggers fit-to-data once data arrives. */
   fitKey: string;
-  /** Custom maps and visits/trips, drawn beneath the tracks. */
+  /** Collections and visits/trips, drawn beneath the tracks. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
   lines?: { track: Track; data: FeatureCollection; style?: ItemStyle | null; segments?: SegmentOut[] }[];
@@ -82,7 +84,7 @@ interface Props {
   /** Elevation range for the gradient (from the shown points). */
   elevation?: [number, number] | null;
   /**
-   * Extra actions in the popup of a custom map's place, note, line or area (custom maps, style, edit,
+   * Extra actions in the popup of a collection's place, note, line or area (collections, style, edit,
    * delete). `close` closes the popup.
    */
   itemActions?: (item: { props: Record<string, unknown>; lon: number; lat: number; close: () => void }) => ReactNode;
@@ -110,6 +112,14 @@ type HoverFeature = {
 type Picked =
   | { kind: "point"; snap: Snap }
   | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown>; trackName?: string };
+
+/** Markers' size by zoom (from zoom, factor): smaller zoomed out, where many share the view. */
+const ZOOM_SIZES: [number, number][] = [
+  [0, 0.6],
+  [4, 0.75],
+  [8, 0.9],
+  [11, 1],
+];
 
 /** Wide, invisible lines over each track, so hovering doesn't need pixel-perfect aim at a thin line. */
 const HIT_PAINT: LinePaint = { "line-color": "#000", "line-width": 18, "line-opacity": 0 };
@@ -302,15 +312,21 @@ export function MapView({
     };
   }
 
+  /** The topmost thing under the cursor decides: a marker on top of a track is the marker. */
+  const overTrack = (e: MapLayerMouseEvent) => {
+    const top = e.features?.[0]?.layer.id;
+    return top !== undefined && (top.startsWith("hit-") || top.startsWith("range-hit-"));
+  };
+
   function onMouseMove(e: MapLayerMouseEvent) {
-    const snap = snapAt(e);
+    const snap = overTrack(e) ? snapAt(e) : null;
     if (snap?.ts !== hover?.ts || snap?.trackId !== hover?.trackId) setHover(snap);
     const feature = snap ? null : featureAt(e);
     if (feature !== hoverFeature) setHoverFeature(feature);
   }
 
   function onClick(e: MapLayerMouseEvent) {
-    const snap = snapAt(e);
+    const snap = overTrack(e) ? snapAt(e) : null;
     if (snap) {
       setHover(null);
       return setPicked({ kind: "point", snap });
@@ -330,6 +346,7 @@ export function MapView({
   return (
     <Map
       ref={mapRef}
+      {...FLAT_MAP}
       mapStyle={style}
       initialViewState={{ longitude: 134, latitude: -26, zoom: 3 }}
       style={{ width: "100%", height: "100%" }}
@@ -348,8 +365,8 @@ export function MapView({
       }}
       onLoad={(e) => {
         // Marker images: add now, and again whenever a theme change drops them from the style.
-        addMarkerImages(e.target);
-        e.target.on("styleimagemissing", () => addMarkerImages(e.target));
+        // Marker images are drawn as they're first needed, in each colour asked for.
+        registerMarkerImages(e.target);
         setMarkersReady(true);
         // Dev-only handle for debugging / headless checks (window.__outsideMap).
         if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__outsideMap = e.target;
@@ -366,14 +383,21 @@ export function MapView({
         />
       </Source>
 
-      {/* Overlays sit beneath the tracks: they mount (and are inserted before "live") first. */}
+      {/* Slots in the layer stack, bottom → top: collections' lines & areas (and trips), tracks, then
+          markers and labels, then live dots. Each is an invisible layer the others are inserted before,
+          so the order holds whenever a collection or track is switched on. */}
+      <Layer id="slot-markers" beforeId="live" type="background" layout={{ visibility: "none" }} />
+      <Layer id="slot-tracks" beforeId="slot-markers" type="background" layout={{ visibility: "none" }} />
+      <Layer id="slot-lines" beforeId="slot-tracks" type="background" layout={{ visibility: "none" }} />
+
+      {/* Collections and visits & trips: lines and areas beneath the tracks, markers above them. */}
       {(markersReady ? overlays : []).map((o) => {
         const custom = o.kind === "custom";
-        // Custom maps: an item's own style wins, else its custom map's. Trips coloured by mode carry `color`.
+        // Collections: an item's own style wins, else its collection's. Trips coloured by mode carry `color`.
         const color = custom ? ["coalesce", ["get", "styleColor"], o.color] : ["coalesce", ["get", "color"], o.color];
         const opacity = custom ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? 1] : (o.opacity ?? 1);
         const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
-        // Notes are a speech bubble unless they or their custom map pick a marker.
+        // Notes are a speech bubble unless they or their collection pick a marker.
         const icon = [
           "coalesce",
           ["get", "styleIcon"],
@@ -383,14 +407,14 @@ export function MapView({
           <Source key={o.id} id={`src-ov-${o.id}`} type="geojson" data={o.data}>
             <Layer
               id={`ov-fill-${o.id}`}
-              beforeId="live"
+              beforeId="slot-lines"
               type="fill"
               filter={POLY_TYPES as never}
               paint={{ "fill-color": color as never, "fill-opacity": times(0.15) as never }}
             />
             <Layer
               id={`ov-line-${o.id}`}
-              beforeId="live"
+              beforeId="slot-lines"
               type="line"
               filter={LINE_TYPES as never}
               layout={{ "line-cap": "round", "line-join": "round" }}
@@ -405,7 +429,7 @@ export function MapView({
             {!custom ? (
               <Layer
                 id={`ov-pt-${o.id}`}
-                beforeId="live"
+                beforeId="slot-markers"
                 type="circle"
                 filter={POINT_TYPES as never}
                 paint={{
@@ -420,28 +444,41 @@ export function MapView({
             ) : (
               <Layer
                 id={`ov-pt-${o.id}`}
-                beforeId="live"
+                beforeId="slot-markers"
                 type="symbol"
                 filter={POINT_TYPES as never}
                 layout={{
-                  "icon-image": ["concat", MARKER_PREFIX, icon] as never,
-                  "icon-size": ["*", 0.85, ["coalesce", ["get", "styleSize"], o.size ?? 1]] as never,
-                  // Pins and flags stand on their point; the rest are centred on it.
-                  "icon-anchor": ["match", icon, ["pin", "flag"], "bottom", "center"] as never,
+                  // One image per shape and colour, e.g. outside-marker-star-db4436 (markers.ts).
+                  // One image per shape, colour and size, painted at the screen's own pixel density so it
+                  // shows 1:1 (scaling a bigger image down aliased), e.g. outside-marker-star-db4436-10.
+                  // Smaller when zoomed out, where many share the view: each zoom step has its own size.
+                  "icon-image": [
+                    "step",
+                    ["zoom"],
+                    ...ZOOM_SIZES.flatMap(([z, f], i) => [
+                      ...(i === 0 ? [] : [z]),
+                      [
+                        "concat",
+                        MARKER_PREFIX,
+                        icon,
+                        "-",
+                        ["downcase", ["slice", color, 1]],
+                        "-",
+                        ["to-string", ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? 1]]]],
+                      ],
+                    ]),
+                  ] as never,
+                  // Pins stand on their point; discs and dots are centred on it.
+                  "icon-anchor": ["match", icon, "pin", "bottom", "center"] as never,
                   "icon-allow-overlap": true,
                   "icon-ignore-placement": true,
                 }}
-                paint={{
-                  "icon-color": color as never,
-                  "icon-opacity": opacity as never,
-                  "icon-halo-color": "#ffffff",
-                  "icon-halo-width": 1.2,
-                }}
+                paint={{ "icon-opacity": opacity as never }}
               />
             )}
             <Layer
               id={`ov-label-${o.id}`}
-              beforeId="live"
+              beforeId="slot-markers"
               type="symbol"
               minzoom={12}
               filter={POINT_TYPES as never}
@@ -465,13 +502,13 @@ export function MapView({
             {!grad && (
               <Layer
                 id={`range-line-${track.id}`}
-                beforeId="live"
+                beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
                 paint={styledLine(track.color, style)}
               />
             )}
-            <Layer id={`range-hit-${track.id}`} beforeId="live" type="line" paint={HIT_PAINT} />
+            <Layer id={`range-hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
           </Source>
           {grad && (
             <Source id={`src-range-grad-${track.id}`} type="geojson" data={grad}>
@@ -487,14 +524,13 @@ export function MapView({
         </Fragment>
       ))}
 
-      {/* Layer order (bottom → top): overlays, range lines, per track [points, line], then live on top.
-          "live" mounts first; every other layer is then inserted before it. */}
+      {/* Tracks (bottom → top): range lines, then per track [points, line]; all in the tracks slot. */}
       {trackSources.map(({ track, style, pts, line, grad }) => (
         <Fragment key={track.id}>
           <Source id={`src-pts-${track.id}`} type="geojson" data={pts}>
             <Layer
               id={`pts-${track.id}`}
-              beforeId="live"
+              beforeId="slot-tracks"
               type="circle"
               paint={trackPointPaint(track.color, palette) as unknown as CirclePaint}
             />
@@ -503,7 +539,7 @@ export function MapView({
             <Source id={`src-grad-${track.id}`} type="geojson" data={grad}>
               <Layer
                 id={`grad-${track.id}`}
-                beforeId="live"
+                beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
                 paint={gradPaint(colorBy)}
@@ -514,13 +550,13 @@ export function MapView({
             {!grad && (
               <Layer
                 id={`line-${track.id}`}
-                beforeId="live"
+                beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
                 paint={styledLine(track.color, style)}
               />
             )}
-            <Layer id={`hit-${track.id}`} beforeId="live" type="line" paint={HIT_PAINT} />
+            <Layer id={`hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
           </Source>
         </Fragment>
       ))}
@@ -588,6 +624,8 @@ export function MapView({
           latitude={picked.snap.lat}
           onClose={() => setPicked(null)}
           closeOnClick={false}
+          // Don't focus its first button (a focus ring on a chip's ✕ just looks broken).
+          focusAfterOpen={false}
           maxWidth="340px">
           <PointPopup snap={picked.snap} track={trackById(picked.snap.trackId)} tz={timezone} />
         </Popup>
@@ -598,6 +636,8 @@ export function MapView({
           latitude={picked.lat}
           onClose={() => setPicked(null)}
           closeOnClick={false}
+          // Don't focus its first button (a focus ring on a chip's ✕ just looks broken).
+          focusAfterOpen={false}
           maxWidth="340px">
           <OverlayDetails props={picked.props} tz={timezone} trackName={picked.trackName} />
           {itemActions &&
@@ -611,24 +651,50 @@ export function MapView({
           longitude={menuAt.lon}
           latitude={menuAt.lat}
           onClose={() => setMenuAt(null)}
-          closeOnClick={false}
+          closeOnClick
           closeButton={false}
-          offset={6}>
-          <Stack gap={0}>
-            {(["place", "note"] as const).map((what) => (
-              <Button
+          anchor="top-left"
+          offset={4}
+          className="map-menu">
+          <div role="menu" onKeyDown={(e) => e.key === "Escape" && setMenuAt(null)}>
+            <div className="map-menu-label">
+              {menuAt.lat.toFixed(5)}, {menuAt.lon.toFixed(5)}
+            </div>
+            {(
+              [
+                ["place", "Add a place here", <PinIcon key="i" />],
+                ["note", "Add a note here", <NoteIcon key="i" />],
+              ] as const
+            ).map(([what, label, icon]) => (
+              <button
                 key={what}
-                size="compact-sm"
-                variant="subtle"
-                justify="flex-start"
+                type="button"
+                role="menuitem"
+                className="map-menu-item"
+                autoFocus={what === "place"}
                 onClick={() => {
                   onAddHere({ lat: menuAt.lat, lon: menuAt.lon }, what);
                   setMenuAt(null);
                 }}>
-                + Add {what} here
-              </Button>
+                {icon}
+                {label}
+              </button>
             ))}
-          </Stack>
+            <div className="map-menu-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              className="map-menu-item"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(`${menuAt.lat.toFixed(6)}, ${menuAt.lon.toFixed(6)}`)
+                  .then(() => notifications.show({ message: "Coordinates copied" }));
+                setMenuAt(null);
+              }}>
+              <CopyIcon />
+              Copy coordinates
+            </button>
+          </div>
         </Popup>
       )}
     </Map>

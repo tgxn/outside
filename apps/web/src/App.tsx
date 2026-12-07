@@ -6,7 +6,7 @@ import { Shell } from "./layout/Shell";
 import { AdminPage } from "./routes/AdminPage";
 import { DevicesPage } from "./routes/DevicesPage";
 import { ImportsPage } from "./routes/ImportsPage";
-import { CustomMapsPage } from "./routes/CustomMapsPage";
+import { CollectionsPage } from "./routes/CollectionsPage";
 import { LoginPage } from "./routes/LoginPage";
 import { SetupPage } from "./routes/SetupPage";
 import { TracksPage } from "./routes/TracksPage";
@@ -48,10 +48,10 @@ export function App() {
           />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/imports" element={<ImportsPage />} />
-          <Route path="/custom-maps" element={<CustomMapsPage />} />
-          {/* Places and the library became custom maps (docs/adr/0018-tracks-and-custom-maps.md). */}
-          <Route path="/places" element={<Navigate to="/custom-maps" replace />} />
-          <Route path="/library" element={<Navigate to="/custom-maps" replace />} />
+          <Route path="/collections" element={<CollectionsPage />} />
+          {/* Places and the library became collections (docs/adr/0018-tracks-and-collections.md). */}
+          <Route path="/places" element={<Navigate to="/collections" replace />} />
+          <Route path="/library" element={<Navigate to="/collections" replace />} />
           <Route path="/admin" element={<AdminPage />} />
         </Route>
       </Route>

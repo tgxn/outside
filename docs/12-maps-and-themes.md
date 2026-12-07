@@ -49,13 +49,17 @@ test/styles.test.ts        # every theme passes MapLibre's validateStyleMin; vec
 
 | Overlay            | Style notes                                                                                                                                                                                                                                                |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Track lines        | A thin opaque long-dash line (1 → 3 px with zoom), so recorded tracks never look like a solid line from a custom map or a dotted trip. Track colour, or a time gradient (`line-gradient`, needs `lineMetrics: true`). A gap part is drawn dashed and faint |
+| Track lines        | A thin opaque long-dash line (1 → 3 px with zoom), so recorded tracks never look like a solid line from a collection or a dotted trip. Track colour, or a time gradient (`line-gradient`, needs `lineMetrics: true`). A gap part is drawn dashed and faint |
 | Raw points / flags | Small circles. Flag palette: kept = track colour, `low_accuracy` = amber, `spike` = magenta, `impossible_speed` = red, `stay_collapsed` = grey                                                                                                             |
 | Stays              | Circle sized by duration, outlined, with a place label when matched                                                                                                                                                                                        |
 | Playback           | Marker with a heading arrow, plus a fading trail                                                                                                                                                                                                           |
 | Places / notes     | Symbol layers with category icons from the sprite. Polygons as translucent fill + outline                                                                                                                                                                  |
 | Heatmap            | Sequential ramp per theme (dark-friendly on Dark and Muted)                                                                                                                                                                                                |
 | Fog                | Fill colour = the theme's "fog" token (≈ 60–75% opacity), slightly blurred outline                                                                                                                                                                         |
+
+## Markers
+
+Collections' places and notes are drawn like Google My Maps markers (`apps/web/src/map/markerIcons.tsx`): a coloured disc with a white symbol, a teardrop pin, a dot or a rounded square, each with a slightly darker rim and a soft shadow (no white outline). The same shapes are painted into map images (`markers.ts`, through MapLibre's missing-image resolver, at the screen's pixel density and the marker's final size so they show 1:1) and drawn as SVG in pickers and lists. The symbols are [Material Icons](https://github.com/google/material-design-icons) by Google, used under the Apache License 2.0 (all but "info"). The list of markers is `MARKER_ICONS` in `@outside/shared`. Maps are flat (`map/flat.ts`): no pitch.
 
 ## Adding a theme
 

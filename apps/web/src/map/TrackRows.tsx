@@ -1,9 +1,10 @@
 // The map's Tracks section: every track you can read, yours first (on unless you turn them off), then
-// tracks shared with you (off unless you turn them on). docs/adr/0018-tracks-and-custom-maps.md
-import { ActionIcon, Box, Checkbox, ColorSwatch, Group, Menu, Stack, Text } from "@mantine/core";
+// tracks shared with you (off unless you turn them on). docs/adr/0018-tracks-and-collections.md
+import { ActionIcon, ColorSwatch, Menu, Stack, Text } from "@mantine/core";
 import type { Track } from "@outside/shared";
 import { Link } from "react-router";
 import { formatCount } from "../format";
+import { PanelRow } from "../layout/SidePanel";
 
 export function monthYear(ms: number, tz: string): string {
   return new Date(ms).toLocaleDateString(undefined, { timeZone: tz, year: "numeric", month: "short" });
@@ -28,37 +29,44 @@ export function TrackRows(props: {
     const n = counts.get(t.id);
     const span = t.firstTs && t.lastTs ? `${monthYear(t.firstTs, tz)}–${monthYear(t.lastTs, tz)}` : "no points yet";
     return (
-      <Group key={t.id} gap="xs" wrap="nowrap" align="flex-start">
-        <Checkbox checked={isOn(t)} onChange={() => onToggle(t)} aria-label={`Show ${t.name}`} mt={2} />
-        <ColorSwatch color={t.color} size={14} mt={3} />
-        <Box style={{ flex: 1, minWidth: 0 }}>
+      <PanelRow
+        key={t.id}
+        checked={isOn(t)}
+        onToggle={() => onToggle(t)}
+        label={`Show ${t.name}`}
+        mark={<ColorSwatch color={t.color} size={14} />}
+        title={
           <Text size="sm" fw={600} truncate>
             {t.name}
           </Text>
-          <Text size="xs" c="dimmed">
+        }
+        detail={
+          <Text size="xs" c="dimmed" truncate>
             {isOn(t) && n !== undefined ? `${formatCount(n)} ${unit} shown · ${span}` : span}
           </Text>
-        </Box>
-        <Menu position="bottom-end" withinPortal>
-          <Menu.Target>
-            <ActionIcon variant="subtle" size="sm" aria-label={`${t.name} options`}>
-              ⋯
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item onClick={() => onOnly(t)}>Show only this</Menu.Item>
-            {t.firstTs && <Menu.Item onClick={() => onGo(t.firstTs!)}>Go to first day</Menu.Item>}
-            {t.lastTs && <Menu.Item onClick={() => onGo(t.lastTs!)}>Go to last day</Menu.Item>}
-            <Menu.Item component={Link} to="/tracks">
-              Colour, name & sharing…
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
-      </Group>
+        }
+        menu={
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <ActionIcon variant="subtle" color="gray" size="sm" aria-label={`${t.name} options`}>
+                ⋯
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item onClick={() => onOnly(t)}>Show only this</Menu.Item>
+              {t.firstTs && <Menu.Item onClick={() => onGo(t.firstTs!)}>Go to first day</Menu.Item>}
+              {t.lastTs && <Menu.Item onClick={() => onGo(t.lastTs!)}>Go to last day</Menu.Item>}
+              <Menu.Item component={Link} to="/tracks">
+                Colour, name & sharing…
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        }
+      />
     );
   };
   return (
-    <Stack gap={6}>
+    <Stack gap={8}>
       {tracks.length === 0 && (
         <Text size="xs" c="dimmed">
           No tracks yet. Add a device or import your history.
@@ -66,7 +74,7 @@ export function TrackRows(props: {
       )}
       {own.map(row)}
       {shared.length > 0 && (
-        <Text size="xs" c="dimmed" mt={4}>
+        <Text size="xs" fw={600} c="dimmed" mt={4} pl={30}>
           Shared with you
         </Text>
       )}

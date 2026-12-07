@@ -7,6 +7,7 @@ import type {
   ImportProgress,
   ImportRecordKind,
   IngestPoint,
+  MarkerIcon,
   TrackSourceType,
 } from "@outside/shared";
 
@@ -39,6 +40,8 @@ export interface GeoGeometry {
 export interface GeoFeature {
   geometry: GeoGeometry;
   properties: Record<string, unknown>;
+  /** How the source draws it, in our terms (e.g. a My Maps pin's colour and icon); becomes its own style. */
+  style?: { color?: string; icon?: MarkerIcon };
 }
 
 export interface NormalisedPlace {
@@ -57,15 +60,15 @@ export interface NormalisedPlace {
   details?: Record<string, unknown>;
   /** When the source says it was saved, reviewed or labelled (epoch ms), if it says. */
   ts?: number | null;
-  /** The marker's own style (e.g. a My Maps pin's colour); unset follows its custom map. */
-  style?: { color?: string } | null;
+  /** The marker's own style (e.g. a My Maps pin's colour and icon); unset follows its collection. */
+  style?: { color?: string; icon?: MarkerIcon } | null;
 }
 
-/** The custom map an untimed file's contents go into (docs/adr/0018-tracks-and-custom-maps.md). */
-export interface CustomMapTarget {
+/** The collection an untimed file's contents go into (docs/adr/0018-tracks-and-collections.md). */
+export interface CollectionTarget {
   /** Folder (tag group), e.g. "My Maps". */
   group: string;
-  /** Custom map (tag), e.g. the file's name. */
+  /** Collection (tag), e.g. the file's name. */
   tag: string;
   /** `source` of the places its points become, e.g. "kml". */
   placeSource: string;
@@ -106,11 +109,11 @@ export interface ImportSink {
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
   places(batch: NormalisedPlace[]): Promise<void>;
   /**
-   * An untimed file's contents for one custom map (created on first use). Points become places in it
+   * An untimed file's contents for one collection (created on first use). Points become places in it
    * (named by `properties.name`, notes from `description`, the whole record kept, `color` as their
    * style); lines and areas belong to it. Identical repeats count as duplicates.
    */
-  features(target: CustomMapTarget, batch: GeoFeature[]): Promise<void>;
+  features(target: CollectionTarget, batch: GeoFeature[]): Promise<void>;
   /** A record that can't be placed (e.g. a saved place without coordinates). */
   unresolved(label: string, reason: string): void;
   /** A record that's malformed. */

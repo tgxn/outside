@@ -60,14 +60,14 @@ describe("sync", () => {
 
   it("pulls everything in seq order with a cursor", async () => {
     const all = await pull(alice);
-    // Everyone's "My places" custom map comes first: it was made with the account.
+    // Everyone's "My places" collection comes first: it was made with the account.
     expect(all.changes.map((c) => c.entity)).toEqual(["tag", "tag_group", "tag", "place", "note"]);
     expect(all.changes[0]!.data).toMatchObject({ name: "My places", system: "my-places" });
     myPlaces = all.changes[0]!.id;
     expect(all.hasMore).toBe(false);
     const place = all.changes.find((c) => c.entity === "place")!;
     expect(place.data).toMatchObject({ name: "Home", geom: point(151.2, -33.87), radiusM: 75, tagIds: [ids.tag] });
-    // A new note that names no custom map goes into My places.
+    // A new note that names no collection goes into My places.
     const note = all.changes.find((c) => c.entity === "note")!;
     expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place, tagIds: [myPlaces] });
     expect((await pull(alice, all.cursor)).changes).toEqual([]);

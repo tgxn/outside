@@ -2,7 +2,7 @@
 
 **Status:** built 2026-12-02 as build step 3b ([15](15-build-order.md)). Differences from this design are listed under [As built](#as-built). Decisions: [ADR 0014](adr/0014-maps-as-collections.md) (maps), [ADR 0015](adr/0015-import-source-grouping.md) (grouping sources on import).
 
-> **Replaced by step 3f (2026-12-07).** Maps, map items, the personal map, the library and overlay layers are gone: there are tracks and custom maps on one main map ([ADR 0018](adr/0018-tracks-and-custom-maps.md), [04](04-data-model.md#custom-maps-lines-and-areas), [06](06-api.md#custom-maps-places-notes-lines--areas-step-3f), [11](11-web-frontend.md#map-as-built-step-3f)). Import grouping (below) still stands; the rest of this page is history.
+> **Replaced by step 3f (2026-12-07).** Maps, map items, the personal map, the library and overlay layers are gone: there are tracks and collections on one main map ([ADR 0018](adr/0018-tracks-and-collections.md), [04](04-data-model.md#collections-lines-and-areas), [06](06-api.md#collections-places-notes-lines--areas-step-3f), [11](11-web-frontend.md#map-as-built-step-3f)). Import grouping (below) still stands; the rest of this page is history.
 
 ## Why
 
@@ -144,7 +144,7 @@ Dozens of maps are normal (every My Maps file is one), and a checkbox per map do
 
 ### Revised 2026-12-07: docked panels
 
-The map page's panels dock to the screen's edges instead of floating over the map, and each minimises to a slim strip (remembered per browser). **Left ("Map"):** collapsible sections (each folds to a one-line summary) for Maps, **Tracks** (was Timelines: colour by, the track rows, and the visits & trips switch, since they belong to tracks), Lists, and Map data (its "+ Add" in the header). **Right ("Details"):** tabs for **Places** (the places of the lists on the map) and **Visits & trips** (for the selected range). The map sits between them, so its zoom/compass controls are left of the right panel. The timeline bar is docked along the bottom of the page, full width (under the map and both panels), whenever tracks are shown. The content model is unchanged until [ADR 0018](adr/0018-tracks-and-custom-maps.md) (step 3f).
+The map page's panels dock to the screen's edges instead of floating over the map, and each minimises to a slim strip (remembered per browser). **Left ("Map"):** collapsible sections (each folds to a one-line summary) for Maps, **Tracks** (was Timelines: colour by, the track rows, and the visits & trips switch, since they belong to tracks), Lists, and Map data (its "+ Add" in the header). **Right ("Details"):** tabs for **Places** (the places of the lists on the map) and **Visits & trips** (for the selected range). The map sits between them, so its zoom/compass controls are left of the right panel. The timeline bar is docked along the bottom of the page, full width (under the map and both panels), whenever tracks are shown. The content model is unchanged until [ADR 0018](adr/0018-tracks-and-collections.md) (step 3f).
 
 ## Places & lists (step 3d, built 2026-12-06)
 

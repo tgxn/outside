@@ -7,7 +7,7 @@ import type {
   ImportContext,
   ImportFile,
   ImportSink,
-  CustomMapTarget,
+  CollectionTarget,
   NormalisedActivity,
   NormalisedPlace,
   NormalisedSegment,
@@ -54,9 +54,9 @@ export class MemorySink implements ImportSink {
   segments_: { key: string | null; seg: NormalisedSegment }[] = [];
   activities: { key: string; a: NormalisedActivity }[] = [];
   places_: NormalisedPlace[] = [];
-  /** By custom map name (the target's `tag`). */
+  /** By collection name (the target's `tag`). */
   features_ = new Map<string, GeoFeature[]>();
-  targets_ = new Map<string, CustomMapTarget>();
+  targets_ = new Map<string, CollectionTarget>();
   unresolved_: { label: string; reason: string }[] = [];
   rejected_: { reason: string; detail?: string }[] = [];
 
@@ -72,7 +72,7 @@ export class MemorySink implements ImportSink {
   async places(batch: NormalisedPlace[]) {
     this.places_.push(...batch);
   }
-  async features(target: CustomMapTarget, batch: GeoFeature[]) {
+  async features(target: CollectionTarget, batch: GeoFeature[]) {
     this.targets_.set(target.tag, target);
     this.features_.set(target.tag, [...(this.features_.get(target.tag) ?? []), ...batch]);
   }

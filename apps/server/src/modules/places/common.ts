@@ -1,4 +1,4 @@
-// Shared by the custom maps, places, notes and features routes (docs/adr/0018-tracks-and-custom-maps.md).
+// Shared by the collections, places, notes and features routes (docs/adr/0018-tracks-and-collections.md).
 import { type ItemStyle, MARKER_ICONS } from "@outside/shared";
 import type { Pool, PoolClient } from "pg";
 import type { AppContext } from "../../context";
@@ -9,14 +9,14 @@ import { isUuid, newId } from "../../lib/ids";
 /** Every write to a synced row: a new edit time and sync cursor, so phones pull the change. */
 export const TOUCH = "updated_at = now(), seq = nextval('sync_seq')";
 export const MAX_BULK = 5000;
-/** The most features one custom map's GeoJSON returns. */
+/** The most features one collection's GeoJSON returns. */
 export const MAX_FEATURES = 20_000;
 export const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 
 type Queryable = Pool | PoolClient;
 
 /**
- * The owner's "My places" custom map, made if it's missing. New places and notes that name no custom
+ * The owner's "My places" collection, made if it's missing. New places and notes that name no custom
  * map go there (from the web and from phones).
  */
 export async function myPlacesTagId(q: Queryable, ownerId: string): Promise<string> {
@@ -36,7 +36,7 @@ export async function myPlacesTagId(q: Queryable, ownerId: string): Promise<stri
 }
 
 /**
- * A style from a request body: undefined = not given, null = clear it (follow the custom map).
+ * A style from a request body: undefined = not given, null = clear it (follow the collection).
  * Only the keys in `keys` are kept.
  */
 export function parseStyle(
@@ -102,21 +102,25 @@ export async function inTx<T>(ctx: AppContext, fn: (c: PoolClient) => Promise<T>
   }
 }
 
-/** Every id must be one of the owner's live custom maps. */
+/** Every id must be one of the owner's live collections. */
 export async function checkTags(ctx: AppContext, ownerId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const { rows } = await ctx.pool.query<{ n: number }>(
     "SELECT count(*)::int AS n FROM tags WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
     [ownerId, ids],
   );
-  if (rows[0]!.n !== ids.length) throw badRequest("Unknown custom map");
+  if (rows[0]!.n !== ids.length) throw badRequest("Unknown collection");
 }
 
-/** Live tag ids of a row (soft-deleted custom maps drop out). */
+/** Live tag ids of a row (soft-deleted collections drop out). */
 export const LIVE_TAG_IDS = (col: string) =>
   `ARRAY(SELECT t.id FROM tags t WHERE t.id = ANY(${col}) AND t.deleted_at IS NULL)`;
 
-/** Bulk custom-map membership for places or notes; only rows that change are touched. */
+/**
+ * Bulk collection membership for places or notes; only rows that change are touched. With `keepInOne`,
+ * nothing is taken out of its last live collection (it would vanish from every map): those rows are
+ * left as they are and counted in `kept`.
+ */
 export async function setTags(
   ctx: AppContext,
   table: "places" | "notes",
@@ -124,20 +128,33 @@ export async function setTags(
   ids: string[],
   add: string[],
   remove: string[],
-): Promise<number> {
+  keepInOne = false,
+): Promise<{ updated: number; kept: number }> {
   if (!add.length && !remove.length) throw badRequest("Nothing to add or remove");
   await checkTags(ctx, ownerId, add);
+  const next = "ARRAY(SELECT DISTINCT x FROM unnest(tag_ids || $3::uuid[]) x WHERE x <> ALL($4::uuid[]))";
+  const stillIn = `EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(${next}) AND t.deleted_at IS NULL)`;
   const { rowCount } = await ctx.pool.query(
-    `UPDATE ${table}
-        SET tag_ids = ARRAY(SELECT DISTINCT x FROM unnest(tag_ids || $3::uuid[]) x WHERE x <> ALL($4::uuid[])), ${TOUCH}
+    `UPDATE ${table} SET tag_ids = ${next}, ${TOUCH}
       WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
-        AND (NOT tag_ids @> $3::uuid[] OR tag_ids && $4::uuid[])`,
-    [ownerId, ids, add, remove],
+        AND (NOT tag_ids @> $3::uuid[] OR tag_ids && $4::uuid[])
+        AND (NOT $5::boolean OR ${stillIn})`,
+    [ownerId, ids, add, remove, keepInOne],
   );
-  return rowCount ?? 0;
+  let kept = 0;
+  if (keepInOne && remove.length) {
+    const { rows } = await ctx.pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM ${table}
+        WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND tag_ids && $4::uuid[]
+          AND NOT ${stillIn}`,
+      [ownerId, ids, add, remove],
+    );
+    kept = rows[0]!.n;
+  }
+  return { updated: rowCount ?? 0, kept };
 }
 
-/** The map's paint reads these properties; anything absent follows the custom map. */
+/** The map's paint reads these properties; anything absent follows the collection. */
 export function styleProps(style: ItemStyle | null): Record<string, unknown> {
   if (!style) return {};
   const out: Record<string, unknown> = {};

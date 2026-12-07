@@ -1,7 +1,7 @@
-// Places in custom maps, for the web (docs/adr/0018-tracks-and-custom-maps.md). A place is a custom map's
-// point; it can be in several custom maps (tag_ids). Phones edit the same rows through /sync, so every
+// Places in collections, for the web (docs/adr/0018-tracks-and-collections.md). A place is a collection's
+// point; it can be in several collections (tag_ids). Phones edit the same rows through /sync, so every
 // write here sets updated_at = now() and a new seq: phones pull it, and the last write wins
-// (docs/adr/0012-offline-sync-lww.md). Custom maps themselves: ./customMaps.ts.
+// (docs/adr/0012-offline-sync-lww.md). Collections themselves: ./collections.ts.
 import type { ItemStyle, PlaceDetail, PlaceListResponse, PlaceRow } from "@outside/shared";
 import { type Request, Router } from "express";
 import type { AppContext } from "../../context";
@@ -54,7 +54,7 @@ export function placesRoutes(ctx: AppContext): Router {
     return toPlace(rows[0]);
   }
 
-  /** The custom maps page: search and filters, paged. Visited places only when `source` asks for them. */
+  /** The collections page: search and filters, paged. Visited places only when `source` asks for them. */
   r.get("/places/list", requireUser, async (req: Request, res) => {
     const user = userOf(req);
     const where = ["p.owner_id = $1", "p.deleted_at IS NULL"];
@@ -71,7 +71,7 @@ export function placesRoutes(ctx: AppContext): Router {
     if (tag === "none")
       where.push("NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(p.tag_ids) AND t.deleted_at IS NULL)");
     else if (tag) {
-      if (!isUuid(tag)) throw badRequest("Invalid custom map");
+      if (!isUuid(tag)) throw badRequest("Invalid collection");
       add("p.tag_ids @> ARRAY[?::uuid]", tag);
     }
     if (group) {
@@ -112,7 +112,7 @@ export function placesRoutes(ctx: AppContext): Router {
     res.json(body);
   });
 
-  /** A new place goes in the custom maps it names, or in My places. */
+  /** A new place goes in the collections it names, or in My places. */
   r.post("/places", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
@@ -171,24 +171,26 @@ export function placesRoutes(ctx: AppContext): Router {
     res.status(204).end();
   });
 
-  /** Bulk custom-map membership. Only places that actually change are touched (and re-sent to phones). */
+  /** Bulk collection membership. Only places that actually change are touched (and re-sent to phones). */
   r.post("/places/tags", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const placeIds = idList(b, "placeIds", MAX_BULK);
     if (!placeIds?.length) throw badRequest("placeIds is required");
-    const updated = await setTags(
+    // keepInOne: never take anything out of its only collection (the web always asks for this).
+    const result = await setTags(
       ctx,
       "places",
       user.id,
       placeIds,
       idList(b, "add", 100) ?? [],
       idList(b, "remove", 100) ?? [],
+      b.keepInOne === true,
     );
-    res.json({ updated });
+    res.json(result);
   });
 
-  /** One style for many places, notes and lines/areas at once (null: they follow their custom map again). */
+  /** One style for many places, notes and lines/areas at once (null: they follow their collection again). */
   r.post("/styles", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);

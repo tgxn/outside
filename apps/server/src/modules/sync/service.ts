@@ -49,7 +49,7 @@ function normalise(r: SyncRow): SyncRow {
 }
 
 /**
- * A new place or note that names no custom map goes into My places ($MP, the owner's). Only when it's
+ * A new place or note that names no collection goes into My places ($MP, the owner's). Only when it's
  * new: an update keeps the client's list, even an empty one.
  */
 const NEW_TAG_IDS = (p: string, myPlaces: string) =>
@@ -57,7 +57,7 @@ const NEW_TAG_IDS = (p: string, myPlaces: string) =>
 
 /**
  * Upsert statements per entity. $1 id, $2 owner, $3 updatedAt (ms), then entity columns. Columns only the
- * web edits (style, a custom map's description) aren't touched, so a phone can't erase them.
+ * web edits (style, a collection's description) aren't touched, so a phone can't erase them.
  */
 const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: string | null) => unknown[] }> = {
   place: {

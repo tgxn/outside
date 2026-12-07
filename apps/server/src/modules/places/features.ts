@@ -1,5 +1,5 @@
-// A custom map's lines and areas (docs/adr/0018-tracks-and-custom-maps.md). They belong to exactly one
-// custom map and aren't synced to phones (yet), so writes here need no seq.
+// A collection's lines and areas (docs/adr/0018-tracks-and-collections.md). They belong to exactly one
+// collection and aren't synced to phones (yet), so writes here need no seq.
 import type { FeatureListResponse, FeatureRow, ItemStyle } from "@outside/shared";
 import { Router } from "express";
 import type { AppContext } from "../../context";
@@ -69,14 +69,14 @@ export function featureRoutes(ctx: AppContext): Router {
       "SELECT 1 FROM tags WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
       [id, ownerId],
     );
-    if (!rowCount) throw notFound("Custom map");
+    if (!rowCount) throw notFound("Collection");
   }
 
-  /** A custom map's lines and areas, in the order they were made. */
+  /** A collection's lines and areas, in the order they were made. */
   r.get("/features/list", requireUser, async (req, res) => {
     const user = userOf(req);
     const tag = queryStr(req, "tag");
-    if (!tag || !isUuid(tag)) throw badRequest("tag (a custom map) is required");
+    if (!tag || !isUuid(tag)) throw badRequest("tag (a collection) is required");
     await checkTag(user.id, tag);
     const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
     const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
@@ -95,7 +95,7 @@ export function featureRoutes(ctx: AppContext): Router {
     res.json(body);
   });
 
-  /** Move a line or area to another custom map, or style it. */
+  /** Move a line or area to another collection, or style it. */
   r.patch("/features/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Line or area");

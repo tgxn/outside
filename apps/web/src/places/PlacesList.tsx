@@ -1,15 +1,15 @@
-// The places and notes of the custom maps on the map, for the right-hand panel: search, when each is from,
-// and click one to fly to it and open its popup (where its custom maps and style can be changed).
+// The places and notes of the collections on the map, for the right-hand panel: search, when each is from,
+// and click one to fly to it and open its popup (where its collections and style can be changed).
 import { Anchor, Box, Group, Stack, Text, TextInput } from "@mantine/core";
 import type { MarkerIcon } from "@outside/shared";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useUser } from "../auth";
 import { formatCount, formatDateTime } from "../format";
-import { ICON_GLYPH } from "../map/markers";
+import { MarkerBadge } from "../map/markerIcons";
 import { placeWhen, sourceLabel } from "./PlaceDetails";
 
-/** A custom map that's on. */
+/** A collection that's on. */
 export interface ShownList {
   id: string;
   name: string;
@@ -17,13 +17,13 @@ export interface ShownList {
   icon: MarkerIcon | null;
 }
 
-/** A place or note of the custom maps that are on. */
+/** A place or note of the collections that are on. */
 export interface ListPlace {
   id: string;
   lon: number;
   lat: number;
   props: Record<string, unknown>;
-  /** The shown custom maps it's in. */
+  /** The shown collections it's in. */
   lists: ShownList[];
 }
 
@@ -68,7 +68,7 @@ export function PlacesList({
   if (lists.length === 0)
     return (
       <Text size="sm" c="dimmed">
-        Tick a custom map under <b>Custom maps</b> to see its places and notes here.
+        Tick a collection under <b>Collections</b> to see its places and notes here.
       </Text>
     );
 
@@ -76,10 +76,10 @@ export function PlacesList({
     <Stack gap={6}>
       <Group justify="space-between" wrap="nowrap">
         <Text size="xs" c="dimmed" truncate>
-          {lists.length === 1 ? lists[0]!.name : `${lists.length} custom maps`} ·{" "}
+          {lists.length === 1 ? lists[0]!.name : `${lists.length} collections`} ·{" "}
           {loading ? "…" : `${formatCount(places.length)} places & notes`}
         </Text>
-        <Anchor component={Link} to="/custom-maps" size="xs">
+        <Anchor component={Link} to="/collections" size="xs">
           Manage
         </Anchor>
       </Group>
@@ -110,9 +110,9 @@ export function PlacesList({
               </Text>
               <Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
                 {p.lists.map((t) => (
-                  <Text key={t.id} size="xs" c={t.color ?? "dimmed"} title={t.name}>
-                    {t.icon ? ICON_GLYPH[t.icon] : "●"}
-                  </Text>
+                  <span key={t.id} title={t.name}>
+                    <MarkerBadge icon={t.icon ?? "dot"} color={t.color ?? "#868e96"} size={14} />
+                  </span>
                 ))}
               </Group>
             </Group>
@@ -123,7 +123,7 @@ export function PlacesList({
         ))}
         {!loading && shown.length === 0 && (
           <Text size="sm" c="dimmed" p="xs">
-            {places.length ? "Nothing matches." : "These custom maps have no places or notes."}
+            {places.length ? "Nothing matches." : "These collections have no places or notes."}
           </Text>
         )}
       </Stack>

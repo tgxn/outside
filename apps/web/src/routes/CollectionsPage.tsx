@@ -1,4 +1,4 @@
-// Custom maps (docs/adr/0018-tracks-and-custom-maps.md): folders and custom maps on the left (pick one,
+// Collections (docs/adr/0018-tracks-and-collections.md): folders and collections on the left (pick one,
 // ⋯ to edit, style, merge or delete); on the right what's in it: places, notes, and lines & areas, each
 // with when it's from, its metadata, bulk changes, styling and "show on map".
 import {
@@ -26,7 +26,7 @@ import {
 import { useDebouncedValue } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import type {
-  CustomMap,
+  Collection,
   FeatureRow,
   Folder,
   ItemStyle,
@@ -42,16 +42,16 @@ import { api, errorMessage, notifyError } from "../api";
 import { useUser } from "../auth";
 import { formatCount, formatDateTime, formatDistance } from "../format";
 import { MapIcon } from "../icons";
-import { contentsOf } from "../map/CustomMapRows";
+import { contentsOf } from "../map/CollectionRows";
 import { StyleModal, type StyleTarget } from "../map/StyleModal";
-import { itemCount } from "../places/CustomMapPicker";
+import { itemCount } from "../places/CollectionPicker";
 import {
-  CustomMapModal,
-  MapChip,
-  mapLabel,
+  CollectionModal,
+  CollectionChip,
+  collectionLabel,
   NoteModal,
   PlaceModal,
-  useCustomMaps,
+  useCollections,
   useInvalidatePlaces,
 } from "../places/common";
 import { flatten, MetaRows, PLACE_SOURCE_LABELS, PlaceDetails, placeWhen, sourceLabel } from "../places/PlaceDetails";
@@ -61,29 +61,29 @@ const PAGE = 100;
 type Filter = { kind: "all" } | { kind: "none" } | { kind: "tag"; id: string } | { kind: "group"; id: string };
 type Tab = "places" | "notes" | "lines";
 
-export function CustomMapsPage() {
-  const maps = useCustomMaps();
+export function CollectionsPage() {
+  const maps = useCollections();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
   const [tab, setTab] = useState<Tab>("places");
   const [styling, setStyling] = useState<StyleTarget | null>(null);
-  const [editing, setEditing] = useState<CustomMap | null>(null);
-  const [merging, setMerging] = useState<CustomMap | null>(null);
-  const [deleting, setDeleting] = useState<{ tag?: CustomMap; group?: Folder } | null>(null);
+  const [editing, setEditing] = useState<Collection | null>(null);
+  const [merging, setMerging] = useState<Collection | null>(null);
+  const [deleting, setDeleting] = useState<{ tag?: Collection; group?: Folder } | null>(null);
 
-  const all = maps.data?.customMaps ?? [];
+  const all = maps.data?.collections ?? [];
   const tag = filter.kind === "tag" ? all.find((t) => t.id === filter.id) : undefined;
   const folder = filter.kind === "group" ? maps.data?.folders.find((g) => g.id === filter.id) : undefined;
   const inFolder = (groupId: string) => all.filter((t) => t.groupId === groupId);
-  const title = tag?.name ?? folder?.name ?? (filter.kind === "none" ? "In no custom map" : "All places & notes");
+  const title = tag?.name ?? folder?.name ?? (filter.kind === "none" ? "In no collection" : "All places & notes");
   const mapLink = tag
-    ? `/map?maps=${tag.id}`
+    ? `/map?collections=${tag.id}`
     : folder && inFolder(folder.id).length > 0
-      ? `/map?maps=${inFolder(folder.id)
+      ? `/map?collections=${inFolder(folder.id)
           .map((t) => t.id)
           .join(",")}`
       : null;
-  // Lines and areas belong to one custom map, so they're only listed for one.
+  // Lines and areas belong to one collection, so they're only listed for one.
   const activeTab: Tab = tab === "lines" && !tag ? "places" : tab;
   const onDeleted = (id: string) => {
     if ((filter.kind === "tag" || filter.kind === "group") && filter.id === id) setFilter({ kind: "all" });
@@ -133,7 +133,7 @@ export function CustomMapsPage() {
               </Button>
             ) : (
               <Text size="sm" c="dimmed">
-                Pick a custom map to show it on the map · right-click the map to add a place or note
+                Pick a collection to show it on the map · right-click the map to add a place or note
               </Text>
             )}
           </Group>
@@ -159,7 +159,7 @@ export function CustomMapsPage() {
         </Tabs>
       </Stack>
 
-      {editing && <CustomMapModal tag={editing} onClose={() => setEditing(null)} />}
+      {editing && <CollectionModal tag={editing} onClose={() => setEditing(null)} />}
       {styling && <StyleModal target={styling} onClose={() => setStyling(null)} />}
       {merging && <MergeModal tag={merging} tags={all} onClose={() => setMerging(null)} onMerged={onDeleted} />}
       {deleting && <DeleteModal {...deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
@@ -169,7 +169,24 @@ export function CustomMapsPage() {
 
 // ---------- shared bits ----------
 
-function MapMenu({ label, tags, onPick }: { label: string; tags: CustomMap[]; onPick: (t: CustomMap) => void }) {
+/** "3 places changed · 1 kept: it's only in that collection (delete it instead)". */
+function changedMessage(r: { updated: number; kept: number }, noun: string): string {
+  const n = (k: number) => `${formatCount(k)} ${noun}${k === 1 ? "" : "s"}`;
+  const kept = r.kept
+    ? ` · ${n(r.kept)} kept: ${r.kept === 1 ? "it's" : "they're"} only in that collection (delete ${r.kept === 1 ? "it" : "them"} instead)`
+    : "";
+  return `${n(r.updated)} changed${kept}`;
+}
+
+function CollectionMenu({
+  label,
+  tags,
+  onPick,
+}: {
+  label: string;
+  tags: Collection[];
+  onPick: (t: Collection) => void;
+}) {
   return (
     <Menu position="bottom-start">
       <Menu.Target>
@@ -181,7 +198,7 @@ function MapMenu({ label, tags, onPick }: { label: string; tags: CustomMap[]; on
         <ScrollArea.Autosize mah={320}>
           {tags.map((t) => (
             <Menu.Item key={t.id} onClick={() => onPick(t)}>
-              {mapLabel(t)}
+              {collectionLabel(t)}
             </Menu.Item>
           ))}
         </ScrollArea.Autosize>
@@ -290,11 +307,11 @@ function PlacesTab({
   onStyle,
 }: {
   filter: Filter;
-  map: CustomMap | null;
+  map: Collection | null;
   onStyle: (t: StyleTarget) => void;
 }) {
   const tz = useUser().timezone;
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   const [source, setSource] = useState("all");
   const [search, setSearch] = useState("");
@@ -317,17 +334,17 @@ function PlacesTab({
   });
   const rows = places.data?.items ?? [];
   const sel = useSelection(rows);
-  const tagById = useMemo(() => new Map((maps.data?.customMaps ?? []).map((t) => [t.id, t])), [maps.data]);
+  const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
   const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
-      api.managePlaces.setTags({ placeIds: [...sel.selected], ...b }),
+      api.managePlaces.setTags({ placeIds: [...sel.selected], keepInOne: true, ...b }),
     onSuccess: async (r) => {
       await invalidate();
-      notifications.show({ message: `${formatCount(r.updated)} place${r.updated === 1 ? "" : "s"} changed` });
+      notifications.show({ message: changedMessage(r, "place") });
     },
-    onError: (err) => notifyError(err, "Couldn't change their custom maps"),
+    onError: (err) => notifyError(err, "Couldn't change their collections"),
   });
   const remove = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -389,14 +406,14 @@ function PlacesTab({
             <Text size="sm" fw={600}>
               {formatCount(sel.selected.size)} selected
             </Text>
-            <MapMenu
+            <CollectionMenu
               label="Add to"
-              tags={maps.data?.customMaps ?? []}
+              tags={maps.data?.collections ?? []}
               onPick={(t) => setTags.mutate({ add: [t.id] })}
             />
-            <MapMenu
+            <CollectionMenu
               label="Remove from"
-              tags={(maps.data?.customMaps ?? []).filter((t) => selectedTags.has(t.id))}
+              tags={(maps.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
               onPick={(t) => setTags.mutate({ remove: [t.id] })}
             />
             <Button
@@ -434,7 +451,7 @@ function PlacesTab({
           <Table.Tr>
             <Table.Th w={36}>{sel.header}</Table.Th>
             <Table.Th>Name</Table.Th>
-            <Table.Th>Custom maps</Table.Th>
+            <Table.Th>Collections</Table.Th>
             <Table.Th>When</Table.Th>
             <Table.Th w={72} />
           </Table.Tr>
@@ -469,7 +486,7 @@ function PlacesTab({
                   <Group gap={4}>
                     {p.tagIds.map((id) => {
                       const t = tagById.get(id);
-                      return t ? <MapChip key={id} tag={t} /> : null;
+                      return t ? <CollectionChip key={id} tag={t} /> : null;
                     })}
                   </Group>
                 </Table.Td>
@@ -529,11 +546,11 @@ function NotesTab({
   onStyle,
 }: {
   filter: Filter;
-  map: CustomMap | null;
+  map: Collection | null;
   onStyle: (t: StyleTarget) => void;
 }) {
   const tz = useUser().timezone;
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   const [search, setSearch] = useState("");
   const [q] = useDebouncedValue(search.trim(), 250);
@@ -554,16 +571,17 @@ function NotesTab({
   });
   const rows = notes.data?.items ?? [];
   const sel = useSelection(rows);
-  const tagById = useMemo(() => new Map((maps.data?.customMaps ?? []).map((t) => [t.id, t])), [maps.data]);
+  const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
   const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
 
   const setTags = useMutation({
-    mutationFn: (b: { add?: string[]; remove?: string[] }) => api.notes.setTags({ noteIds: [...sel.selected], ...b }),
+    mutationFn: (b: { add?: string[]; remove?: string[] }) =>
+      api.notes.setTags({ noteIds: [...sel.selected], keepInOne: true, ...b }),
     onSuccess: async (r) => {
       await invalidate();
-      notifications.show({ message: `${formatCount(r.updated)} note${r.updated === 1 ? "" : "s"} changed` });
+      notifications.show({ message: changedMessage(r, "note") });
     },
-    onError: (err) => notifyError(err, "Couldn't change their custom maps"),
+    onError: (err) => notifyError(err, "Couldn't change their collections"),
   });
   const remove = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -600,14 +618,14 @@ function NotesTab({
             <Text size="sm" fw={600}>
               {formatCount(sel.selected.size)} selected
             </Text>
-            <MapMenu
+            <CollectionMenu
               label="Add to"
-              tags={maps.data?.customMaps ?? []}
+              tags={maps.data?.collections ?? []}
               onPick={(t) => setTags.mutate({ add: [t.id] })}
             />
-            <MapMenu
+            <CollectionMenu
               label="Remove from"
-              tags={(maps.data?.customMaps ?? []).filter((t) => selectedTags.has(t.id))}
+              tags={(maps.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
               onPick={(t) => setTags.mutate({ remove: [t.id] })}
             />
             <Button
@@ -644,7 +662,7 @@ function NotesTab({
           <Table.Tr>
             <Table.Th w={36}>{sel.header}</Table.Th>
             <Table.Th>Note</Table.Th>
-            <Table.Th>Custom maps</Table.Th>
+            <Table.Th>Collections</Table.Th>
             <Table.Th>When</Table.Th>
             <Table.Th w={72} />
           </Table.Tr>
@@ -679,7 +697,7 @@ function NotesTab({
                   <Group gap={4}>
                     {n.tagIds.map((id) => {
                       const t = tagById.get(id);
-                      return t ? <MapChip key={id} tag={t} /> : null;
+                      return t ? <CollectionChip key={id} tag={t} /> : null;
                     })}
                   </Group>
                 </Table.Td>
@@ -753,9 +771,9 @@ function measure(f: FeatureRow): string {
   return "—";
 }
 
-function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) => void }) {
+function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget) => void }) {
   const tz = useUser().timezone;
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
@@ -767,7 +785,7 @@ function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) 
   });
   const rows = features.data?.items ?? [];
   const sel = useSelection(rows);
-  const others = (maps.data?.customMaps ?? []).filter((t) => t.id !== map.id);
+  const others = (maps.data?.collections ?? []).filter((t) => t.id !== map.id);
   const move = useMutation({
     mutationFn: async ({ ids, to }: { ids: string[]; to: string }) => {
       for (const id of ids) await api.features.update(id, { tagId: to });
@@ -805,7 +823,11 @@ function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) 
             <Text size="sm" fw={600}>
               {formatCount(sel.selected.size)} selected
             </Text>
-            <MapMenu label="Move to" tags={others} onPick={(t) => move.mutate({ ids: [...sel.selected], to: t.id })} />
+            <CollectionMenu
+              label="Move to"
+              tags={others}
+              onPick={(t) => move.mutate({ ids: [...sel.selected], to: t.id })}
+            />
             <Button
               size="xs"
               variant="light"
@@ -875,7 +897,7 @@ function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) 
                 </Table.Td>
                 <Table.Td>
                   <Group gap={2} wrap="nowrap">
-                    <ShowOnMap to={`/map?maps=${map.id}`} />
+                    <ShowOnMap to={`/map?collections=${map.id}`} />
                     <RowMenu>
                       <Menu.Item onClick={() => setOpen(open === f.id ? null : f.id)}>
                         {open === f.id ? "Hide details" : "Details"}
@@ -901,7 +923,7 @@ function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) 
       {features.isLoading && <Loader size="sm" />}
       {features.data && rows.length === 0 && (
         <Text c="dimmed" size="sm">
-          No lines or areas in this custom map.
+          No lines or areas in this collection.
         </Text>
       )}
       {features.data && <Pager total={features.data.total} page={page} onPage={setPage} noun="lines and areas" />}
@@ -921,16 +943,16 @@ function FoldersPanel({
 }: {
   filter: Filter;
   onFilter: (f: Filter) => void;
-  onEdit: (t: CustomMap) => void;
-  onStyle: (t: CustomMap) => void;
-  onMerge: (t: CustomMap) => void;
-  onDelete: (d: { tag?: CustomMap; group?: Folder }) => void;
+  onEdit: (t: Collection) => void;
+  onStyle: (t: Collection) => void;
+  onMerge: (t: Collection) => void;
+  onDelete: (d: { tag?: Collection; group?: Folder }) => void;
 }) {
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const navigate = useNavigate();
   const [newMap, setNewMap] = useState<{ groupId?: string | null } | null>(null);
   const [folderModal, setFolderModal] = useState<{ group?: Folder } | null>(null);
-  const tags = maps.data?.customMaps ?? [];
+  const tags = maps.data?.collections ?? [];
   const folders = maps.data?.folders ?? [];
   const loose = tags.filter((t) => !t.groupId);
   const active = (f: Filter) => f.kind === filter.kind && ("id" in f ? "id" in filter && f.id === filter.id : true);
@@ -962,13 +984,13 @@ function FoldersPanel({
     </Group>
   );
 
-  const tagMenu = (t: CustomMap) => (
+  const tagMenu = (t: Collection) => (
     <Group gap={0} wrap="nowrap">
       <Tooltip label="Show on map">
         <ActionIcon
           size="sm"
           variant="subtle"
-          onClick={() => navigate(`/map?maps=${t.id}`)}
+          onClick={() => navigate(`/map?collections=${t.id}`)}
           aria-label={`Show ${t.name} on map`}>
           <MapIcon />
         </ActionIcon>
@@ -980,7 +1002,7 @@ function FoldersPanel({
           </ActionIcon>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item onClick={() => navigate(`/map?maps=${t.id}`)}>Show on map</Menu.Item>
+          <Menu.Item onClick={() => navigate(`/map?collections=${t.id}`)}>Show on map</Menu.Item>
           <Menu.Item onClick={() => onEdit(t)}>Edit…</Menu.Item>
           <Menu.Item onClick={() => onStyle(t)}>Style…</Menu.Item>
           <Menu.Item disabled={t.system !== null} onClick={() => onMerge(t)}>
@@ -988,7 +1010,7 @@ function FoldersPanel({
           </Menu.Item>
           <Menu.Divider />
           <Menu.Item color="red" disabled={t.system !== null} onClick={() => onDelete({ tag: t })}>
-            Delete custom map
+            Delete collection
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
@@ -1000,19 +1022,19 @@ function FoldersPanel({
       <Stack gap={2}>
         <Group justify="space-between" mb={4}>
           <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-            Custom maps
+            Collections
           </Text>
           <Group gap={4}>
             <Button size="compact-xs" variant="subtle" onClick={() => setFolderModal({})}>
               + Folder
             </Button>
             <Button size="compact-xs" variant="light" onClick={() => setNewMap({})}>
-              + Custom map
+              + Collection
             </Button>
           </Group>
         </Group>
         {row({ kind: "all" }, "All places & notes", null)}
-        {row({ kind: "none" }, "In no custom map", null)}
+        {row({ kind: "none" }, "In no collection", null)}
         {maps.isLoading && <Loader size="xs" m="xs" />}
         {loose.map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t)))}
         {folders.map((g) => (
@@ -1032,7 +1054,7 @@ function FoldersPanel({
                     disabled={!tags.some((t) => t.groupId === g.id)}
                     onClick={() =>
                       navigate(
-                        `/map?maps=${tags
+                        `/map?collections=${tags
                           .filter((t) => t.groupId === g.id)
                           .map((t) => t.id)
                           .join(",")}`,
@@ -1040,7 +1062,7 @@ function FoldersPanel({
                     }>
                     Show all on map
                   </Menu.Item>
-                  <Menu.Item onClick={() => setNewMap({ groupId: g.id })}>New custom map in {g.name}…</Menu.Item>
+                  <Menu.Item onClick={() => setNewMap({ groupId: g.id })}>New collection in {g.name}…</Menu.Item>
                   <Menu.Item onClick={() => setFolderModal({ group: g })}>Rename…</Menu.Item>
                   <Menu.Divider />
                   <Menu.Item color="red" onClick={() => onDelete({ group: g })}>
@@ -1057,7 +1079,7 @@ function FoldersPanel({
       </Stack>
 
       {newMap && (
-        <CustomMapModal
+        <CollectionModal
           defaultGroupId={newMap.groupId}
           onClose={(created) => {
             setNewMap(null);
@@ -1070,7 +1092,7 @@ function FoldersPanel({
   );
 }
 
-function MapName({ tag }: { tag: CustomMap }) {
+function MapName({ tag }: { tag: Collection }) {
   return (
     <>
       <span style={{ color: tag.color ?? undefined }}>●</span> {tag.name}
@@ -1113,8 +1135,8 @@ function MergeModal({
   onClose,
   onMerged,
 }: {
-  tag: CustomMap;
-  tags: CustomMap[];
+  tag: Collection;
+  tags: Collection[];
   onClose: () => void;
   onMerged: (id: string) => void;
 }) {
@@ -1134,12 +1156,12 @@ function MergeModal({
       <Stack>
         {merge.error && <Alert color="red">{errorMessage(merge.error)}</Alert>}
         <Text size="sm">
-          Everything in it ({contentsOf(tag)}) moves to the custom map you pick, and “{tag.name}” is deleted.
+          Everything in it ({contentsOf(tag)}) moves to the collection you pick, and “{tag.name}” is deleted.
         </Text>
         <Select
           label="Into"
           searchable
-          data={tags.filter((t) => t.id !== tag.id).map((t) => ({ value: t.id, label: mapLabel(t) }))}
+          data={tags.filter((t) => t.id !== tag.id).map((t) => ({ value: t.id, label: collectionLabel(t) }))}
           value={into}
           onChange={setInto}
         />
@@ -1162,7 +1184,7 @@ function DeleteModal({
   onClose,
   onDeleted,
 }: {
-  tag?: CustomMap;
+  tag?: Collection;
   group?: Folder;
   onClose: () => void;
   onDeleted: (id: string) => void;
@@ -1184,8 +1206,8 @@ function DeleteModal({
         {remove.error && <Alert color="red">{errorMessage(remove.error)}</Alert>}
         <Text size="sm">
           {tag
-            ? `The custom map goes${lines ? `, with its ${formatCount(lines)} lines and areas` : ""}. Its places and notes stay (in their other custom maps, or in none).`
-            : "The folder goes; its custom maps stay, outside any folder."}
+            ? `The collection goes${lines ? `, with its ${formatCount(lines)} lines and areas` : ""}. Its places and notes stay (in their other collections, or in none).`
+            : "The folder goes; its collections stay, outside any folder."}
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>

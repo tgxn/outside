@@ -1,9 +1,9 @@
-// Custom maps and folders (docs/adr/0018-tracks-and-custom-maps.md). A custom map is a `tags` row and a
+// Collections and folders (docs/adr/0018-tracks-and-collections.md). A collection is a `tags` row and a
 // folder a `tag_groups` row: the names phones sync. Its points are the places and notes whose tag_ids
-// hold it (shared between custom maps); its lines and areas are layer_features rows that belong to it.
+// hold it (shared between collections); its lines and areas are layer_features rows that belong to it.
 import type {
-  CustomMap,
-  CustomMapsResponse,
+  Collection,
+  CollectionsResponse,
   Folder,
   GeoFeatureCollection,
   ItemStyle,
@@ -29,7 +29,7 @@ import { badRequest, conflict, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
 import { inTx, LIVE_TAG_IDS, MAX_FEATURES, parseStyle, styleProps, TOUCH } from "./common";
 
-const CUSTOM_MAP_SELECT = `SELECT t.id, t.name, t.description, t.color, t.icon, t.style, t.system,
+const COLLECTION_SELECT = `SELECT t.id, t.name, t.description, t.color, t.icon, t.style, t.system,
     t.group_id AS "groupId", g.name AS "groupName", t.import_id AS "importId", t.created_at AS "createdAt",
     (SELECT count(*)::int FROM places p WHERE p.owner_id = t.owner_id AND p.deleted_at IS NULL
         AND p.tag_ids @> ARRAY[t.id]) AS "placeCount",
@@ -45,8 +45,8 @@ const FOLDER_SELECT = `SELECT g.id, g.name, g.color,
         AND p.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = g.id AND deleted_at IS NULL)) AS "placeCount"
   FROM tag_groups g`;
 
-type CustomMapDbRow = Omit<CustomMap, "createdAt"> & { createdAt: Date };
-const toCustomMap = (r: CustomMapDbRow): CustomMap => ({ ...r, createdAt: r.createdAt.getTime() });
+type CollectionDbRow = Omit<Collection, "createdAt"> & { createdAt: Date };
+const toCollection = (r: CollectionDbRow): Collection => ({ ...r, createdAt: r.createdAt.getTime() });
 
 const optColor = (b: Body) => optNullableStr(b, "color", { pattern: COLOR_RE });
 
@@ -54,7 +54,7 @@ function optIcon(b: Body): MarkerIcon | null | undefined {
   return b.icon === null ? null : optEnum(b, "icon", MARKER_ICONS);
 }
 
-/** A custom map's own default style holds size, opacity and width; colour and icon are columns. */
+/** A collection's own default style holds size, opacity and width; colour and icon are columns. */
 const optTagStyle = (b: Body) => parseStyle(b.style, ["size", "opacity", "width"]);
 
 type Geometry = GeoFeatureCollection["features"][number]["geometry"];
@@ -130,16 +130,16 @@ export function noteFeature(n: NoteGeoRow): Feature {
   };
 }
 
-export function customMapRoutes(ctx: AppContext): Router {
+export function collectionRoutes(ctx: AppContext): Router {
   const r = Router();
 
-  async function getCustomMap(ownerId: string, id: string): Promise<CustomMap> {
-    const { rows } = await ctx.pool.query<CustomMapDbRow>(
-      `${CUSTOM_MAP_SELECT} WHERE t.id = $1 AND t.owner_id = $2 AND t.deleted_at IS NULL`,
+  async function getCollection(ownerId: string, id: string): Promise<Collection> {
+    const { rows } = await ctx.pool.query<CollectionDbRow>(
+      `${COLLECTION_SELECT} WHERE t.id = $1 AND t.owner_id = $2 AND t.deleted_at IS NULL`,
       [id, ownerId],
     );
-    if (!rows[0]) throw notFound("Custom map");
-    return toCustomMap(rows[0]);
+    if (!rows[0]) throw notFound("Collection");
+    return toCollection(rows[0]);
   }
 
   async function getFolder(ownerId: string, id: string): Promise<Folder> {
@@ -155,24 +155,24 @@ export function customMapRoutes(ctx: AppContext): Router {
     if (id) await getFolder(ownerId, id);
   }
 
-  /** Two custom maps with one name in one folder only confuse; names compare without case. */
+  /** Two collections with one name in one folder only confuse; names compare without case. */
   async function checkName(ownerId: string, name: string, groupId: string | null, except?: string) {
     const { rows } = await ctx.pool.query(
       `SELECT 1 FROM tags WHERE owner_id = $1 AND deleted_at IS NULL AND lower(name) = lower($2)
           AND group_id IS NOT DISTINCT FROM $3 AND id IS DISTINCT FROM $4 LIMIT 1`,
       [ownerId, name, groupId, except ?? null],
     );
-    if (rows.length) throw conflict(`There's already a custom map called “${name}” there`);
+    if (rows.length) throw conflict(`There's already a collection called “${name}” there`);
   }
 
-  // ---------- custom maps ----------
+  // ---------- collections ----------
 
-  /** Every custom map and folder, with what's in them. */
+  /** Every collection and folder, with what's in them. */
   r.get("/tags", requireUser, async (req, res) => {
     const user = userOf(req);
     const [maps, folders, sources] = await Promise.all([
-      ctx.pool.query<CustomMapDbRow>(
-        `${CUSTOM_MAP_SELECT} WHERE t.owner_id = $1 AND t.deleted_at IS NULL
+      ctx.pool.query<CollectionDbRow>(
+        `${COLLECTION_SELECT} WHERE t.owner_id = $1 AND t.deleted_at IS NULL
           ORDER BY g.name NULLS FIRST, t.system IS NULL, lower(t.name)`,
         [user.id],
       ),
@@ -185,19 +185,19 @@ export function customMapRoutes(ctx: AppContext): Router {
         [user.id],
       ),
     ]);
-    const body: CustomMapsResponse = {
+    const body: CollectionsResponse = {
       folders: folders.rows,
-      customMaps: maps.rows.map(toCustomMap),
+      collections: maps.rows.map(toCollection),
       placeSources: sources.rows,
     };
     res.json(body);
   });
 
-  /** One custom map's points, lines and areas, each with its own style where it has one. */
+  /** One collection's points, lines and areas, each with its own style where it has one. */
   r.get("/tags/:id/geojson", requireUser, async (req, res) => {
     const user = userOf(req);
-    const id = idParam(req, "id", "Custom map");
-    await getCustomMap(user.id, id);
+    const id = idParam(req, "id", "Collection");
+    await getCollection(user.id, id);
     const [places, notes, features] = await Promise.all([
       ctx.pool.query<PlaceGeoRow>(
         `${PLACE_GEO} WHERE p.owner_id = $1 AND p.deleted_at IS NULL AND p.tag_ids @> ARRAY[$2::uuid] LIMIT $3`,
@@ -292,13 +292,13 @@ export function customMapRoutes(ctx: AppContext): Router {
         groupId,
       ],
     );
-    res.status(201).json(await getCustomMap(user.id, id));
+    res.status(201).json(await getCollection(user.id, id));
   });
 
   r.patch("/tags/:id", requireUser, async (req, res) => {
     const user = userOf(req);
-    const id = idParam(req, "id", "Custom map");
-    const tag = await getCustomMap(user.id, id);
+    const id = idParam(req, "id", "Collection");
+    const tag = await getCollection(user.id, id);
     const b = bodyOf(req);
     const sets: string[] = [];
     const params: unknown[] = [id, user.id];
@@ -326,14 +326,14 @@ export function customMapRoutes(ctx: AppContext): Router {
     }
     if (sets.length > 0)
       await ctx.pool.query(`UPDATE tags SET ${sets.join(", ")}, ${TOUCH} WHERE id = $1 AND owner_id = $2`, params);
-    res.json(await getCustomMap(user.id, id));
+    res.json(await getCollection(user.id, id));
   });
 
-  /** The custom map goes, with its lines and areas; its places and notes stay (in their other custom maps). */
+  /** The collection goes, with its lines and areas; its places and notes stay (in their other collections). */
   r.delete("/tags/:id", requireUser, async (req, res) => {
     const user = userOf(req);
-    const id = idParam(req, "id", "Custom map");
-    const tag = await getCustomMap(user.id, id);
+    const id = idParam(req, "id", "Collection");
+    const tag = await getCollection(user.id, id);
     if (tag.system) throw conflict(`“${tag.name}” can't be deleted`);
     await inTx(ctx, async (c) => {
       for (const table of ["places", "notes"])
@@ -348,15 +348,15 @@ export function customMapRoutes(ctx: AppContext): Router {
     res.status(204).end();
   });
 
-  /** Merge this custom map into another: its points join `into`, its lines and areas move there, and it's deleted. */
+  /** Merge this collection into another: its points join `into`, its lines and areas move there, and it's deleted. */
   r.post("/tags/:id/merge", requireUser, async (req, res) => {
     const user = userOf(req);
-    const id = idParam(req, "id", "Custom map");
+    const id = idParam(req, "id", "Collection");
     const into = uuidField(bodyOf(req), "into");
-    if (into === id) throw badRequest("Can't merge a custom map into itself");
-    const tag = await getCustomMap(user.id, id);
+    if (into === id) throw badRequest("Can't merge a collection into itself");
+    const tag = await getCollection(user.id, id);
     if (tag.system) throw conflict(`“${tag.name}” can't be merged away; merge others into it instead`);
-    await getCustomMap(user.id, into);
+    await getCollection(user.id, into);
     await inTx(ctx, async (c) => {
       for (const table of ["places", "notes"])
         await c.query(
@@ -368,7 +368,7 @@ export function customMapRoutes(ctx: AppContext): Router {
       await c.query("UPDATE layer_features SET tag_id = $2 WHERE tag_id = $1", [id, into]);
       await c.query(`UPDATE tags SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
     });
-    res.json(await getCustomMap(user.id, into));
+    res.json(await getCollection(user.id, into));
   });
 
   // ---------- folders (tag groups) ----------
@@ -400,7 +400,7 @@ export function customMapRoutes(ctx: AppContext): Router {
     res.json(await getFolder(user.id, id));
   });
 
-  /** The folder goes; its custom maps stay, outside any folder. */
+  /** The folder goes; its collections stay, outside any folder. */
   r.delete("/tag-groups/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Folder");

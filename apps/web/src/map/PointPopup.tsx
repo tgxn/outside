@@ -305,7 +305,7 @@ export function LiveHoverCard({ track, ts, tz }: { track: Track | undefined; ts:
   );
 }
 
-/** Visits & trips, and custom maps' places, notes, lines and areas: every property worth showing. */
+/** Visits & trips, and collections' places, notes, lines and areas: every property worth showing. */
 export function OverlayDetails({
   props,
   tz,
@@ -339,7 +339,7 @@ export function OverlayDetails({
     "styleSize",
     "styleOpacity",
     "styleWidth",
-    // A custom map's places, notes, lines and areas show these in their own section (ItemActions).
+    // A collection's places, notes, lines and areas show these in their own section (ItemActions).
     ...(custom ? ["id", "tagIds", "tagId", "source", "ts", "createdAt", "title"] : []),
   ]);
   const others = Object.entries(props).filter(

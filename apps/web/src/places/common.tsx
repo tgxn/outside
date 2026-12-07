@@ -1,5 +1,5 @@
-// Shared pieces for custom maps (docs/adr/0018-tracks-and-custom-maps.md): the custom maps query, cache
-// invalidation after an edit, custom-map chips, and the custom map, place and note forms.
+// Shared pieces for collections (docs/adr/0018-tracks-and-collections.md): the collections query, cache
+// invalidation after an edit, collection chips, and the collection, place and note forms.
 import {
   Alert,
   Badge,
@@ -9,17 +9,16 @@ import {
   Group,
   Modal,
   MultiSelect,
-  SegmentedControl,
   Select,
   Stack,
   Text,
   Textarea,
   TextInput,
+  ThemeIcon,
 } from "@mantine/core";
 import {
-  type CustomMap,
-  type CustomMapsResponse,
-  MARKER_ICONS,
+  type Collection,
+  type CollectionsResponse,
   type MarkerIcon,
   type NoteRow,
   type PlaceRow,
@@ -27,28 +26,30 @@ import {
   tzOffsetMs,
 } from "@outside/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api, errorMessage, qk } from "../api";
 import { useUser } from "../auth";
-import { ICON_GLYPH } from "../map/markers";
+import { NoteIcon, PinIcon } from "../icons";
+import { IconPicker } from "../map/IconPicker";
+import { MarkerBadge } from "../map/markerIcons";
 import { PlaceDetails } from "./PlaceDetails";
 
-export function useCustomMaps() {
-  return useQuery({ queryKey: qk.customMaps, queryFn: () => api.customMaps() });
+export function useCollections() {
+  return useQuery({ queryKey: qk.collections, queryFn: () => api.collections() });
 }
 
 /** The owner's "My places" (where new places and notes go unless you pick another). */
-export const myPlacesOf = (data: CustomMapsResponse | undefined): CustomMap | undefined =>
-  data?.customMaps.find((m) => m.system === "my-places");
+export const myPlacesOf = (data: CollectionsResponse | undefined): Collection | undefined =>
+  data?.collections.find((m) => m.system === "my-places");
 
-/** After any edit to custom maps or what's in them: lists, counts, and the map's GeoJSON. */
+/** After any edit to collections or what's in them: lists, counts, and the map's GeoJSON. */
 export function useInvalidatePlaces() {
   const queryClient = useQueryClient();
   return () =>
     Promise.all(
       [
-        qk.customMaps,
-        ["custom-map"],
+        qk.collections,
+        ["collection"],
         ["places"],
         ["place-list"],
         ["note-list"],
@@ -58,15 +59,15 @@ export function useInvalidatePlaces() {
     );
 }
 
-/** "Folder ▸ Custom map", or just the custom map's name. */
-export const mapLabel = (t: Pick<CustomMap, "name" | "groupName">) =>
+/** "Folder ▸ Collection", or just the collection's name. */
+export const collectionLabel = (t: Pick<Collection, "name" | "groupName">) =>
   t.groupName ? `${t.groupName} ▸ ${t.name}` : t.name;
 
-export const mapOptions = (data: CustomMapsResponse | undefined) =>
-  (data?.customMaps ?? []).map((t) => ({ value: t.id, label: mapLabel(t) }));
+export const collectionOptions = (data: CollectionsResponse | undefined) =>
+  (data?.collections ?? []).map((t) => ({ value: t.id, label: collectionLabel(t) }));
 
-/** A custom map as a small chip: its colour and marker, then its name; optional ✕ to take something out. */
-export function MapChip({ tag, onRemove }: { tag: CustomMap; onRemove?: () => void }) {
+/** A collection as a small chip: its colour and marker, then its name; optional ✕ to take something out. */
+export function CollectionChip({ tag, onRemove }: { tag: Collection; onRemove?: () => void }) {
   return (
     <Badge
       variant="light"
@@ -74,7 +75,7 @@ export function MapChip({ tag, onRemove }: { tag: CustomMap; onRemove?: () => vo
       radius="sm"
       tt="none"
       fw={500}
-      leftSection={tag.icon ? ICON_GLYPH[tag.icon] : undefined}
+      leftSection={tag.icon ? <MarkerBadge icon={tag.icon} color={tag.color ?? "#868e96"} size={14} /> : undefined}
       rightSection={
         onRemove ? <CloseButton size="xs" aria-label={`Remove from ${tag.name}`} onClick={onRemove} /> : undefined
       }>
@@ -83,17 +84,17 @@ export function MapChip({ tag, onRemove }: { tag: CustomMap; onRemove?: () => vo
   );
 }
 
-/** Create a custom map, or rename / describe / recolour / move one to another folder. */
-export function CustomMapModal({
+/** Create a collection, or rename / describe / recolour / move one to another folder. */
+export function CollectionModal({
   tag,
   defaultGroupId,
   onClose,
 }: {
-  tag?: CustomMap;
+  tag?: Collection;
   defaultGroupId?: string | null;
-  onClose: (created?: CustomMap) => void;
+  onClose: (created?: Collection) => void;
 }) {
-  const maps = useCustomMaps();
+  const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   const [name, setName] = useState(tag?.name ?? "");
   const [description, setDescription] = useState(tag?.description ?? "");
@@ -117,7 +118,7 @@ export function CustomMapModal({
     },
   });
   return (
-    <Modal opened onClose={() => onClose()} title={tag ? "Edit custom map" : "New custom map"}>
+    <Modal opened onClose={() => onClose()} title={tag ? "Edit collection" : "New collection"}>
       <Stack>
         {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
@@ -149,14 +150,13 @@ export function CustomMapModal({
           <Text size="sm" fw={500}>
             Marker
           </Text>
-          <SegmentedControl
-            size="xs"
-            value={icon || "dot"}
-            onChange={(v) => setIcon(v === "dot" ? "" : (v as MarkerIcon))}
-            data={MARKER_ICONS.map((i) => ({ value: i, label: ICON_GLYPH[i] }))}
+          <IconPicker
+            value={icon || null}
+            onChange={(v) => setIcon(v === "dot" || v === null ? "" : v)}
+            color={color || "#868e96"}
           />
           <Text size="xs" c="dimmed">
-            Size, opacity and line width: Style… in the custom map&apos;s menu.
+            Size, opacity and line width: Style… in the collection&apos;s menu.
           </Text>
         </Stack>
         <Group justify="flex-end">
@@ -172,15 +172,67 @@ export function CustomMapModal({
   );
 }
 
-/** The custom maps a new place or note goes in: My places unless you pick others. */
-function useNewTagIds(): [string[], (ids: string[]) => void, CustomMapsResponse | undefined] {
-  const maps = useCustomMaps();
+/** The collections a new place or note goes in: My places unless you pick others. */
+function useNewTagIds(): [string[], (ids: string[]) => void, CollectionsResponse | undefined] {
+  const maps = useCollections();
   const [picked, setPicked] = useState<string[] | null>(null);
   const mine = myPlacesOf(maps.data);
   return [picked ?? (mine ? [mine.id] : []), setPicked, maps.data];
 }
 
-/** Edit a place, or create one at a spot (from the map). Custom maps are set when creating. */
+/** A dialog's title: an icon, what it is, and (for a new one) where. */
+function DialogTitle({ icon, title, at }: { icon: ReactNode; title: string; at?: { lat: number; lon: number } }) {
+  return (
+    <Group gap={10} wrap="nowrap">
+      <ThemeIcon variant="light" size="lg" radius="md">
+        {icon}
+      </ThemeIcon>
+      <Stack gap={0}>
+        <Text fw={600}>{title}</Text>
+        {at && (
+          <Text size="xs" c="dimmed" style={{ fontVariantNumeric: "tabular-nums" }}>
+            {at.lat.toFixed(5)}, {at.lon.toFixed(5)}
+          </Text>
+        )}
+      </Stack>
+    </Group>
+  );
+}
+
+/** Which collections a new place or note goes in, each shown with its colour and marker. */
+function CollectionSelect({
+  value,
+  onChange,
+  data,
+}: {
+  value: string[];
+  onChange: (ids: string[]) => void;
+  data: CollectionsResponse | undefined;
+}) {
+  const byId = new Map((data?.collections ?? []).map((c) => [c.id, c]));
+  return (
+    <MultiSelect
+      label="Collections"
+      description="Where it goes (My places if you clear them all)"
+      placeholder={value.length ? undefined : "My places"}
+      searchable
+      data={collectionOptions(data)}
+      value={value}
+      onChange={onChange}
+      renderOption={({ option }) => {
+        const c = byId.get(option.value);
+        return (
+          <Group gap={8} wrap="nowrap">
+            <MarkerBadge icon={c?.icon ?? "dot"} color={c?.color ?? "#868e96"} size={16} />
+            <Text size="sm">{option.label}</Text>
+          </Group>
+        );
+      }}
+    />
+  );
+}
+
+/** Edit a place, or create one at a spot (from the map). Collections are set when creating. */
 export function PlaceModal({
   place,
   at,
@@ -205,38 +257,45 @@ export function PlaceModal({
     },
   });
   return (
-    <Modal opened onClose={() => onClose()} title={place ? "Edit place" : "New place"}>
-      <Stack>
-        {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
-        <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
-        <Textarea label="Notes" autosize minRows={2} value={notes} onChange={(e) => setNotes(e.currentTarget.value)} />
-        {!place && (
-          <MultiSelect
-            label="Custom maps"
-            placeholder="My places"
-            searchable
-            data={mapOptions(maps)}
-            value={tagIds}
-            onChange={setTagIds}
+    <Modal
+      opened
+      onClose={() => onClose()}
+      title={<DialogTitle icon={<PinIcon size={18} />} title={place ? "Edit place" : "Add a place"} at={at} />}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) save.mutate();
+        }}>
+        <Stack>
+          {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
+          <TextInput
+            label="Name"
+            placeholder="What is this place?"
+            value={name}
+            onChange={(e) => setName(e.currentTarget.value)}
+            data-autofocus
           />
-        )}
-        {place && place.updatedAt > 0 && (
-          <PlaceDetails id={place.id} source={place.source} ts={place.ts} createdAt={place.createdAt} />
-        )}
-        {at && (
-          <Text size="xs" c="dimmed">
-            {at.lat.toFixed(5)}, {at.lon.toFixed(5)}
-          </Text>
-        )}
-        <Group justify="flex-end">
-          <Button variant="default" onClick={() => onClose()}>
-            Cancel
-          </Button>
-          <Button loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>
-            {place ? "Save" : "Add place"}
-          </Button>
-        </Group>
-      </Stack>
+          <Textarea
+            label="Notes"
+            autosize
+            minRows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.currentTarget.value)}
+          />
+          {!place && <CollectionSelect value={tagIds} onChange={setTagIds} data={maps} />}
+          {place && place.updatedAt > 0 && (
+            <PlaceDetails id={place.id} source={place.source} ts={place.ts} createdAt={place.createdAt} />
+          )}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => onClose()}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={save.isPending} disabled={!name.trim()}>
+              {place ? "Save" : "Add place"}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
     </Modal>
   );
 }
@@ -255,7 +314,7 @@ export function fromLocalInput(v: string, tz: string): number | null {
   return wall - tzOffsetMs(guess, tz);
 }
 
-/** Edit a note, or write one at a spot (from the map). Custom maps are set when creating. */
+/** Edit a note, or write one at a spot (from the map). Collections are set when creating. */
 export function NoteModal({
   note,
   at,
@@ -283,46 +342,44 @@ export function NoteModal({
     },
   });
   return (
-    <Modal opened onClose={() => onClose()} title={note ? "Edit note" : "New note"}>
-      <Stack>
-        {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
-        <TextInput label="Title" value={title} onChange={(e) => setTitle(e.currentTarget.value)} data-autofocus />
-        <Textarea label="Note" autosize minRows={3} value={body} onChange={(e) => setBody(e.currentTarget.value)} />
-        <TextInput
-          label="When"
-          description={`Your time zone (${tz})`}
-          type="datetime-local"
-          value={when}
-          onChange={(e) => setWhen(e.currentTarget.value)}
-          error={ts === null ? "Pick a date and time" : undefined}
-        />
-        {!note && (
-          <MultiSelect
-            label="Custom maps"
-            placeholder="My places"
-            searchable
-            data={mapOptions(maps)}
-            value={tagIds}
-            onChange={setTagIds}
+    <Modal
+      opened
+      onClose={() => onClose()}
+      title={<DialogTitle icon={<NoteIcon size={18} />} title={note ? "Edit note" : "Add a note"} at={at} />}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if ((title.trim() || body.trim()) && ts !== null) save.mutate();
+        }}>
+        <Stack>
+          {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
+          <TextInput
+            label="Title"
+            placeholder="Optional"
+            value={title}
+            onChange={(e) => setTitle(e.currentTarget.value)}
+            data-autofocus
           />
-        )}
-        {at && (
-          <Text size="xs" c="dimmed">
-            {at.lat.toFixed(5)}, {at.lon.toFixed(5)}
-          </Text>
-        )}
-        <Group justify="flex-end">
-          <Button variant="default" onClick={() => onClose()}>
-            Cancel
-          </Button>
-          <Button
-            loading={save.isPending}
-            disabled={(!title.trim() && !body.trim()) || ts === null}
-            onClick={() => save.mutate()}>
-            {note ? "Save" : "Add note"}
-          </Button>
-        </Group>
-      </Stack>
+          <Textarea label="Note" autosize minRows={3} value={body} onChange={(e) => setBody(e.currentTarget.value)} />
+          <TextInput
+            label="When"
+            description={`Your time zone (${tz})`}
+            type="datetime-local"
+            value={when}
+            onChange={(e) => setWhen(e.currentTarget.value)}
+            error={ts === null ? "Pick a date and time" : undefined}
+          />
+          {!note && <CollectionSelect value={tagIds} onChange={setTagIds} data={maps} />}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => onClose()}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={save.isPending} disabled={(!title.trim() && !body.trim()) || ts === null}>
+              {note ? "Save" : "Add note"}
+            </Button>
+          </Group>
+        </Stack>
+      </form>
     </Modal>
   );
 }
