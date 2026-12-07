@@ -1,11 +1,22 @@
 // Typed fetch client for /api/v1, shared by web and mobile.
 import { API_PREFIX, CLIENT_HEADER } from "./constants";
 import type {
-  AddMapItemRequest,
   ApiErrorBody,
   ApiErrorCode,
   CreateDeviceRequest,
-  CreateMapRequest,
+  CreateNoteRequest,
+  CustomMap,
+  CustomMapsResponse,
+  FeatureListResponse,
+  FeatureRow,
+  Folder,
+  NoteListQuery,
+  NoteListResponse,
+  NoteRow,
+  NoteTagsRequest,
+  StyleRequest,
+  UpdateFeatureRequest,
+  UpdateNoteRequest,
   CreatePlaceRequest,
   CreateTagRequest,
   CreateOverrideRequest,
@@ -25,17 +36,11 @@ import type {
   InboxEntry,
   IngestBatch,
   IngestResult,
-  LibraryResponse,
-  LibraryTag,
-  LibraryTagGroup,
   LinesResponse,
   Lod,
   ListResponse,
   LivePosition,
   LoginRequest,
-  MapDetail,
-  MapItem,
-  MapSummary,
   MeResponse,
   PairingCode,
   PlaceDetail,
@@ -63,8 +68,6 @@ import type {
   TrackProcessing,
   TrackVersion,
   UpdateDeviceRequest,
-  UpdateMapItemRequest,
-  UpdateMapRequest,
   UpdatePlaceRequest,
   UpdateTagRequest,
   TagGroupRequest,
@@ -245,49 +248,59 @@ export class ApiClient {
     uploadUrl: () => this.url("/imports"),
   };
 
-  maps = {
-    list: () => this.get<ListResponse<MapSummary>>("/maps"),
-    get: (id: string) => this.get<MapDetail>(`/maps/${id}`),
-    create: (b: CreateMapRequest) => this.post<MapDetail>("/maps", b),
-    update: (id: string, b: UpdateMapRequest) => this.patch<MapDetail>(`/maps/${id}`, b),
-    remove: (id: string) => this.del<void>(`/maps/${id}`),
-    addItem: (id: string, b: AddMapItemRequest) => this.post<MapItem>(`/maps/${id}/items`, b),
-    updateItem: (id: string, itemId: string, b: UpdateMapItemRequest) =>
-      this.patch<MapItem>(`/maps/${id}/items/${itemId}`, b),
-    removeItem: (id: string, itemId: string) => this.del<void>(`/maps/${id}/items/${itemId}`),
-  };
+  /** Custom maps (tags) and folders (tag groups), with counts. */
+  customMaps = () => this.get<CustomMapsResponse>("/tags");
 
-  library = () => this.get<LibraryResponse>("/library");
+  /** One custom map's places, notes, lines and areas, each with its own style where it has one. */
+  customMapGeojson = (id: string) => this.get<GeoFeatureCollection>(`/tags/${id}/geojson`);
 
-  layerFeatures = (id: string) => this.get<GeoFeatureCollection>(`/layers/${id}/features`);
+  /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
+  places = (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q);
 
-  places = (q: { tag?: string; tagGroup?: string; source?: string; own?: boolean; place?: string }) =>
-    this.get<GeoFeatureCollection>("/places", { ...q, own: q.own ? 1 : undefined });
-
-  /** Places & lists management (the map's GeoJSON stays `places`). */
+  /** Places in custom maps (the map's GeoJSON is `places` / `customMapGeojson`). */
   managePlaces = {
     list: (q: PlaceListQuery) => this.get<PlaceListResponse>("/places/list", { ...q }),
     get: (id: string) => this.get<PlaceDetail>(`/places/${id}`),
     create: (b: CreatePlaceRequest) => this.post<PlaceRow>("/places", b),
     update: (id: string, b: UpdatePlaceRequest) => this.patch<PlaceRow>(`/places/${id}`, b),
     remove: (id: string) => this.del<void>(`/places/${id}`),
-    /** Add places to, or remove them from, lists in bulk. */
+    /** Add places to, or remove them from, custom maps in bulk. */
     setTags: (b: PlaceTagsRequest) => this.post<{ updated: number }>("/places/tags", b),
   };
 
-  tags = {
-    create: (b: CreateTagRequest) => this.post<LibraryTag>("/tags", b),
-    update: (id: string, b: UpdateTagRequest) => this.patch<LibraryTag>(`/tags/${id}`, b),
-    /** The list goes; its places stay (and keep their other lists). */
-    remove: (id: string) => this.del<void>(`/tags/${id}`),
-    /** Every place in this list moves to `into`, then this list is deleted. */
-    merge: (id: string, into: string) => this.post<LibraryTag>(`/tags/${id}/merge`, { into }),
+  notes = {
+    list: (q: NoteListQuery) => this.get<NoteListResponse>("/notes/list", { ...q }),
+    get: (id: string) => this.get<NoteRow>(`/notes/${id}`),
+    create: (b: CreateNoteRequest) => this.post<NoteRow>("/notes", b),
+    update: (id: string, b: UpdateNoteRequest) => this.patch<NoteRow>(`/notes/${id}`, b),
+    remove: (id: string) => this.del<void>(`/notes/${id}`),
+    setTags: (b: NoteTagsRequest) => this.post<{ updated: number }>("/notes/tags", b),
   };
 
+  /** A custom map's lines and areas. */
+  features = {
+    list: (q: { tag: string; offset?: number; limit?: number }) => this.get<FeatureListResponse>("/features/list", q),
+    update: (id: string, b: UpdateFeatureRequest) => this.patch<FeatureRow>(`/features/${id}`, b),
+    remove: (id: string) => this.del<void>(`/features/${id}`),
+  };
+
+  /** Set or clear the own style of many places, notes and features at once. */
+  styles = (b: StyleRequest) => this.post<{ updated: number }>("/styles", b);
+
+  tags = {
+    create: (b: CreateTagRequest) => this.post<CustomMap>("/tags", b),
+    update: (id: string, b: UpdateTagRequest) => this.patch<CustomMap>(`/tags/${id}`, b),
+    /** The custom map goes with its lines and areas; its places and notes stay (in their other maps). */
+    remove: (id: string) => this.del<void>(`/tags/${id}`),
+    /** Everything in this custom map moves to `into`, then this one is deleted. */
+    merge: (id: string, into: string) => this.post<CustomMap>(`/tags/${id}/merge`, { into }),
+  };
+
+  /** Folders of custom maps. */
   tagGroups = {
-    create: (b: TagGroupRequest & { name: string }) => this.post<LibraryTagGroup>("/tag-groups", b),
-    update: (id: string, b: TagGroupRequest) => this.patch<LibraryTagGroup>(`/tag-groups/${id}`, b),
-    /** The group goes; its lists stay, ungrouped. */
+    create: (b: TagGroupRequest & { name: string }) => this.post<Folder>("/tag-groups", b),
+    update: (id: string, b: TagGroupRequest) => this.patch<Folder>(`/tag-groups/${id}`, b),
+    /** The folder goes; its custom maps stay, outside any folder. */
     remove: (id: string) => this.del<void>(`/tag-groups/${id}`),
   };
 

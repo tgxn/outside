@@ -5,6 +5,7 @@ import type { NoteData, PlaceData, SyncChangeIn, SyncEntity, SyncPushResult, Syn
 import { syncDataSchemas } from "@outside/shared/validators";
 import type { PoolClient } from "pg";
 import type { AppContext } from "../../context";
+import { myPlacesTagId } from "../places/common";
 
 const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
@@ -19,14 +20,18 @@ const TABLES: Record<SyncEntity, TableDef> = {
   place: {
     table: "places",
     data: `json_build_object('name', name, 'notes', notes, 'geom', ST_AsGeoJSON(geom)::json, 'radiusM', radius_m,
-             'source', source, 'externalIds', external_ids, 'tagIds', tag_ids)`,
+             'source', source, 'externalIds', external_ids, 'tagIds', tag_ids, 'style', style)`,
   },
   note: {
     table: "notes",
     data: `json_build_object('ts', (extract(epoch FROM ts) * 1000)::float8, 'geom', ST_AsGeoJSON(geom)::json,
-             'title', title, 'body', body, 'placeId', place_id, 'tagIds', tag_ids)`,
+             'title', title, 'body', body, 'placeId', place_id, 'tagIds', tag_ids, 'style', style)`,
   },
-  tag: { table: "tags", data: `json_build_object('name', name, 'color', color, 'icon', icon, 'groupId', group_id)` },
+  tag: {
+    table: "tags",
+    data: `json_build_object('name', name, 'color', color, 'icon', icon, 'groupId', group_id,
+             'description', description, 'style', style, 'system', system)`,
+  },
   tag_group: { table: "tag_groups", data: `json_build_object('name', name, 'color', color)` },
 };
 
@@ -43,15 +48,26 @@ function normalise(r: SyncRow): SyncRow {
   return { ...r, updatedAt: Math.round(r.updatedAt), deletedAt: r.deletedAt === null ? null : Math.round(r.deletedAt) };
 }
 
-/** Upsert statements per entity. $1 id, $2 owner, $3 updatedAt (ms), then entity columns. */
-const UPSERT: Record<SyncEntity, { sql: string; params: (d: never) => unknown[] }> = {
+/**
+ * A new place or note that names no custom map goes into My places ($MP, the owner's). Only when it's
+ * new: an update keeps the client's list, even an empty one.
+ */
+const NEW_TAG_IDS = (p: string, myPlaces: string) =>
+  `CASE WHEN cardinality(${p}::uuid[]) = 0 AND ${myPlaces}::uuid IS NOT NULL THEN ARRAY[${myPlaces}::uuid] ELSE ${p}::uuid[] END`;
+
+/**
+ * Upsert statements per entity. $1 id, $2 owner, $3 updatedAt (ms), then entity columns. Columns only the
+ * web edits (style, a custom map's description) aren't touched, so a phone can't erase them.
+ */
+const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: string | null) => unknown[] }> = {
   place: {
     sql: `INSERT INTO places (id, owner_id, updated_at, deleted_at, name, notes, geom, radius_m, source, external_ids, tag_ids)
-          VALUES ($1, $2, ${TS("$3")}, NULL, $4, $5, ST_SetSRID(ST_GeomFromGeoJSON($6), 4326), $7, $8, $9::jsonb, $10::uuid[])
+          VALUES ($1, $2, ${TS("$3")}, NULL, $4, $5, ST_SetSRID(ST_GeomFromGeoJSON($6), 4326), $7, $8, $9::jsonb,
+                  ${NEW_TAG_IDS("$10", "$11")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             name = EXCLUDED.name, notes = EXCLUDED.notes, geom = EXCLUDED.geom, radius_m = EXCLUDED.radius_m,
-            source = EXCLUDED.source, external_ids = EXCLUDED.external_ids, tag_ids = EXCLUDED.tag_ids`,
-    params: (d: PlaceData) => [
+            source = EXCLUDED.source, external_ids = EXCLUDED.external_ids, tag_ids = $10::uuid[]`,
+    params: (d: PlaceData, myPlaces) => [
       d.name,
       d.notes ?? null,
       JSON.stringify(d.geom),
@@ -59,21 +75,24 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never) => unknown[] 
       d.source ?? "manual",
       d.externalIds ? JSON.stringify(d.externalIds) : null,
       d.tagIds ?? [],
+      myPlaces,
     ],
   },
   note: {
     sql: `INSERT INTO notes (id, owner_id, updated_at, deleted_at, ts, geom, title, body, place_id, tag_ids)
-          VALUES ($1, $2, ${TS("$3")}, NULL, ${TS("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7, $8, $9::uuid[])
+          VALUES ($1, $2, ${TS("$3")}, NULL, ${TS("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7, $8,
+                  ${NEW_TAG_IDS("$9", "$10")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             ts = EXCLUDED.ts, geom = EXCLUDED.geom, title = EXCLUDED.title, body = EXCLUDED.body,
-            place_id = EXCLUDED.place_id, tag_ids = EXCLUDED.tag_ids`,
-    params: (d: NoteData) => [
+            place_id = EXCLUDED.place_id, tag_ids = $9::uuid[]`,
+    params: (d: NoteData, myPlaces) => [
       d.ts,
       JSON.stringify(d.geom),
       d.title ?? null,
       d.body ?? null,
       d.placeId ?? null,
       d.tagIds ?? [],
+      myPlaces,
     ],
   },
   tag: {
@@ -114,7 +133,13 @@ async function referencesOk(c: PoolClient, ownerId: string, entity: SyncEntity, 
   return rowCount === 1;
 }
 
-async function applyChange(c: PoolClient, ownerId: string, ch: SyncChangeIn, now: number): Promise<Result> {
+async function applyChange(
+  c: PoolClient,
+  ownerId: string,
+  ch: SyncChangeIn,
+  now: number,
+  myPlaces: string | null,
+): Promise<Result> {
   const t = TABLES[ch.entity];
   if (ch.updatedAt > now + MAX_FUTURE_MS) return { id: ch.id, status: "rejected", reason: "updated_at_future" };
 
@@ -145,7 +170,7 @@ async function applyChange(c: PoolClient, ownerId: string, ch: SyncChangeIn, now
     return { id: ch.id, status: "rejected", reason: "reference" };
   }
   const u = UPSERT[ch.entity];
-  await c.query(u.sql, [ch.id, ownerId, ch.updatedAt, ...u.params(parsed.data as never)]);
+  await c.query(u.sql, [ch.id, ownerId, ch.updatedAt, ...u.params(parsed.data as never, myPlaces)]);
   return { id: ch.id, status: "applied" };
 }
 
@@ -155,11 +180,15 @@ export async function pushChanges(ctx: AppContext, ownerId: string, changes: Syn
   const results: Result[] = [];
   const now = Date.now();
   try {
+    // Only needed when a phone adds a place or note.
+    const myPlaces = changes.some((ch) => ch.op === "upsert" && (ch.entity === "place" || ch.entity === "note"))
+      ? await myPlacesTagId(ctx.pool, ownerId)
+      : null;
     await c.query("BEGIN");
     for (const ch of changes) {
       await c.query("SAVEPOINT change");
       try {
-        results.push(await applyChange(c, ownerId, ch, now));
+        results.push(await applyChange(c, ownerId, ch, now, myPlaces));
         await c.query("RELEASE SAVEPOINT change");
       } catch (err) {
         await c.query("ROLLBACK TO SAVEPOINT change");

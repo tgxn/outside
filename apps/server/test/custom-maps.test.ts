@@ -5,12 +5,14 @@ import { fileURLToPath } from "node:url";
 import {
   CLIENT_HEADER,
   type CreateDeviceResult,
+  type CustomMap,
+  type CustomMapsResponse,
+  type FeatureListResponse,
   type GeoFeatureCollection,
   type ImportDto,
-  type LibraryResponse,
-  type MapDetail,
-  type MapSummary,
+  type NoteRow,
   type PairResult,
+  type PlaceListResponse,
   type PointDetail,
   type Track,
   type TrackContents,
@@ -53,7 +55,7 @@ async function runImport(files: string[], sections: object[]): Promise<ImportDto
 }
 
 beforeAll(async () => {
-  dataDir = await mkdtemp(path.join(tmpdir(), "outside-maps-"));
+  dataDir = await mkdtemp(path.join(tmpdir(), "outside-custom-maps-"));
   env = await setupTestEnv({ DATA_DIR: dataDir });
   worker = await startWorker(env.ctx);
   alice = webAgent(env.app);
@@ -71,127 +73,143 @@ afterAll(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-describe("maps", () => {
-  let personal: MapSummary;
+const customMaps = async (agent = alice) => ((await agent.get(`${API}/tags`)).body as CustomMapsResponse).customMaps;
+const customMap = async (name: string) => (await customMaps()).find((m) => m.name === name);
+const geojson = async (id: string) => (await alice.get(`${API}/tags/${id}/geojson`)).body as GeoFeatureCollection;
 
-  it("gives everyone a personal map with their phones and their own places", async () => {
-    const list = (await alice.get(`${API}/maps`)).body.items as MapSummary[];
-    expect(list).toHaveLength(1);
-    personal = list[0]!;
-    expect(personal).toMatchObject({ name: "Personal", kind: "personal" });
-    const detail = (await alice.get(`${API}/maps/${personal.id}`)).body as MapDetail;
-    expect(detail.items.map((i) => [i.kind, i.name])).toEqual([
-      ["own_content", "My places & notes"],
-      ["track", "Phone"],
-    ]);
-    // A phone added later joins the personal map too.
-    await alice.post(`${API}/devices`, { name: "Tablet" });
-    const again = (await alice.get(`${API}/maps/${personal.id}`)).body as MapDetail;
-    expect(again.items.map((i) => i.name)).toEqual(["My places & notes", "Phone", "Tablet"]);
-    expect((await alice.del(`${API}/maps/${personal.id}`)).status).toBe(409);
-  });
+async function undo(id: string): Promise<void> {
+  await alice.del(`${API}/imports/${id}/data`);
+  for (let i = 0; i < 100; i++) {
+    if (((await alice.get(`${API}/imports/${id}`)).body as ImportDto).status === "undone") return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("undo never finished");
+}
 
-  it("creates maps, adds, toggles and removes items; only the owner sees them", async () => {
-    const m = (await alice.post(`${API}/maps`, { name: "Trip" })).body as MapDetail;
-    expect(m).toMatchObject({ name: "Trip", kind: "standard", items: [] });
-    const item = (await alice.post(`${API}/maps/${m.id}/items`, { kind: "track", refId: phone.track.id })).body;
-    expect(item).toMatchObject({ kind: "track", name: "Phone", visible: true, color: phone.track.color });
-    expect((await alice.post(`${API}/maps/${m.id}/items`, { kind: "track", refId: phone.track.id })).status).toBe(409);
-    expect((await alice.post(`${API}/maps/${m.id}/items`, { kind: "layer", refId: phone.track.id })).status).toBe(404);
-    const hidden = (
-      await alice.patch(`${API}/maps/${m.id}/items/${item.id}`, { visible: false, style: { color: "#123456" } })
-    ).body;
-    expect(hidden).toMatchObject({ visible: false, color: "#123456" });
-    const starred = (
-      await alice.patch(`${API}/maps/${m.id}/items/${item.id}`, { style: { icon: "star", size: 1.5, width: 4 } })
-    ).body;
-    expect(starred.style).toEqual({ icon: "star", size: 1.5, width: 4 });
-    expect((await alice.patch(`${API}/maps/${m.id}/items/${item.id}`, { style: { icon: "rocket" } })).status).toBe(400);
-    expect((await bob.get(`${API}/maps/${m.id}`)).status).toBe(404);
-    await alice.del(`${API}/maps/${m.id}/items/${item.id}`);
-    expect(((await alice.get(`${API}/maps/${m.id}`)).body as MapDetail).items).toEqual([]);
-    expect((await alice.patch(`${API}/maps/${m.id}`, { name: "Trip 2023" })).body.name).toBe("Trip 2023");
-    expect((await alice.del(`${API}/maps/${m.id}`)).status).toBe(204);
-  });
+describe("My places", () => {
+  it("everyone has one, and new places and notes that name no custom map go there", async () => {
+    const mine = (await customMaps()).filter((m) => m.system === "my-places");
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ name: "My places", groupId: null, placeCount: 0, noteCount: 0 });
+    expect((await customMaps(bob)).map((m) => [m.name, m.system])).toEqual([["My places", "my-places"]]);
 
-  it("deleting a track removes it from maps", async () => {
-    const tablet = ((await alice.get(`${API}/maps/${personal.id}`)).body as MapDetail).items.find(
-      (i) => i.name === "Tablet",
-    )!;
-    await alice.del(`${API}/tracks/${tablet.refId}?confirm=Tablet`);
-    const left = (await env.ctx.pool.query("SELECT 1 FROM map_items WHERE ref_id = $1", [tablet.refId])).rowCount;
-    expect(left).toBe(0);
+    const note = (await alice.post(`${API}/notes`, { title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 }))
+      .body as NoteRow;
+    expect(note).toMatchObject({ title: "Coffee", tagIds: [mine[0]!.id] });
+    expect((await alice.post(`${API}/notes`, { lat: 0, lon: 0 })).status).toBe(400);
+    expect((await customMap("My places"))!.noteCount).toBe(1);
   });
 });
 
-describe("imports create maps; library and content", () => {
-  let kmlImport: ImportDto;
-
-  it("a My Maps import becomes a map with its layer (and its pins' tag)", async () => {
-    kmlImport = await runImport(
-      ["kml/Test Trip.kmz"],
-      [{ importerId: "kml", mapping: {}, options: { pointsAs: "places", maps: "perFile" } }],
-    );
-    const maps = (await alice.get(`${API}/maps`)).body.items as MapSummary[];
-    const trip = maps.find((m) => m.name === "Test Trip")!;
-    expect(trip).toMatchObject({ importId: kmlImport.id, itemCount: 2 });
-    const detail = (await alice.get(`${API}/maps/${trip.id}`)).body as MapDetail;
-    expect(detail.items.map((i) => [i.kind, i.name, i.count])).toEqual([
-      ["layer", "Test Trip", 2],
-      ["tag", "My Maps ▸ Test Trip", 1],
+describe("notes", () => {
+  it("lists, edits, styles, moves between custom maps and deletes notes; only their owner sees them", async () => {
+    const trip = (await alice.post(`${API}/tags`, { name: "Trip notes" })).body as CustomMap;
+    const [note] = ((await alice.get(`${API}/notes/list`)).body as { items: NoteRow[] }).items;
+    expect(note).toMatchObject({ title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 });
+    const ts = Date.parse("2026-11-01T01:00:00Z");
+    const edited = (
+      await alice.patch(`${API}/notes/${note!.id}`, { title: "Coffee stop", ts, style: { color: "#ff00ff" } })
+    ).body as NoteRow;
+    expect(edited).toMatchObject({ title: "Coffee stop", ts, style: { color: "#ff00ff" } });
+    await alice.post(`${API}/notes/tags`, { noteIds: [note!.id], add: [trip.id] });
+    expect(((await alice.get(`${API}/notes/list?tag=${trip.id}`)).body as { total: number }).total).toBe(1);
+    expect(((await alice.get(`${API}/notes/list?q=STOP`)).body as { total: number }).total).toBe(1);
+    const fc = await geojson(trip.id);
+    expect(fc.features.map((f) => f.properties)).toEqual([
+      expect.objectContaining({ kind: "note", id: note!.id, name: "Coffee stop", ts, styleColor: "#ff00ff" }),
     ]);
-    const layer = (await alice.get(`${API}/layers/${detail.items[0]!.refId}/features`)).body as GeoFeatureCollection;
-    expect(layer.features.map((f) => f.geometry.type).sort()).toEqual(["LineString", "Polygon"]);
-    const pins = (await alice.get(`${API}/places?tag=${detail.items[1]!.refId}`)).body as GeoFeatureCollection;
-    expect(pins.features.map((f) => f.properties.name)).toEqual(["Lookout"]);
+    expect((await bob.get(`${API}/notes/${note!.id}`)).status).toBe(404);
+    expect((await bob.patch(`${API}/notes/${note!.id}`, { title: "Mine" })).status).toBe(404);
+    expect((await alice.del(`${API}/notes/${note!.id}`)).status).toBe(204);
+    expect((await customMap("Trip notes"))!.noteCount).toBe(0);
+    await alice.del(`${API}/tags/${trip.id}`);
+  });
+});
+
+describe("imports make custom maps", () => {
+  let first: ImportDto;
+  let trip: CustomMap;
+
+  it("a My Maps file becomes one custom map: pins are places, lines and areas belong to it", async () => {
+    first = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
+    expect(first.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
+    trip = (await customMap("Test Trip"))!;
+    expect(trip).toMatchObject({
+      groupName: "My Maps",
+      importId: first.id,
+      placeCount: 1,
+      lineCount: 1,
+      areaCount: 1,
+    });
+    const fc = await geojson(trip.id);
+    const byKind = fc.features.map((f) => [f.properties.kind, f.geometry.type, f.properties.name]);
+    expect(byKind).toEqual([
+      ["place", "Point", "Lookout"],
+      ["feature", "LineString", "Path"],
+      ["feature", "Polygon", "Park"],
+    ]);
+    // My Maps colours become the items' own style; the source's properties all stay.
+    const [pin, line, park] = fc.features;
+    expect(pin!.properties).toMatchObject({ source: "kml", styleColor: "#DB4436" });
+    expect(line!.properties).toMatchObject({ styleColor: "#0ba9cc", color: "#0ba9cc", folder: "Day 1" });
+    expect(park!.properties.styleColor).toBeUndefined();
+    const place = (await alice.get(`${API}/places/${String(pin!.properties.id)}`)).body;
+    expect(place.details).toMatchObject({ rating: "5", folder: "Day 1" });
   });
 
-  it("the library lists maps, layers, tags, place sources and tracks", async () => {
-    await runImport(
-      ["google-saved-lists/Tall Things.csv"],
-      [{ importerId: "google-saved-lists", mapping: {}, options: {} }],
-    );
-    const lib = (await alice.get(`${API}/library`)).body as LibraryResponse;
-    expect(lib.maps.map((m) => m.name)).toEqual(["Personal", "Test Trip"]);
-    expect(lib.layers).toEqual([
-      expect.objectContaining({ name: "Test Trip", featureCount: 2, mapIds: [expect.any(String)] }),
-    ]);
-    expect(lib.tags.map((t) => [t.groupName, t.name, t.placeCount])).toEqual([
-      ["Google lists", "Tall Things", 2],
-      ["My Maps", "Test Trip", 1],
-    ]);
-    expect(lib.placeSources).toEqual(
-      expect.arrayContaining([
-        { source: "google-saved", count: 2 },
-        { source: "kml", count: 1 },
-      ]),
-    );
-    expect(lib.tracks.map((t) => t.name)).toEqual(["Phone", "Test Trip"]); // the KMZ has a timed gx:Track
-    expect((await alice.get(`${API}/places`)).status).toBe(400);
-    // A set of places by source can go on a map too.
-    const personalId = lib.maps.find((m) => m.kind === "personal")!.id;
-    const bySource = (
-      await alice.post(`${API}/maps/${personalId}/items`, { kind: "own_content", params: { source: "google-saved" } })
-    ).body;
-    expect(bySource).toMatchObject({ name: "Google saved places", count: 2 });
+  it("importing the same file again finds what's there", async () => {
+    const again = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
+    expect(again.stats).toMatchObject({ inserted: {}, duplicates: { places: 1, features: 2 } });
+    expect((await customMaps()).filter((m) => m.name === "Test Trip")).toHaveLength(1);
   });
 
-  it("undoing the import deletes its map and layer, and removes the layer from other maps", async () => {
-    const maps = (await alice.get(`${API}/maps`)).body.items as MapSummary[];
-    const personalId = maps.find((m) => m.kind === "personal")!.id;
-    const layerId = ((await alice.get(`${API}/library`)).body as LibraryResponse).layers[0]!.id;
-    await alice.post(`${API}/maps/${personalId}/items`, { kind: "layer", refId: layerId });
-    await alice.del(`${API}/imports/${kmlImport.id}/data`);
-    for (let i = 0; i < 100; i++) {
-      if (((await alice.get(`${API}/imports/${kmlImport.id}`)).body as ImportDto).status === "undone") break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    const after = (await alice.get(`${API}/maps`)).body.items as MapSummary[];
-    expect(after.map((m) => m.name)).toEqual(["Personal"]);
-    const items = ((await alice.get(`${API}/maps/${personalId}`)).body as MapDetail).items;
-    expect(items.some((i) => i.kind === "layer")).toBe(false);
+  it("lists, moves, styles and deletes lines and areas", async () => {
+    const list = (await alice.get(`${API}/features/list?tag=${trip.id}`)).body as FeatureListResponse;
+    expect(list.items.map((f) => [f.kind, f.name, f.geometryType])).toEqual([
+      ["line", "Path", "LineString"],
+      ["area", "Park", "Polygon"],
+    ]);
+    expect(list.items[0]!.lengthM).toBeGreaterThan(0);
+    expect(list.items[1]!.areaM2).toBeGreaterThan(0);
+    const line = list.items[0]!;
+    const styled = (await alice.patch(`${API}/features/${line.id}`, { style: { color: "#123456", width: 4 } })).body;
+    expect(styled.style).toEqual({ color: "#123456", width: 4 });
+    expect((await alice.patch(`${API}/features/${line.id}`, { style: null })).body.style).toBeNull();
+    const bulk = await alice.post(`${API}/styles`, { features: [line.id], style: { opacity: 0.5, icon: "star" } });
+    expect(bulk.body).toEqual({ updated: 1 });
+    // Lines have no marker.
+    const relisted = (await alice.get(`${API}/features/list?tag=${trip.id}`)).body as FeatureListResponse;
+    expect(relisted.items[0]!.style).toEqual({ opacity: 0.5 });
+    const other = (await alice.post(`${API}/tags`, { name: "Walks" })).body as CustomMap;
+    await alice.patch(`${API}/features/${line.id}`, { tagId: other.id });
+    expect(await customMap("Walks")).toMatchObject({ lineCount: 1 });
+    expect((await bob.patch(`${API}/features/${line.id}`, { tagId: other.id })).status).toBe(404);
+    expect((await bob.get(`${API}/features/list?tag=${trip.id}`)).status).toBe(404);
+    // Deleting a custom map deletes its lines and areas.
+    await alice.del(`${API}/tags/${other.id}`);
+    expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE id = $1", [line.id])).rowCount).toBe(0);
   });
 
+  it("undoing the import removes its custom map with its places, lines and areas", async () => {
+    await undo(first.id);
+    expect(await customMap("Test Trip")).toBeUndefined();
+    expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE tag_id = $1", [trip.id])).rowCount).toBe(0);
+    const left = (await alice.get(`${API}/places/list?source=kml`)).body as PlaceListResponse;
+    expect(left.items).toEqual([]);
+  });
+
+  it("merging a custom map moves its places, lines and areas", async () => {
+    const imp = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
+    expect(imp.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
+    const from = (await customMap("Test Trip"))!;
+    const into = (await alice.post(`${API}/tags`, { name: "Holidays", description: "Every trip" })).body as CustomMap;
+    const merged = (await alice.post(`${API}/tags/${from.id}/merge`, { into: into.id })).body as CustomMap;
+    expect(merged).toMatchObject({ name: "Holidays", placeCount: 1, lineCount: 1, areaCount: 1 });
+    expect(await customMap("Test Trip")).toBeUndefined();
+  });
+});
+
+describe("tracks and content", () => {
   it("serves visits & trips for a day and the days that have data", async () => {
     await runImport(
       ["google-semantic/Semantic Location History/2021/2021_MARCH.json"],
@@ -295,21 +313,16 @@ describe("imports create maps; library and content", () => {
     ]);
   });
 
-  it("puts an imported Saved places list on the personal map, and keeps Google's date and fields", async () => {
+  it("gives an imported Saved places list a star, and keeps Google's date and fields", async () => {
     await runImport(
       ["google-maps-places/Saved Places.json"],
       [{ importerId: "google-maps-places", mapping: {}, options: {} }],
     );
-    const personalId = ((await alice.get(`${API}/maps`)).body.items as MapSummary[]).find(
-      (m) => m.kind === "personal",
-    )!.id;
-    const items = ((await alice.get(`${API}/maps/${personalId}`)).body as MapDetail).items;
-    expect(items.filter((i) => i.kind === "tag").map((i) => i.name)).toContain("Google Maps ▸ Saved places");
-    const lib = (await alice.get(`${API}/library`)).body as LibraryResponse;
-    const saved = lib.tags.find((t) => t.name === "Saved places")!;
-    const fc = (await alice.get(`${API}/places?tag=${saved.id}`)).body as GeoFeatureCollection;
+    const saved = (await customMap("Saved places"))!;
+    expect(saved).toMatchObject({ groupName: "Google Maps", icon: "star" });
+    const fc = await geojson(saved.id);
     const old = fc.features.find((f) => f.properties.name === "Old Format Place")!;
-    expect(old.properties.savedTs).toBe(Date.parse("2019-01-01T00:00:00Z"));
+    expect(old.properties.ts).toBe(Date.parse("2019-01-01T00:00:00Z"));
     const detail = (await alice.get(`${API}/places/${String(old.properties.id)}`)).body;
     expect(detail.details).toMatchObject({ Published: "2019-01-01T00:00:00Z", Title: "Old Format Place" });
   });

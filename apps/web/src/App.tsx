@@ -6,9 +6,8 @@ import { Shell } from "./layout/Shell";
 import { AdminPage } from "./routes/AdminPage";
 import { DevicesPage } from "./routes/DevicesPage";
 import { ImportsPage } from "./routes/ImportsPage";
-import { LibraryPage } from "./routes/LibraryPage";
+import { CustomMapsPage } from "./routes/CustomMapsPage";
 import { LoginPage } from "./routes/LoginPage";
-import { PlacesPage } from "./routes/PlacesPage";
 import { SetupPage } from "./routes/SetupPage";
 import { TracksPage } from "./routes/TracksPage";
 
@@ -49,8 +48,10 @@ export function App() {
           />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/imports" element={<ImportsPage />} />
-          <Route path="/library" element={<LibraryPage />} />
-          <Route path="/places" element={<PlacesPage />} />
+          <Route path="/custom-maps" element={<CustomMapsPage />} />
+          {/* Places and the library became custom maps (docs/adr/0018-tracks-and-custom-maps.md). */}
+          <Route path="/places" element={<Navigate to="/custom-maps" replace />} />
+          <Route path="/library" element={<Navigate to="/custom-maps" replace />} />
           <Route path="/admin" element={<AdminPage />} />
         </Route>
       </Route>

@@ -73,7 +73,12 @@ function workoutImporter(def: WorkoutDef): Importer {
           for (let j = 0; j < w.points.length; j += CHUNK) await sink.points(w.sourceKey, w.points.slice(j, j + CHUNK));
           if (w.activity) await sink.activity(w.sourceKey, w.activity);
         }
-        if (parsed.features.length > 0) await sink.features(parsed.layerName, parsed.features);
+        // Untimed routes, waypoints and tracks: one custom map per file, in a folder named after the format.
+        if (parsed.features.length > 0)
+          await sink.features(
+            { group: def.id.toUpperCase(), tag: parsed.mapName, placeSource: def.id },
+            parsed.features,
+          );
       }
     },
   };
@@ -89,7 +94,7 @@ export const gpx = workoutImporter({
     files: ".gpx files (or .gpx.gz)",
     notes: [
       "Timed tracks become activities with their points (heart rate, cadence, power and temperature are kept).",
-      "Routes, waypoints and tracks without times go to an overlay layer; choose “Overlay layer” to import everything that way.",
+      "Routes, waypoints and tracks without times go to a custom map named after the file, in the “GPX” folder (waypoints become places there); choose “Custom map” to import everything that way.",
     ],
     verified: false,
   },
@@ -100,7 +105,7 @@ export const gpx = workoutImporter({
       type: "enum",
       values: [
         { value: "points", label: "Track points & activities" },
-        { value: "layer", label: "Overlay layer" },
+        { value: "layer", label: "Custom map" },
       ],
       default: "points",
     },

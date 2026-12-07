@@ -2,6 +2,8 @@
 
 **Status:** built 2026-12-02 as build step 3b ([15](15-build-order.md)). Differences from this design are listed under [As built](#as-built). Decisions: [ADR 0014](adr/0014-maps-as-collections.md) (maps), [ADR 0015](adr/0015-import-source-grouping.md) (grouping sources on import).
 
+> **Replaced by step 3f (2026-12-07).** Maps, map items, the personal map, the library and overlay layers are gone: there are tracks and custom maps on one main map ([ADR 0018](adr/0018-tracks-and-custom-maps.md), [04](04-data-model.md#custom-maps-lines-and-areas), [06](06-api.md#custom-maps-places-notes-lines--areas-step-3f), [11](11-web-frontend.md#map-as-built-step-3f)). Import grouping (below) still stands; the rest of this page is history.
+
 ## Why
 
 After step 3 almost nothing that was imported can be seen:

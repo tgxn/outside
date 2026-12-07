@@ -15,7 +15,6 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { AppContext } from "../../context";
 import { imports, trackOrigins, users, type ImportRow, type UserRow } from "../../db/schema";
 import type { ImportJob } from "../../jobs/queues";
-import { addTrackToPersonalMap } from "../maps/service";
 import { requestFullRun } from "../processing/service";
 import { notFound } from "../../lib/errors";
 import { keys } from "../../redis";
@@ -301,10 +300,8 @@ async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
   await progress.done();
   row = await updateImport(ctx, row, { progress: { phase: "updating tracks" } });
   await refreshTrackStats(ctx, state.stats.trackIds);
-  // Re-process every touched track (cleaning, stays, day summaries), and put new tracks on the
-  // owner's personal map.
+  // Re-process every touched track (cleaning, stays, day summaries).
   for (const id of state.stats.trackIds) await requestFullRun(ctx, id);
-  for (const id of state.stats.createdTrackIds) await addTrackToPersonalMap(ctx, start.ownerId, id);
   state.stats.durationMs = Date.now() - t0;
   await updateImport(ctx, row, {
     status,
@@ -347,10 +344,10 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
         WHERE import_id = $1 AND deleted_at IS NULL`,
     );
   }
-  // Maps the import created, then anything on any map that pointed at what's being removed.
-  await q("DELETE FROM maps WHERE import_id = $1");
-  await q("DELETE FROM map_items WHERE kind = 'layer' AND ref_id IN (SELECT id FROM layers WHERE import_id = $1)");
-  await q("DELETE FROM layers WHERE import_id = $1");
+  // Lines and areas aren't synced, so they go for good: the ones it brought, and any others in the
+  // custom maps it made (they'd be left in a deleted custom map).
+  await q("DELETE FROM layer_features WHERE import_id = $1");
+  await q("DELETE FROM layer_features WHERE tag_id IN (SELECT id FROM tags WHERE import_id = $1)");
   const stats = row.stats as ImportStats | null;
   await refreshTrackStats(ctx, stats?.trackIds ?? []);
   for (const id of stats?.trackIds ?? []) await requestFullRun(ctx, id);
@@ -358,14 +355,6 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
   // doesn't count: it's derived, and goes with the track.
   const created = stats?.createdTrackIds ?? [];
   if (created.length > 0) {
-    await ctx.pool.query(
-      `DELETE FROM map_items WHERE kind IN ('track', 'segments') AND ref_id IN (
-         SELECT t.id FROM tracks t WHERE t.id = ANY($1::uuid[]) AND t.point_count = 0
-            AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.track_id = t.id)
-            AND NOT EXISTS (SELECT 1 FROM segments s WHERE s.track_id = t.id AND s.version_id IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.track_id = t.id))`,
-      [created],
-    );
     await ctx.pool.query(
       `DELETE FROM tracks t
         WHERE t.id = ANY($1::uuid[]) AND t.point_count = 0

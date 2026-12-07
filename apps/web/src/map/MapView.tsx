@@ -1,4 +1,4 @@
-import { Button } from "@mantine/core";
+import { Button, Stack } from "@mantine/core";
 import {
   buildStyle,
   livePointPaint,
@@ -7,7 +7,7 @@ import {
   trackLinePaint,
   trackPointPaint,
 } from "@outside/map-styles";
-import type { LivePosition, MapItemStyle, PointOut, SegmentOut, Track } from "@outside/shared";
+import type { ItemStyle, LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
 import { type CircleLayerSpecification, type LineLayerSpecification, setWorkerUrl } from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -21,7 +21,7 @@ import Map, {
   Source,
 } from "react-map-gl/maplibre";
 import { boundsOf, liveFeatures, lineFeatures, pointFeatures } from "./geo";
-import { addMarkerImages, markerAnchor, markerImage } from "./markers";
+import { addMarkerImages, MARKER_PREFIX, NOTE_MARKER } from "./markers";
 import { featureBounds, type Overlay } from "./overlays";
 import { modeInfo, modeLookup } from "./activity";
 import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
@@ -50,12 +50,12 @@ export interface TrackData {
   points: PointOut[];
   /** Visits & trips (imported and found), for activity colouring. */
   segments?: SegmentOut[];
-  /** The map item's style (line width, opacity). */
-  style?: MapItemStyle | null;
+  /** Line width / opacity overrides. */
+  style?: ItemStyle | null;
 }
 
 /** Track line paint with an item's width/opacity applied. */
-function styledLine(color: string, style?: MapItemStyle | null): LinePaint {
+function styledLine(color: string, style?: ItemStyle | null): LinePaint {
   const base = trackLinePaint(color) as unknown as LinePaint;
   return {
     ...base,
@@ -71,20 +71,23 @@ interface Props {
   timezone: string;
   /** Changes when the user picks a new day/selection: triggers fit-to-data once data arrives. */
   fitKey: string;
-  /** Layers, places and visits/trips from the selected map's items, drawn beneath the tracks. */
+  /** Custom maps and visits/trips, drawn beneath the tracks. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
-  lines?: { track: Track; data: FeatureCollection; style?: MapItemStyle | null; segments?: SegmentOut[] }[];
+  lines?: { track: Track; data: FeatureCollection; style?: ItemStyle | null; segments?: SegmentOut[] }[];
   /** Fly to these bounds whenever `key` changes (e.g. a visit picked from the list). */
   focus?: { key: number; bounds: [number, number, number, number] } | null;
   /** Track colouring: each track's own colour, or a gradient by speed or elevation. */
   colorBy?: ColorBy;
   /** Elevation range for the gradient (from the shown points). */
   elevation?: [number, number] | null;
-  /** Extra actions in a place's popup (lists, edit, delete). `close` closes the popup. */
-  placeActions?: (place: { props: Record<string, unknown>; lon: number; lat: number; close: () => void }) => ReactNode;
-  /** When set, right-clicking the map offers "Add place here". */
-  onAddPlace?: (at: { lat: number; lon: number }) => void;
+  /**
+   * Extra actions in the popup of a custom map's place, note, line or area (custom maps, style, edit,
+   * delete). `close` closes the popup.
+   */
+  itemActions?: (item: { props: Record<string, unknown>; lon: number; lat: number; close: () => void }) => ReactNode;
+  /** When set, right-clicking the map offers "Add place here" and "Add note here". */
+  onAddHere?: (at: { lat: number; lon: number }, what: "place" | "note") => void;
   /** Open a feature's popup (e.g. a place picked from a sidebar) whenever `key` changes. */
   open?: { key: number; lon: number; lat: number; props: Record<string, unknown> } | null;
 }
@@ -132,8 +135,8 @@ export function MapView({
   focus,
   colorBy = "track",
   elevation = null,
-  placeActions,
-  onAddPlace,
+  itemActions,
+  onAddHere,
   open,
 }: Props) {
   const mapConfig = useMapConfig();
@@ -338,7 +341,7 @@ export function MapView({
         setHoverFeature(null);
       }}
       onContextMenu={(e) => {
-        if (!onAddPlace) return;
+        if (!onAddHere) return;
         e.originalEvent.preventDefault();
         setPicked(null);
         setMenuAt({ lon: e.lngLat.lng, lat: e.lngLat.lat });
@@ -365,8 +368,17 @@ export function MapView({
 
       {/* Overlays sit beneath the tracks: they mount (and are inserted before "live") first. */}
       {(markersReady ? overlays : []).map((o) => {
-        const color = ["coalesce", ["get", "color"], o.color];
-        const opacity = o.opacity ?? 1;
+        const custom = o.kind === "custom";
+        // Custom maps: an item's own style wins, else its custom map's. Trips coloured by mode carry `color`.
+        const color = custom ? ["coalesce", ["get", "styleColor"], o.color] : ["coalesce", ["get", "color"], o.color];
+        const opacity = custom ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? 1] : (o.opacity ?? 1);
+        const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
+        // Notes are a speech bubble unless they or their custom map pick a marker.
+        const icon = [
+          "coalesce",
+          ["get", "styleIcon"],
+          o.icon ?? ["match", ["get", "kind"], "note", NOTE_MARKER, "dot"],
+        ];
         return (
           <Source key={o.id} id={`src-ov-${o.id}`} type="geojson" data={o.data}>
             <Layer
@@ -374,7 +386,7 @@ export function MapView({
               beforeId="live"
               type="fill"
               filter={POLY_TYPES as never}
-              paint={{ "fill-color": color as never, "fill-opacity": 0.15 * opacity }}
+              paint={{ "fill-color": color as never, "fill-opacity": times(0.15) as never }}
             />
             <Layer
               id={`ov-line-${o.id}`}
@@ -385,12 +397,12 @@ export function MapView({
               paint={{
                 "line-color": color as never,
                 // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
-                "line-width": o.style?.width ?? (o.kind === "segments" ? 2 : 3),
-                "line-opacity": (o.kind === "segments" ? 0.95 : 0.85) * opacity,
-                ...(o.kind === "segments" ? { "line-dasharray": [0, 2] } : {}),
+                "line-width": (custom ? ["coalesce", ["get", "styleWidth"], o.width ?? 3] : 2) as never,
+                "line-opacity": times(custom ? 0.85 : 0.95) as never,
+                ...(custom ? {} : { "line-dasharray": [0, 2] }),
               }}
             />
-            {o.kind === "segments" ? (
+            {!custom ? (
               <Layer
                 id={`ov-pt-${o.id}`}
                 beforeId="live"
@@ -400,7 +412,7 @@ export function MapView({
                   // Stays: a ring with a light centre, larger as you zoom in.
                   "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7, 18, 10],
                   "circle-color": "#ffffff",
-                  "circle-opacity": 0.85 * opacity,
+                  "circle-opacity": times(0.85) as never,
                   "circle-stroke-color": color as never,
                   "circle-stroke-width": 2.5,
                 }}
@@ -412,23 +424,16 @@ export function MapView({
                 type="symbol"
                 filter={POINT_TYPES as never}
                 layout={{
-                  // The item's icon wins; otherwise the feature's own (e.g. a star for starred places), else a dot.
-                  "icon-image": (o.style?.icon
-                    ? markerImage(o.style.icon)
-                    : [
-                        "case",
-                        ["has", "icon"],
-                        ["concat", "outside-marker-", ["get", "icon"]],
-                        markerImage("dot"),
-                      ]) as never,
-                  "icon-size": 0.85 * (o.style?.size ?? 1),
-                  "icon-anchor": o.style?.icon ? markerAnchor(o.style.icon) : "center",
+                  "icon-image": ["concat", MARKER_PREFIX, icon] as never,
+                  "icon-size": ["*", 0.85, ["coalesce", ["get", "styleSize"], o.size ?? 1]] as never,
+                  // Pins and flags stand on their point; the rest are centred on it.
+                  "icon-anchor": ["match", icon, ["pin", "flag"], "bottom", "center"] as never,
                   "icon-allow-overlap": true,
                   "icon-ignore-placement": true,
                 }}
                 paint={{
                   "icon-color": color as never,
-                  "icon-opacity": opacity,
+                  "icon-opacity": opacity as never,
                   "icon-halo-color": "#ffffff",
                   "icon-halo-width": 1.2,
                 }}
@@ -595,13 +600,13 @@ export function MapView({
           closeOnClick={false}
           maxWidth="340px">
           <OverlayDetails props={picked.props} tz={timezone} trackName={picked.trackName} />
-          {placeActions &&
-            picked.props.kind === "place" &&
+          {itemActions &&
+            ["place", "note", "feature"].includes(String(picked.props.kind)) &&
             typeof picked.props.id === "string" &&
-            placeActions({ props: picked.props, lon: picked.lon, lat: picked.lat, close: () => setPicked(null) })}
+            itemActions({ props: picked.props, lon: picked.lon, lat: picked.lat, close: () => setPicked(null) })}
         </Popup>
       )}
-      {menuAt && onAddPlace && (
+      {menuAt && onAddHere && (
         <Popup
           longitude={menuAt.lon}
           latitude={menuAt.lat}
@@ -609,15 +614,21 @@ export function MapView({
           closeOnClick={false}
           closeButton={false}
           offset={6}>
-          <Button
-            size="compact-sm"
-            variant="subtle"
-            onClick={() => {
-              onAddPlace({ lat: menuAt.lat, lon: menuAt.lon });
-              setMenuAt(null);
-            }}>
-            + Add place here
-          </Button>
+          <Stack gap={0}>
+            {(["place", "note"] as const).map((what) => (
+              <Button
+                key={what}
+                size="compact-sm"
+                variant="subtle"
+                justify="flex-start"
+                onClick={() => {
+                  onAddHere({ lat: menuAt.lat, lon: menuAt.lon }, what);
+                  setMenuAt(null);
+                }}>
+                + Add {what} here
+              </Button>
+            ))}
+          </Stack>
         </Popup>
       )}
     </Map>

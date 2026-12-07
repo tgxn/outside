@@ -3,7 +3,7 @@
 import path from "node:path";
 import type { IngestPoint } from "@outside/shared";
 import { parse as csvParse } from "csv-parse";
-import type { GeoFeature, GeoGeometry, Importer, ImportFile, MapRequestItem, NormalisedPlace } from "../types";
+import type { GeoFeature, GeoGeometry, Importer, ImportFile } from "../types";
 import { AnalysisBuilder } from "../util/analysis";
 import { ByteCounter, openFile, throwIfAborted, totalSize } from "../util/files";
 import { parseTime, point, validLatLon } from "../util/geo";
@@ -103,12 +103,13 @@ function trackPoints(pm: XmlNode): IngestPoint[] {
 
 interface KmlDoc {
   name: string;
+  /** Pins, lines and areas: the file's custom map (pins become places there). */
   features: GeoFeature[];
-  places: NormalisedPlace[];
+  /** Timed tracks (gx:Track). */
   points: IngestPoint[];
 }
 
-export async function parseKml(f: ImportFile, pointsAsPlaces: boolean): Promise<KmlDoc> {
+export async function parseKml(f: ImportFile): Promise<KmlDoc> {
   let root: XmlNode;
   if (/\.kmz$/i.test(f.relPath)) {
     const entries = await readZipEntries(f.absPath, /\.kml$/i);
@@ -119,7 +120,7 @@ export async function parseKml(f: ImportFile, pointsAsPlaces: boolean): Promise<
   const doc = find(root, "Document") ?? root;
   const name = textOf(doc, "name") ?? title(f);
   const colors = styleColors(root);
-  const out: KmlDoc = { name, features: [], places: [], points: [] };
+  const out: KmlDoc = { name, features: [], points: [] };
 
   const walk = (n: XmlNode, folder: string | undefined) => {
     for (const c of n.children) {
@@ -141,21 +142,8 @@ export async function parseKml(f: ImportFile, pointsAsPlaces: boolean): Promise<
           if (props[k as keyof typeof props] === undefined) delete props[k as keyof typeof props];
         const timed = trackPoints(c);
         if (timed.length > 0) out.points.push(...timed);
-        for (const g of geometries(c)) {
-          if (g.type === "Point" && pointsAsPlaces) {
-            const [lon, lat] = g.coordinates as [number, number];
-            out.places.push({
-              name: pmName ?? "Pin",
-              notes: description ?? null,
-              lat,
-              lon,
-              source: "kml",
-              tags: [{ group: "My Maps", tag: name }],
-              // Everything the placemark carried (its extended data, folder, style colour).
-              details: { ...props },
-            });
-          } else out.features.push({ geometry: g, properties: props });
-        }
+        // Everything the placemark carried (its extended data, folder, style colour) stays with it.
+        for (const g of geometries(c)) out.features.push({ geometry: g, properties: props });
       }
     }
   };
@@ -172,44 +160,22 @@ export const kml: Importer = {
     source: "Google Takeout → Maps (My Maps), Google Earth, most mapping apps",
     files: ".kml or .kmz files (one per map)",
     notes: [
-      "Each file becomes an overlay layer named after the map; pins, lines and areas keep their names, descriptions and colours.",
-      "Choose “Places” to turn the pins into places instead, tagged with the map's name.",
+      "Each file becomes a custom map named after it, in the “My Maps” folder: its pins become places, and its lines and areas belong to it. All keep their names, descriptions and colours.",
       "Timed tracks (gx:Track) become track points.",
     ],
     verified: true,
   },
-  options: [
-    {
-      key: "pointsAs",
-      label: "Pins become",
-      type: "enum",
-      values: [
-        { value: "layer", label: "Overlay layer features" },
-        { value: "places", label: "Places" },
-      ],
-      default: "layer",
-    },
-    {
-      key: "maps",
-      label: "Maps",
-      type: "enum",
-      values: [
-        { value: "perFile", label: "One map per file" },
-        { value: "combined", label: "One map for all files" },
-        { value: "none", label: "Don't create maps" },
-      ],
-      default: "perFile",
-      help: "Each map holds the file's layer (and its pins, if they become places).",
-    },
-  ],
+  options: [],
   detect: (f) => (f.ext === "kmz" ? 0.9 : f.ext === "kml" || /<kml[\s>]/.test(f.text) ? 0.9 : 0),
   async analyse(files, ctx) {
     const a = new AnalysisBuilder("import");
     for (const f of files) {
       throwIfAborted(ctx.signal);
       try {
-        const d = await parseKml(f, false);
-        a.count("features", d.features.length);
+        const d = await parseKml(f);
+        const pins = d.features.filter((x) => x.geometry.type === "Point").length;
+        a.count("places", pins);
+        a.count("features", d.features.length - pins);
         for (const p of d.points) a.point(`kml:${slug(d.name)}`, d.name, p.ts, p.lon, p.lat);
       } catch (err) {
         a.count("skipped");
@@ -219,34 +185,17 @@ export const kml: Importer = {
     return a.build();
   },
   async run(files, sink, ctx) {
-    const mode = ctx.options.maps ?? "perFile";
-    const combined: MapRequestItem[] = [];
-    const names: string[] = [];
     for (const f of files) {
       throwIfAborted(ctx.signal);
       let d: KmlDoc;
       try {
-        d = await parseKml(f, ctx.options.pointsAs === "places");
+        d = await parseKml(f);
       } catch (err) {
         sink.rejected("unreadable_file", `${f.relPath}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
-      if (d.features.length > 0) await sink.features(d.name, d.features);
-      if (d.places.length > 0) await sink.places(d.places);
+      if (d.features.length > 0) await sink.features({ group: "My Maps", tag: d.name, placeSource: "kml" }, d.features);
       if (d.points.length > 0) await sink.points(`kml:${slug(d.name)}`, d.points);
-      const items: MapRequestItem[] = [
-        ...(d.features.length > 0 ? [{ kind: "layer" as const, layerName: d.name }] : []),
-        ...(d.places.length > 0 ? [{ kind: "tag" as const, group: "My Maps", tag: d.name }] : []),
-      ];
-      if (items.length === 0) continue;
-      if (mode === "perFile") await sink.map(d.name, items);
-      else if (mode === "combined") {
-        combined.push(...items);
-        names.push(d.name);
-      }
-    }
-    if (mode === "combined" && combined.length > 0) {
-      await sink.map(names.length === 1 ? names[0]! : `${names[0]} and ${names.length - 1} more`, combined);
     }
   },
 };
@@ -271,13 +220,13 @@ function featureTime(f: JsonFeature, key: string): number | null {
 export const geojson: Importer = {
   id: "geojson",
   label: "GeoJSON",
-  produces: ["features", "points"],
+  produces: ["features", "places", "points"],
   sourceType: "import",
   howTo: {
     source: "GIS tools (QGIS, geojson.io), overpass-turbo, many logger apps",
     files: ".geojson (or .json) FeatureCollections",
     notes: [
-      "By default everything becomes an overlay layer. Choose “Track points” for point features with a time property.",
+      "By default each file becomes a custom map named after it, in the “GeoJSON” folder: points become places in it, lines and areas belong to it. Choose “Track points” for point features with a time property.",
     ],
     verified: false,
   },
@@ -287,7 +236,7 @@ export const geojson: Importer = {
       label: "Import as",
       type: "enum",
       values: [
-        { value: "layer", label: "Overlay layer" },
+        { value: "layer", label: "Custom map" },
         { value: "points", label: "Track points (timed point features)" },
       ],
       default: "layer",
@@ -322,6 +271,7 @@ export const geojson: Importer = {
     const timeKey = typeof ctx.options.timeProperty === "string" ? ctx.options.timeProperty.trim() : "";
     for (const f of files) {
       const key = `geojson:${slug(title(f))}`;
+      const target = { group: "GeoJSON", tag: title(f), placeSource: "geojson" };
       let feats: GeoFeature[] = [];
       let pts: IngestPoint[] = [];
       for await (const feat of jsonArrayItems<JsonFeature>(f, "features")) {
@@ -338,12 +288,12 @@ export const geojson: Importer = {
           pts = [];
         }
         if (feats.length >= 500) {
-          await sink.features(title(f), feats);
+          await sink.features(target, feats);
           feats = [];
         }
       }
       if (pts.length > 0) await sink.points(key, pts);
-      if (feats.length > 0) await sink.features(title(f), feats);
+      if (feats.length > 0) await sink.features(target, feats);
     }
   },
 };

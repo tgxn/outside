@@ -1,5 +1,5 @@
 // Workout file parsers (GPX, TCX, FIT). Each returns workouts (activity + timed points) and any
-// untimed geometry (routes, waypoints) as layer features. docs/08-importers.md#watches-and-fitness-trackers
+// untimed geometry (routes, waypoints) as a custom map. docs/08-importers.md#watches-and-fitness-trackers
 import path from "node:path";
 import { Decoder, Stream } from "@garmin/fitsdk";
 import type { IngestPoint } from "@outside/shared";
@@ -12,8 +12,8 @@ import { child, descendants, find, kids, numOf, parseXmlFile, textOf, type XmlNo
 export interface Parsed {
   workouts: Workout[];
   features: GeoFeature[];
-  /** Overlay layer name for `features` (and for everything in layer mode). */
-  layerName: string;
+  /** Name of the custom map `features` go into (everything, in "layer" mode). */
+  mapName: string;
 }
 
 const fileTitle = (f: ImportFile): string =>
@@ -66,7 +66,7 @@ export async function parseGpx(f: ImportFile, layerOnly = false): Promise<Parsed
   const gpx = child(root, "gpx");
   const creator = gpx?.attrs.creator?.trim() || "GPX files";
   const meta = child(gpx, "metadata");
-  const layerName = textOf(meta, "name") ?? fileTitle(f);
+  const mapName = textOf(meta, "name") ?? fileTitle(f);
   const features: GeoFeature[] = [];
   const workouts: Workout[] = [];
 
@@ -119,7 +119,7 @@ export async function parseGpx(f: ImportFile, layerOnly = false): Promise<Parsed
         }),
       });
   }
-  return { workouts, features, layerName };
+  return { workouts, features, mapName };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -188,7 +188,7 @@ export async function parseTcx(f: ImportFile): Promise<Parsed> {
       points,
     });
   }
-  return { workouts, features: [], layerName: fileTitle(f) };
+  return { workouts, features: [], mapName: fileTitle(f) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -301,7 +301,7 @@ export async function parseFit(f: ImportFile): Promise<Parsed> {
       },
     ],
     features: [],
-    layerName: fileTitle(f),
+    mapName: fileTitle(f),
   };
 }
 

@@ -23,7 +23,7 @@ export interface ImportSink {
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>; // null → the run's default track
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
   places(batch: NormalisedPlace[]): Promise<void>; // de-duplicated; `tags` create tag groups/tags on demand
-  features(layerName: string, batch: GeoFeature[]): Promise<void>; // overlay layer, created on first use
+  features(target: CustomMapTarget, batch: GeoFeature[]): Promise<void>; // an untimed file's custom map (below)
   unresolved(label: string, reason: string): void; // e.g. a saved place without coordinates
   rejected(reason: string, detail?: string): void; // malformed record
 }
@@ -67,14 +67,14 @@ stateDiagram-v2
 - **Run.** Records stream into the sink (`apps/server/src/modules/imports/sink.ts`), which:
   1. resolves each source to a track: an existing one you picked, the track with that `origin_key`, or a new one;
   2. writes points in batches of up to 5,000 with one `INSERT … SELECT FROM unnest(…) ON CONFLICT (track_id, ts) DO NOTHING`, the same statement shape as live ingest (simpler than `COPY` into a temp table, and fast enough: 2.5 M points in about 2.5 minutes);
-  3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for Google segments), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains tags) and layers (by name);
-  4. stamps `import_id` on every row it creates, and gives places, tags and tag groups a fresh sync `seq` so phones pull them;
+  3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for Google segments), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains custom maps) and lines/areas (the same geometry and properties already in that custom map);
+  4. stamps `import_id` on every row it creates, and gives places, custom maps and folders a fresh sync `seq` so phones pull them;
   5. applies the run's `from`/`to` filter, counting what it drops.
 
   Progress is written to `imports.progress` at most once a second and sent as the `import` SSE event, to the import's owner only. Cancelling sets `job:cancel:<importId>` in Redis; the job checks it every second.
 
 - **After run.** Point counts and first/last times are recomputed for every touched track, and the stored files are deleted. Each touched track should then get a **full re-run** processing job for the imported range; that arrives with processing (step 4).
-- **Undo** (a worker job): deletes the import's points, segments, activities and layers (features cascade), and **soft-deletes** its places, notes, tags and tag groups with a new `seq` so phones remove them too. Track stats are refreshed, and tracks the import created that are now empty (and have no device) are deleted. A point that a later import also contained is removed too, because only the first import that wrote it owns it.
+- **Undo** (a worker job): deletes the import's points, segments, activities and lines/areas (and any others in custom maps it made), and **soft-deletes** its places, notes, custom maps and folders with a new `seq` so phones remove them too. Track stats are refreshed, and tracks the import created that are now empty (and have no device) are deleted. A point that a later import also contained is removed too, because only the first import that wrote it owns it.
 
 Imports are **idempotent**. Importing the same files twice gives `duplicates` rather than double data: with the reference export, a second run of Records.json reported all 2,490,835 points as duplicates and created no tracks.
 
@@ -89,7 +89,7 @@ Imports are **idempotent**. Importing the same files twice gives `duplicates` ra
    - a table of detected sources: label, point count, date range, and a target selector (_new track_ with name, type and colour / _existing track_ / _skip_);
    - a preview map of the sample;
    - warnings;
-   - an options form generated from the importer's `options` (for GPX, KML and GeoJSON this includes the choice between **track points**, **overlay layer** and, for KML pins, **places**);
+   - an options form generated from the importer's `options` (for GPX and GeoJSON this includes the choice between **track points** and **custom map**);
    - a picker for records without a device of their own (Semantic History visits Google didn't attribute);
    - **only from / only until** dates for the whole run.
 3. **Run.** Live progress bar and row counts, with a cancel button.
@@ -134,7 +134,7 @@ The plan: take a full, point-in-time copy of the recorder's `store/` directory w
   | `t` (trigger), `m` (monitoring mode), `SSID`, `BSSID`, `tid`, `inregions`, `created_at` | `extra`      |                                    |
 
 - **Sources:** `owntracks:<user>/<device>`, one track per device.
-- **Waypoints:** `store/waypoints/<user>/<device>/*.json` (if present) → places with source `owntracks-waypoint`.
+- **Waypoints:** `store/waypoints/<user>/<device>/*.json` (if present) → places with source `owntracks-waypoint`, in the custom map "OwnTracks ▸ Regions".
 - **Alternative source (not built):** the recorder HTTP API (`GET /api/0/list`, then `GET /api/0/locations?user=&device=&from=&to=&format=json`, paged by month). A store copy covers the one-time migration, so this is left until someone needs it.
 - **Status:** built and tested with synthetic `.rec` files; the “done when” for step 3 still needs a real store copy.
 - **The overlap problem:** the recorder already contains the Google history that was imported into it. Either:
@@ -202,7 +202,7 @@ Since 2024 Timeline lives on the device and is exported from Android (Settings �
   - `position { LatLng, accuracyMeters, altitudeMeters, source, timestamp, speedMetersPerSecond }` → points;
   - `activityRecord { probableActivities[], timestamp }` → nearest point's activity;
   - `wifiScan` is ignored.
-- **`userLocationProfile.frequentPlaces[]`** (`placeId`, `placeLocation`, `label` HOME/WORK) → places (source `google-labeled`).
+- **`userLocationProfile.frequentPlaces[]`** (`placeId`, `placeLocation`, `label` HOME/WORK) → places (source `google-labeled`, the whole entry in `details`), in the custom map "Google Maps ▸ Labeled places" like the Maps export's labelled places.
 - **Coordinates:** parse `"lat°, lon°"` strings with a tolerant regex.
 - **iOS variant** (array of `{ startTime, endTime, visit | activity | timelinePath }` with `"geo:lat,lon"` strings): detected and parsed by the same importer.
 
@@ -231,19 +231,21 @@ Each file or workout becomes an **activity** on a per-device track (`source_type
 | `fit`           | Garmin FIT (binary; `.fit` and `.fit.gz`) via `@garmin/fitsdk`                    | `record` messages: `timestamp`, `position_lat/long` (**semicircles × 180 / 2³¹ → degrees**), `enhanced_altitude`, `enhanced_speed`, `heart_rate`, `cadence`, `power`, `temperature`. `session` → activity stats and sport. `device_info` / `file_id.serial_number` → `sourceKey` (`fit:<manufacturer>:<serial>`) |
 | `strava-export` | Strava bulk export zip: `activities.csv` + `activities/<id>.(gpx\|tcx\|fit)(.gz)` | Dispatches each file to the importers above. CSV supplies `Activity Name`, `Activity Type`, `Activity ID` (→ `external_id`). CSV rows without a file (manual entries) are skipped                                                                                                                                |
 
-Sport names are normalised to the `activities.sport` set ([04](04-data-model.md#activities)): `run`, `ride`, `walk`, `hike`, `swim`, `ski`, `water`, `drive`, `fly`, `other`. Metric keys are normalised to `hr`, `cad`, `power`, `temp`, `dist`. Activities without an ID of their own get `external_id = <sport>:<start ms>` so re-imports are still no-ops. Tracks without timestamps, routes and waypoints in a GPX file go to an overlay layer.
+Sport names are normalised to the `activities.sport` set ([04](04-data-model.md#activities)): `run`, `ride`, `walk`, `hike`, `swim`, `ski`, `water`, `drive`, `fly`, `other`. Metric keys are normalised to `hr`, `cad`, `power`, `temp`, `dist`. Activities without an ID of their own get `external_id = <sport>:<start ms>` so re-imports are still no-ops. Tracks without timestamps, routes and waypoints in a GPX file go to a custom map named after the file, in the "GPX" folder (waypoints become places there).
 
 Polar, Suunto, Coros and Wahoo exports generally provide FIT or GPX, so they're covered by the importers above.
 
 ### Generic geo files
 
-| Importer      | As track points                           | As overlay layer                                                                     |
-| ------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ |
-| `gpx`         | `trkpt` with time → points                | `rte`, `wpt`, and tracks without time → features                                     |
-| `kml` / `kmz` | `gx:Track` (`when` + `gx:coord`) → points | Placemarks (Point, LineString, Polygon) → features, with `ExtendedData` → properties |
+| Importer      | As track points                           | As a custom map                                                                                           |
+| ------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `gpx`         | `trkpt` with time → points                | `rte` and tracks without time → lines; `wpt` → places                                                     |
+| `kml` / `kmz` | `gx:Track` (`when` + `gx:coord`) → points | Placemarks: Points → places, LineStrings and Polygons → lines and areas, with `ExtendedData` → properties |
 
-**KML / My Maps (checked):** one overlay layer per file, named after the map's `Document/name`. Feature properties keep `name`, `description` (HTML stripped), `folder` and `color` (My Maps puts the colour in style IDs like `icon-503-DB4436-nodesc`; other files use `Style` colours, converted from KML's `aabbggrr`). Option “Pins become: places” turns Point placemarks into places tagged with the map's name in the “My Maps” group. The three reference My Maps files imported as 119 features.
-| `geojson` | Point features with a time property (`time`, `timestamp`, `ts`; chosen in options) → points | Any features → layer |
+**KML / My Maps (checked):** one custom map per file, named after the map's `Document/name`, in the "My Maps" folder (no options). Properties keep `name`, `description` (HTML stripped), `folder` and `color` (My Maps puts the colour in style IDs like `icon-503-DB4436-nodesc`; other files use `Style` colours, converted from KML's `aabbggrr`). Pins become places (source `kml`, the placemark's whole record in `details`), and lines and areas belong to the custom map; a colour becomes the item's own style. The three reference My Maps files imported as 119 features.
+
+**Untimed files become custom maps** ([ADR 0018](adr/0018-tracks-and-custom-maps.md)): the sink's `features({ group, tag, placeSource }, batch)` finds or creates the folder and custom map, turns Point features into places in it (`source = placeSource`, name from `properties.name` or "Pin", notes from `description`, the whole record in `details`, `color` as the place's style), and stores other geometries as its lines and areas.
+| `geojson` | Point features with a time property (`time`, `timestamp`, `ts`; chosen in options) → points | Any other features → a custom map named after the file, in the "GeoJSON" folder |
 | `csv` | Column mapping in options (`ts`, `lat`, `lon`, `acc`, …) → points | n/a |
 
 ### Home Assistant history (`ha-history`)
@@ -252,7 +254,7 @@ This doesn't use a file. It's the integration's **backfill** action ([13 Home As
 
 ## Adding a new importer
 
-**Keep everything the source gives.** Importers map the useful fields onto columns, and also keep the source's whole record: a place's in `NormalisedPlace.details` (stored in `places.details`, shown under the place's Details), with the source's own date in `ts` (`places.source_ts`: when it was saved, reviewed or labelled); a layer feature's in its properties.
+**Keep everything the source gives.** Importers map the useful fields onto columns, and also keep the source's whole record: a place's in `NormalisedPlace.details` (stored in `places.details`, shown under the place's Details), with the source's own date in `ts` (`places.source_ts`: when it was saved, reviewed or labelled); a custom map's line or area keeps it in its properties.
 
 1. Create `packages/importers/src/<id>/index.ts` that implements `Importer`.
 2. Add sample files under `test/fixtures/<id>/` and Vitest tests for `detect`, `analyse` and the records produced by `run`.

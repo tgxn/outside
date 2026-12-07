@@ -74,6 +74,7 @@ Planned scope:
 - **Step 3:** import a real OwnTracks store copy (add it to `example-data/`), and check the unverified importers (on-device Timeline, Saved Places JSON, GPX/TCX/FIT, Strava) when real files turn up.
 - **Step 3c:** built; check in the browser and on the phone. Left over: the profile panel and the phone map catching up with the web.
 - **Step 3d:** built; check in the browser (merge "Default list(1)" into "Want to go", move places between lists, right-click to add a place) and that the edits reach the phone. **Step 3e:** tracks and devices on one page, one name, and the account overview.
+- **Step 3f:** built; check in the browser (tick a My Maps file, a Google list and My places from the picker; restyle one pin, then reset it; write a note; the custom maps page's places, notes and lines & areas).
 - **Step 4:** tune your known-bad days in the processing editor and commit them as fixtures (`packages/pipeline/test/fixtures/`).
 - **Steps 5–7** as below. Long ranges (a year, all history) stay in step 5. Activities (workouts) get a viewer in step 5.
 
@@ -105,7 +106,7 @@ Status: built. Typecheck, lint and all tests pass (new server tests for `GET /tr
 - **No filtering preset** (built 2026-12-06): pick "No filtering" under Processing to show a track exactly as recorded ([09](09-processing.md)).
 - **Still to do from 3c:**
   - An elevation/speed profile panel for a track (charts along the selected range, hover linked to the map marker; climb/descent, max speed, low/high altitude).
-  - **Phone map like the web** (your feedback 2026-12-05): the same track colours and line style already apply; still missing are the personal map's places, lists and layers, a per-track show/hide (own on, shared off, like the web), and the Speed / Elevation / Activity colouring.
+  - **Phone map like the web** (your feedback 2026-12-05): the same track colours and line style already apply; still missing are custom maps (places, notes, lines and areas, with their styles), a per-track show/hide (own on, shared off, like the web), and the Speed / Elevation / Activity colouring.
   - On-device activity recognition for our own phones (they record none, so modes come from speed alone): see Ideas.
 - **Stepping keeps the unit** (built): week/month/year selections step and jump by week, calendar month or year on the map; the processing page gets « » (previous/next day with data), ‹ › step by its 1–3 day span, and the span is remembered.
 - **Done when:** the phone shows every track you can read on any day, the map picker stays one line however many maps there are, and every track's contents can be seen before you decide to keep or delete it.
@@ -123,9 +124,19 @@ Imported lists (9 Google lists, Reviews, Saved places: 164 saved places, 192 rev
 - **Phone (after):** choose lists when creating or editing a place; favourite toggle.
 - **Done when:** the Google lists can be tidied (merge "Default list(1)" into "Want to go", rename, delete), a place can be moved between lists on the web and the change reaches the phone.
 
-### 3f. Tracks and custom maps (planned 2026-12-07, [ADR 0018](adr/0018-tracks-and-custom-maps.md))
+### 3f. Tracks and custom maps (built 2026-12-07; **your check in the browser is next**)
 
-Agreed with you on 2026-12-07 after the map panel had grown disjointed: two kinds of content (**tracks**, recorded over time; **custom maps**, points/lines/areas you keep, in one level of folders, points shared between them) on **one main map** whose contents are picked in the browser.
+Agreed with you on 2026-12-07 after the map panel had grown disjointed: two kinds of content (**tracks**, recorded over time; **custom maps**, points/lines/areas you keep, in one level of folders, points shared between them) on **one main map** whose contents are picked in the browser. Decisions while building it are in [ADR 0018's amendment](adr/0018-tracks-and-custom-maps.md#amendment-2026-12-07-as-built): notes are in custom maps like places, every marker can have its own style or follow its custom map's, and places and notes show when they're from and all their metadata.
+
+Status: built. Typecheck, lint and all tests pass (`apps/server/test/custom-maps.test.ts` replaces the maps tests: My places, notes, KMZ → one custom map with re-import and undo, lines and areas, merge, styles; plus places and sync tests). Migrations `0008_custom_maps` (columns), `0009_custom_maps_data` (data) and `0010_retire_maps_and_layers` were run on a copy of your dev data: 29 layers became 29 custom maps, 1,124 features became 880 places (155 of them in two files) and 72 lines and areas, and everyone got My places. Your dev database already has `0008` (the dev server applied it while it was being written); `0009` and `0010` run on its next start. Not looked at in a browser yet.
+
+- **Data:** custom maps (tags) get `description`, a default `style` and `system` (My places); places and notes get their own `style`; `layer_features` belong to a custom map (`tag_id`, `owner_id`, `import_id`, `style`); `layers`, `maps` and `map_items` are gone.
+- **Imports:** My Maps, untimed GeoJSON and GPX each become one custom map (folders "My Maps", "GeoJSON", "GPX"; points become places, the rest lines and areas; no more KML options); OwnTracks regions go to "OwnTracks ▸ Regions", the phone Timeline's labelled places to "Google Maps ▸ Labeled places"; new Saved places / Starred lists get a star.
+- **API:** `GET /tags` (with counts), `GET /tags/:id/geojson`, notes CRUD, `/features`, `POST /styles`; `/maps`, `/library` and `/layers` are gone ([06](06-api.md#custom-maps-places-notes-lines--areas-step-3f)).
+- **Web:** the map's left panel has Tracks and Custom maps only, the right panel Places & notes and Visits & trips; the Places and Library pages became **Custom maps** (`/custom-maps`) with places, notes, and lines & areas ([11](11-web-frontend.md#map-as-built-step-3f)).
+- **Still to do from 3f:** the phone (custom-map picker for places and notes, styles, lines and areas), and a feature's own name edit.
+
+Planned scope:
 
 1. **Data and imports:** custom maps get a description; layer lines/areas move into custom maps (migration); `maps`/`map_items` go. My Maps files, untimed GeoJSON/KML/GPX and OwnTracks regions each become a custom map (in a folder per source); Google lists, saved places and reviews already are. Everyone gets a "My places" custom map.
 2. **API:** one GeoJSON per custom map (its points, lines and areas); custom-map CRUD stays on `/tags` (folders on `/tag-groups`) with counts for lines and areas.
@@ -181,7 +192,7 @@ Planned scope:
 ### 7. Life-map extras
 
 - Places polygons and the draw tool, tag groups as filters, place suggestions.
-- Overlay layers (upload, style, toggle).
+- Overlay layers (upload, style, toggle): mostly done by custom maps in step 3f (import a file, style, tick on the map); raster overlays remain.
 - Heatmap and fog of war, with `cell_months` (H3 res 7 and 9) built from processed points (moved from step 4).
 - Stats page:
   - distance by mode per year;

@@ -15,7 +15,11 @@ export const ICON_GLYPH: Record<MarkerIcon, string> = {
   square: "■",
 };
 
-function draw(ctx: CanvasRenderingContext2D, icon: MarkerIcon): void {
+/** Notes draw as a small speech bubble unless they (or their custom map) pick a marker. */
+export const NOTE_MARKER = "note";
+type Shape = MarkerIcon | typeof NOTE_MARKER;
+
+function draw(ctx: CanvasRenderingContext2D, icon: Shape): void {
   const c = PX / 2;
   ctx.fillStyle = "#fff";
   ctx.beginPath();
@@ -51,6 +55,18 @@ function draw(ctx: CanvasRenderingContext2D, icon: MarkerIcon): void {
       ctx.closePath();
       break;
     }
+    case "note": {
+      const l = PX * 0.18;
+      const r = PX * 0.82;
+      const t = PX * 0.2;
+      const b = PX * 0.66;
+      ctx.roundRect(l, t, r - l, b - t, PX * 0.08);
+      ctx.moveTo(PX * 0.34, b - 1);
+      ctx.lineTo(PX * 0.3, PX * 0.84);
+      ctx.lineTo(PX * 0.52, b - 1);
+      ctx.closePath();
+      break;
+    }
     case "flag":
       ctx.rect(PX * 0.26, PX * 0.14, PX * 0.07, PX * 0.74);
       ctx.moveTo(PX * 0.33, PX * 0.14);
@@ -62,11 +78,13 @@ function draw(ctx: CanvasRenderingContext2D, icon: MarkerIcon): void {
   ctx.fill();
 }
 
-export const markerImage = (icon: MarkerIcon): string => `outside-marker-${icon}`;
+/** Marker images are `outside-marker-<shape>`. */
+export const MARKER_PREFIX = "outside-marker-";
+export const markerImage = (icon: Shape): string => `${MARKER_PREFIX}${icon}`;
 
 /** Add any marker images the style is missing (styles drop images when the theme changes). */
 export function addMarkerImages(map: MapLibreMap): void {
-  for (const icon of MARKER_ICONS) {
+  for (const icon of [...MARKER_ICONS, NOTE_MARKER] as Shape[]) {
     const id = markerImage(icon);
     if (map.hasImage(id)) continue;
     const canvas = document.createElement("canvas");
@@ -78,7 +96,3 @@ export function addMarkerImages(map: MapLibreMap): void {
     map.addImage(id, ctx.getImageData(0, 0, PX, PX), { sdf: true, pixelRatio: 2 });
   }
 }
-
-/** Where a marker's anchor sits: pins and flags stand on their point, the rest are centred. */
-export const markerAnchor = (icon: MarkerIcon): "bottom" | "center" =>
-  icon === "pin" || icon === "flag" ? "bottom" : "center";

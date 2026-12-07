@@ -91,7 +91,6 @@ export function trackRoutes(ctx: AppContext): Router {
       throw badRequest("Confirm deletion by passing ?confirm=<track name>");
     }
     await ctx.db.delete(tracks).where(eq(tracks.id, id));
-    await ctx.pool.query("DELETE FROM map_items WHERE kind IN ('track', 'segments') AND ref_id = $1", [id]);
     res.status(204).end();
   });
 

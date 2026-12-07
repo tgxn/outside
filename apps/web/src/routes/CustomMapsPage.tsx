@@ -1,5 +1,6 @@
-// Places & lists (docs/16-maps-and-library.md#places--lists): your lists on the left (pick one to filter,
-// ⋯ to edit, merge or delete), places on the right with search, bulk list changes, edit and delete.
+// Custom maps (docs/adr/0018-tracks-and-custom-maps.md): folders and custom maps on the left (pick one,
+// ⋯ to edit, style, merge or delete); on the right what's in it: places, notes, and lines & areas, each
+// with when it's from, its metadata, bulk changes, styling and "show on map".
 import {
   ActionIcon,
   Alert,
@@ -15,6 +16,7 @@ import {
   Select,
   Stack,
   Table,
+  Tabs,
   Text,
   TextInput,
   Title,
@@ -23,35 +25,283 @@ import {
 } from "@mantine/core";
 import { useDebouncedValue } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import type { LibraryTag, LibraryTagGroup, PlaceListQuery, PlaceRow } from "@outside/shared";
+import type {
+  CustomMap,
+  FeatureRow,
+  Folder,
+  ItemStyle,
+  NoteListQuery,
+  NoteRow,
+  PlaceListQuery,
+  PlaceRow,
+} from "@outside/shared";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, errorMessage, notifyError } from "../api";
-import { formatCount } from "../format";
-import { MapIcon } from "../icons";
-import { PLACE_SOURCE_LABELS } from "../library/LibraryBrowser";
-import { ListChip, listLabel, ListModal, PlaceModal, useInvalidatePlaces, useLibrary } from "../places/common";
-import { formatDate, sourceLabel } from "../places/PlaceDetails";
 import { useUser } from "../auth";
+import { formatCount, formatDateTime, formatDistance } from "../format";
+import { MapIcon } from "../icons";
+import { contentsOf } from "../map/CustomMapRows";
+import { StyleModal, type StyleTarget } from "../map/StyleModal";
+import { itemCount } from "../places/CustomMapPicker";
+import {
+  CustomMapModal,
+  MapChip,
+  mapLabel,
+  NoteModal,
+  PlaceModal,
+  useCustomMaps,
+  useInvalidatePlaces,
+} from "../places/common";
+import { flatten, MetaRows, PLACE_SOURCE_LABELS, PlaceDetails, placeWhen, sourceLabel } from "../places/PlaceDetails";
 
 const PAGE = 100;
 
 type Filter = { kind: "all" } | { kind: "none" } | { kind: "tag"; id: string } | { kind: "group"; id: string };
+type Tab = "places" | "notes" | "lines";
 
-export function PlacesPage() {
-  const tz = useUser().timezone;
-  const lib = useLibrary();
+export function CustomMapsPage() {
+  const maps = useCustomMaps();
   const navigate = useNavigate();
-  const invalidate = useInvalidatePlaces();
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
+  const [tab, setTab] = useState<Tab>("places");
+  const [styling, setStyling] = useState<StyleTarget | null>(null);
+  const [editing, setEditing] = useState<CustomMap | null>(null);
+  const [merging, setMerging] = useState<CustomMap | null>(null);
+  const [deleting, setDeleting] = useState<{ tag?: CustomMap; group?: Folder } | null>(null);
+
+  const all = maps.data?.customMaps ?? [];
+  const tag = filter.kind === "tag" ? all.find((t) => t.id === filter.id) : undefined;
+  const folder = filter.kind === "group" ? maps.data?.folders.find((g) => g.id === filter.id) : undefined;
+  const inFolder = (groupId: string) => all.filter((t) => t.groupId === groupId);
+  const title = tag?.name ?? folder?.name ?? (filter.kind === "none" ? "In no custom map" : "All places & notes");
+  const mapLink = tag
+    ? `/map?maps=${tag.id}`
+    : folder && inFolder(folder.id).length > 0
+      ? `/map?maps=${inFolder(folder.id)
+          .map((t) => t.id)
+          .join(",")}`
+      : null;
+  // Lines and areas belong to one custom map, so they're only listed for one.
+  const activeTab: Tab = tab === "lines" && !tag ? "places" : tab;
+  const onDeleted = (id: string) => {
+    if ((filter.kind === "tag" || filter.kind === "group") && filter.id === id) setFilter({ kind: "all" });
+  };
+
+  return (
+    <Group align="flex-start" wrap="nowrap" gap="md">
+      <FoldersPanel
+        filter={filter}
+        onFilter={setFilter}
+        onEdit={setEditing}
+        onStyle={(t) => setStyling({ kind: "map", map: t })}
+        onMerge={setMerging}
+        onDelete={setDeleting}
+      />
+
+      <Stack style={{ flex: 1, minWidth: 0 }} gap="sm">
+        <Group justify="space-between" align="flex-start">
+          <Stack gap={2} style={{ minWidth: 0 }}>
+            <Title order={2}>{title}</Title>
+            {tag && (
+              <Text size="sm" c="dimmed">
+                {tag.groupName ? `${tag.groupName} · ` : ""}
+                {contentsOf(tag)}
+              </Text>
+            )}
+            {tag?.description && (
+              <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                {tag.description}
+              </Text>
+            )}
+          </Stack>
+          <Group gap="xs">
+            {tag && (
+              <>
+                <Button variant="default" onClick={() => setStyling({ kind: "map", map: tag })}>
+                  Style…
+                </Button>
+                <Button variant="default" onClick={() => setEditing(tag)}>
+                  Edit…
+                </Button>
+              </>
+            )}
+            {mapLink ? (
+              <Button leftSection={<MapIcon />} onClick={() => navigate(mapLink)}>
+                Show on map
+              </Button>
+            ) : (
+              <Text size="sm" c="dimmed">
+                Pick a custom map to show it on the map · right-click the map to add a place or note
+              </Text>
+            )}
+          </Group>
+        </Group>
+
+        <Tabs value={activeTab} onChange={(v) => setTab((v as Tab) ?? "places")} keepMounted={false}>
+          <Tabs.List>
+            <Tabs.Tab value="places">Places{tag ? ` (${formatCount(tag.placeCount)})` : ""}</Tabs.Tab>
+            <Tabs.Tab value="notes">Notes{tag ? ` (${formatCount(tag.noteCount)})` : ""}</Tabs.Tab>
+            {tag && <Tabs.Tab value="lines">Lines & areas ({formatCount(tag.lineCount + tag.areaCount)})</Tabs.Tab>}
+          </Tabs.List>
+          <Tabs.Panel value="places" pt="sm">
+            <PlacesTab filter={filter} map={tag ?? null} onStyle={setStyling} />
+          </Tabs.Panel>
+          <Tabs.Panel value="notes" pt="sm">
+            <NotesTab filter={filter} map={tag ?? null} onStyle={setStyling} />
+          </Tabs.Panel>
+          {tag && (
+            <Tabs.Panel value="lines" pt="sm">
+              <LinesTab map={tag} onStyle={setStyling} />
+            </Tabs.Panel>
+          )}
+        </Tabs>
+      </Stack>
+
+      {editing && <CustomMapModal tag={editing} onClose={() => setEditing(null)} />}
+      {styling && <StyleModal target={styling} onClose={() => setStyling(null)} />}
+      {merging && <MergeModal tag={merging} tags={all} onClose={() => setMerging(null)} onMerged={onDeleted} />}
+      {deleting && <DeleteModal {...deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
+    </Group>
+  );
+}
+
+// ---------- shared bits ----------
+
+function MapMenu({ label, tags, onPick }: { label: string; tags: CustomMap[]; onPick: (t: CustomMap) => void }) {
+  return (
+    <Menu position="bottom-start">
+      <Menu.Target>
+        <Button size="xs" variant="light" disabled={tags.length === 0}>
+          {label} ▾
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <ScrollArea.Autosize mah={320}>
+          {tags.map((t) => (
+            <Menu.Item key={t.id} onClick={() => onPick(t)}>
+              {mapLabel(t)}
+            </Menu.Item>
+          ))}
+        </ScrollArea.Autosize>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+/** Row selection for a page of rows. */
+function useSelection<T extends { id: string }>(rows: T[]) {
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
+  const toggle = (id: string) =>
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const header = (
+    <Checkbox
+      aria-label="Select all on this page"
+      checked={allOnPage}
+      indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))}
+      onChange={() =>
+        setSelected((cur) => {
+          const next = new Set(cur);
+          for (const r of rows)
+            if (allOnPage) next.delete(r.id);
+            else next.add(r.id);
+          return next;
+        })
+      }
+    />
+  );
+  return { selected, setSelected, toggle, header };
+}
+
+function Pager({
+  total,
+  page,
+  onPage,
+  noun,
+}: {
+  total: number;
+  page: number;
+  onPage: (p: number) => void;
+  noun: string;
+}) {
+  if (total <= PAGE) return null;
+  return (
+    <Group justify="space-between">
+      <Text size="xs" c="dimmed">
+        {formatCount(total)} {noun}
+      </Text>
+      <Pagination size="sm" total={Math.ceil(total / PAGE)} value={page} onChange={onPage} />
+    </Group>
+  );
+}
+
+function RowMenu({ children }: { children: ReactNode }) {
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target>
+        <ActionIcon variant="subtle" color="gray" aria-label="Actions">
+          ⋯
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>{children}</Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function ShowOnMap({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return (
+    <Tooltip label="Show on map">
+      <ActionIcon variant="subtle" onClick={() => navigate(to)} aria-label="Show on map">
+        <MapIcon />
+      </ActionIcon>
+    </Tooltip>
+  );
+}
+
+/** A row's details, under it. */
+function DetailRow({ cols, children }: { cols: number; children: ReactNode }) {
+  return (
+    <Table.Tr>
+      <Table.Td />
+      <Table.Td colSpan={cols - 1}>{children}</Table.Td>
+    </Table.Tr>
+  );
+}
+
+const ownStyle = (s: ItemStyle | null) =>
+  s ? (
+    <Text size="xs" c={s.color ?? "dimmed"} title="Has its own style">
+      ◆
+    </Text>
+  ) : null;
+
+// ---------- places ----------
+
+function PlacesTab({
+  filter,
+  map,
+  onStyle,
+}: {
+  filter: Filter;
+  map: CustomMap | null;
+  onStyle: (t: StyleTarget) => void;
+}) {
+  const tz = useUser().timezone;
+  const maps = useCustomMaps();
+  const invalidate = useInvalidatePlaces();
   const [source, setSource] = useState("all");
   const [search, setSearch] = useState("");
   const [q] = useDebouncedValue(search.trim(), 250);
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<PlaceRow | null>(null);
-
+  const [open, setOpen] = useState<string | null>(null);
   const query: PlaceListQuery = {
     q: q || undefined,
     tag: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
@@ -66,186 +316,149 @@ export function PlacesPage() {
     placeholderData: keepPreviousData,
   });
   const rows = places.data?.items ?? [];
-  // The picked list (or group) has a "Show on map" button: it opens the map with it on.
-  const tagsOf = (groupId: string) => (lib.data?.tags ?? []).filter((t) => t.groupId === groupId);
-  const filterName =
-    filter.kind === "tag"
-      ? lib.data?.tags.find((t) => t.id === filter.id)?.name
-      : filter.kind === "group"
-        ? lib.data?.tagGroups.find((g) => g.id === filter.id)?.name
-        : filter.kind === "none"
-          ? "In no list"
-          : undefined;
-  const mapLink =
-    filter.kind === "tag"
-      ? `/map?lists=${filter.id}`
-      : filter.kind === "group" && tagsOf(filter.id).length > 0
-        ? `/map?lists=${tagsOf(filter.id)
-            .map((t) => t.id)
-            .join(",")}`
-        : null;
-  const tagById = useMemo(() => new Map((lib.data?.tags ?? []).map((t) => [t.id, t])), [lib.data]);
-
-  /** A new filter starts on page 1 with nothing selected. */
-  const refilter = (f: () => void) => {
-    f();
-    setPage(1);
-    setSelected(new Set());
-  };
+  const sel = useSelection(rows);
+  const tagById = useMemo(() => new Map((maps.data?.customMaps ?? []).map((t) => [t.id, t])), [maps.data]);
+  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
-      api.managePlaces.setTags({ placeIds: [...selected], ...b }),
+      api.managePlaces.setTags({ placeIds: [...sel.selected], ...b }),
     onSuccess: async (r) => {
       await invalidate();
       notifications.show({ message: `${formatCount(r.updated)} place${r.updated === 1 ? "" : "s"} changed` });
     },
-    onError: (err) => notifyError(err, "Couldn't change the lists"),
+    onError: (err) => notifyError(err, "Couldn't change their custom maps"),
   });
-  const removePlaces = useMutation({
+  const remove = useMutation({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) await api.managePlaces.remove(id);
     },
     onSuccess: async () => {
-      setSelected(new Set());
+      sel.setSelected(new Set());
       await invalidate();
     },
     onError: (err) => notifyError(err, "Couldn't delete"),
   });
-
-  const sources = [
-    { value: "all", label: "All sources (not visited)" },
-    ...(lib.data?.placeSources ?? []).map((s) => ({
-      value: s.source,
-      label: `${PLACE_SOURCE_LABELS[s.source] ?? s.source} (${formatCount(s.count)})`,
-    })),
-  ];
-  const selectedTags = new Set(rows.filter((r) => selected.has(r.id)).flatMap((r) => r.tagIds));
-  const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id));
-  const toggle = (id: string) =>
-    setSelected((cur) => {
-      const next = new Set(cur);
-      if (!next.delete(id)) next.add(id);
-      return next;
+  const styleRows = (ids: string[], first: PlaceRow | undefined) =>
+    onStyle({
+      kind: "items",
+      title: ids.length === 1 ? `“${first?.name ?? "place"}”` : `${ids.length} places`,
+      places: ids,
+      style: first?.style ?? null,
+      map,
     });
 
+  // Visited places belong to tracks (their visits), not here.
+  const sources = [
+    { value: "all", label: "All sources" },
+    ...(maps.data?.placeSources ?? [])
+      .filter((s) => s.source !== "google-visit")
+      .map((s) => ({
+        value: s.source,
+        label: `${PLACE_SOURCE_LABELS[s.source] ?? s.source} (${formatCount(s.count)})`,
+      })),
+  ];
+
   return (
-    <Group align="flex-start" wrap="nowrap" gap="md">
-      <ListsPanel
-        filter={filter}
-        onFilter={(f) => refilter(() => setFilter(f))}
-        onDeleted={(id) => {
-          if ((filter.kind === "tag" || filter.kind === "group") && filter.id === id)
-            refilter(() => setFilter({ kind: "all" }));
-        }}
-      />
+    <Stack gap="sm">
+      <Group>
+        <TextInput
+          placeholder="Search names and notes"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.currentTarget.value);
+            setPage(1);
+          }}
+          style={{ flex: 1 }}
+        />
+        <Select
+          data={sources}
+          value={source}
+          allowDeselect={false}
+          onChange={(v) => {
+            setSource(v ?? "all");
+            setPage(1);
+          }}
+          w={260}
+        />
+      </Group>
 
-      <Stack style={{ flex: 1, minWidth: 0 }} gap="sm">
-        <Group justify="space-between">
-          <Title order={2}>{filterName ?? "Places"}</Title>
-          {mapLink ? (
-            <Button leftSection={<MapIcon />} onClick={() => navigate(mapLink)}>
-              Show on map
-            </Button>
-          ) : (
-            <Text size="sm" c="dimmed">
-              Pick a list to show it on the map · right-click the map to add a place
+      {sel.selected.size > 0 && (
+        <Paper withBorder p="xs">
+          <Group gap="xs">
+            <Text size="sm" fw={600}>
+              {formatCount(sel.selected.size)} selected
             </Text>
-          )}
-        </Group>
-        <Group>
-          <TextInput
-            placeholder="Search names and notes"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.currentTarget.value);
-              setPage(1);
-            }}
-            style={{ flex: 1 }}
-          />
-          <Select
-            data={sources}
-            value={source}
-            allowDeselect={false}
-            onChange={(v) => refilter(() => setSource(v ?? "all"))}
-            w={280}
-          />
-        </Group>
+            <MapMenu
+              label="Add to"
+              tags={maps.data?.customMaps ?? []}
+              onPick={(t) => setTags.mutate({ add: [t.id] })}
+            />
+            <MapMenu
+              label="Remove from"
+              tags={(maps.data?.customMaps ?? []).filter((t) => selectedTags.has(t.id))}
+              onPick={(t) => setTags.mutate({ remove: [t.id] })}
+            />
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() =>
+                styleRows(
+                  [...sel.selected],
+                  rows.find((r) => sel.selected.has(r.id)),
+                )
+              }>
+              Style…
+            </Button>
+            <Button
+              size="xs"
+              variant="subtle"
+              color="red"
+              loading={remove.isPending}
+              onClick={() =>
+                window.confirm(`Delete ${sel.selected.size} place${sel.selected.size === 1 ? "" : "s"}?`) &&
+                remove.mutate([...sel.selected])
+              }>
+              Delete
+            </Button>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => sel.setSelected(new Set())}>
+              Clear
+            </Button>
+          </Group>
+        </Paper>
+      )}
 
-        {selected.size > 0 && (
-          <Paper withBorder p="xs">
-            <Group gap="xs">
-              <Text size="sm" fw={600}>
-                {formatCount(selected.size)} selected
-              </Text>
-              <TagMenu
-                label="Add to list"
-                tags={lib.data?.tags ?? []}
-                onPick={(t) => setTags.mutate({ add: [t.id] })}
-              />
-              <TagMenu
-                label="Remove from list"
-                tags={(lib.data?.tags ?? []).filter((t) => selectedTags.has(t.id))}
-                onPick={(t) => setTags.mutate({ remove: [t.id] })}
-              />
-              <Button
-                size="xs"
-                variant="subtle"
-                color="red"
-                loading={removePlaces.isPending}
-                onClick={() =>
-                  window.confirm(`Delete ${selected.size} place${selected.size === 1 ? "" : "s"}?`) &&
-                  removePlaces.mutate([...selected])
-                }>
-                Delete
-              </Button>
-              <Button size="xs" variant="subtle" color="gray" onClick={() => setSelected(new Set())}>
-                Clear
-              </Button>
-            </Group>
-          </Paper>
-        )}
-
-        {places.error && <Alert color="red">{errorMessage(places.error)}</Alert>}
-        <Table striped highlightOnHover verticalSpacing="xs">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th w={36}>
-                <Checkbox
-                  aria-label="Select all on this page"
-                  checked={allOnPage}
-                  indeterminate={!allOnPage && rows.some((r) => selected.has(r.id))}
-                  onChange={() =>
-                    setSelected((cur) => {
-                      const next = new Set(cur);
-                      for (const r of rows)
-                        if (allOnPage) next.delete(r.id);
-                        else next.add(r.id);
-                      return next;
-                    })
-                  }
-                />
-              </Table.Th>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Lists</Table.Th>
-              <Table.Th>Saved</Table.Th>
-              <Table.Th w={72} />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {rows.map((p) => (
-              <Table.Tr key={p.id}>
+      {places.error && <Alert color="red">{errorMessage(places.error)}</Alert>}
+      <Table striped highlightOnHover verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w={36}>{sel.header}</Table.Th>
+            <Table.Th>Name</Table.Th>
+            <Table.Th>Custom maps</Table.Th>
+            <Table.Th>When</Table.Th>
+            <Table.Th w={72} />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((p) => (
+            <Fragment key={p.id}>
+              <Table.Tr>
                 <Table.Td>
                   <Checkbox
                     aria-label={`Select ${p.name}`}
-                    checked={selected.has(p.id)}
-                    onChange={() => toggle(p.id)}
+                    checked={sel.selected.has(p.id)}
+                    onChange={() => sel.toggle(p.id)}
                   />
                 </Table.Td>
-                <Table.Td maw={360}>
-                  <Text size="sm" fw={500} truncate>
-                    {p.name}
-                  </Text>
+                <Table.Td maw={340}>
+                  <Group gap={6} wrap="nowrap">
+                    <UnstyledButton onClick={() => setOpen(open === p.id ? null : p.id)} style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={500} truncate>
+                        {p.name}
+                      </Text>
+                    </UnstyledButton>
+                    {ownStyle(p.style)}
+                  </Group>
                   {p.notes && (
                     <Text size="xs" c="dimmed" truncate>
                       {p.notes}
@@ -256,110 +469,470 @@ export function PlacesPage() {
                   <Group gap={4}>
                     {p.tagIds.map((id) => {
                       const t = tagById.get(id);
-                      return t ? <ListChip key={id} tag={t} /> : null;
+                      return t ? <MapChip key={id} tag={t} /> : null;
                     })}
                   </Group>
                 </Table.Td>
                 <Table.Td>
-                  {/* When the source says it was saved / reviewed; where it came from is under Edit. */}
-                  <Text size="xs" c="dimmed" title={sourceLabel(p.source)}>
-                    {p.ts !== null ? formatDate(p.ts, tz) : "—"}
+                  <Text size="xs" c="dimmed">
+                    {placeWhen(p.source, p.ts, p.createdAt, tz) ?? "—"}
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    {sourceLabel(p.source)}
                   </Text>
                 </Table.Td>
                 <Table.Td>
                   <Group gap={2} wrap="nowrap">
-                    <Tooltip label="Show on map">
-                      <ActionIcon
-                        variant="subtle"
-                        onClick={() => navigate(`/map?place=${p.id}`)}
-                        aria-label="Show on map">
-                        <MapIcon />
-                      </ActionIcon>
-                    </Tooltip>
-                    <Menu position="bottom-end">
-                      <Menu.Target>
-                        <ActionIcon variant="subtle" color="gray" aria-label="Place actions">
-                          ⋯
-                        </ActionIcon>
-                      </Menu.Target>
-                      <Menu.Dropdown>
-                        <Menu.Item onClick={() => setEditing(p)}>Edit…</Menu.Item>
-                        <Menu.Divider />
-                        <Menu.Item
-                          color="red"
-                          onClick={() => window.confirm(`Delete “${p.name}”?`) && removePlaces.mutate([p.id])}>
-                          Delete
-                        </Menu.Item>
-                      </Menu.Dropdown>
-                    </Menu>
+                    <ShowOnMap to={`/map?place=${p.id}`} />
+                    <RowMenu>
+                      <Menu.Item onClick={() => setOpen(open === p.id ? null : p.id)}>
+                        {open === p.id ? "Hide details" : "Details"}
+                      </Menu.Item>
+                      <Menu.Item onClick={() => setEditing(p)}>Edit…</Menu.Item>
+                      <Menu.Item onClick={() => styleRows([p.id], p)}>Style…</Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item
+                        color="red"
+                        onClick={() => window.confirm(`Delete “${p.name}”?`) && remove.mutate([p.id])}>
+                        Delete
+                      </Menu.Item>
+                    </RowMenu>
                   </Group>
                 </Table.Td>
               </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-        {places.isLoading && <Loader size="sm" />}
-        {places.data && rows.length === 0 && (
-          <Text c="dimmed" size="sm">
-            No places match.
-          </Text>
-        )}
-        {places.data && places.data.total > PAGE && (
-          <Group justify="space-between">
-            <Text size="xs" c="dimmed">
-              {formatCount(places.data.total)} places
-            </Text>
-            <Pagination size="sm" total={Math.ceil(places.data.total / PAGE)} value={page} onChange={setPage} />
-          </Group>
-        )}
-      </Stack>
-
-      {editing && <PlaceModal place={editing} onClose={() => setEditing(null)} />}
-    </Group>
-  );
-}
-
-function TagMenu({ label, tags, onPick }: { label: string; tags: LibraryTag[]; onPick: (t: LibraryTag) => void }) {
-  return (
-    <Menu position="bottom-start">
-      <Menu.Target>
-        <Button size="xs" variant="light" disabled={tags.length === 0}>
-          {label} ▾
-        </Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <ScrollArea.Autosize mah={320}>
-          {tags.map((t) => (
-            <Menu.Item key={t.id} onClick={() => onPick(t)}>
-              {listLabel(t)}
-            </Menu.Item>
+              {open === p.id && (
+                <DetailRow cols={5}>
+                  <PlaceDetails id={p.id} source={p.source} ts={p.ts} createdAt={p.createdAt} defaultOpen />
+                </DetailRow>
+              )}
+            </Fragment>
           ))}
-        </ScrollArea.Autosize>
-      </Menu.Dropdown>
-    </Menu>
+        </Table.Tbody>
+      </Table>
+      {places.isLoading && <Loader size="sm" />}
+      {places.data && rows.length === 0 && (
+        <Text c="dimmed" size="sm">
+          No places here.
+        </Text>
+      )}
+      {places.data && <Pager total={places.data.total} page={page} onPage={setPage} noun="places" />}
+      {editing && <PlaceModal place={editing} onClose={() => setEditing(null)} />}
+    </Stack>
   );
 }
 
-// ---------- lists panel ----------
+// ---------- notes ----------
 
-function ListsPanel({
+function NotesTab({
+  filter,
+  map,
+  onStyle,
+}: {
+  filter: Filter;
+  map: CustomMap | null;
+  onStyle: (t: StyleTarget) => void;
+}) {
+  const tz = useUser().timezone;
+  const maps = useCustomMaps();
+  const invalidate = useInvalidatePlaces();
+  const [search, setSearch] = useState("");
+  const [q] = useDebouncedValue(search.trim(), 250);
+  const [page, setPage] = useState(1);
+  const [editing, setEditing] = useState<NoteRow | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const query: NoteListQuery = {
+    q: q || undefined,
+    tag: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
+    tagGroup: filter.kind === "group" ? filter.id : undefined,
+    offset: (page - 1) * PAGE,
+    limit: PAGE,
+  };
+  const notes = useQuery({
+    queryKey: ["note-list", query],
+    queryFn: () => api.notes.list(query),
+    placeholderData: keepPreviousData,
+  });
+  const rows = notes.data?.items ?? [];
+  const sel = useSelection(rows);
+  const tagById = useMemo(() => new Map((maps.data?.customMaps ?? []).map((t) => [t.id, t])), [maps.data]);
+  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
+
+  const setTags = useMutation({
+    mutationFn: (b: { add?: string[]; remove?: string[] }) => api.notes.setTags({ noteIds: [...sel.selected], ...b }),
+    onSuccess: async (r) => {
+      await invalidate();
+      notifications.show({ message: `${formatCount(r.updated)} note${r.updated === 1 ? "" : "s"} changed` });
+    },
+    onError: (err) => notifyError(err, "Couldn't change their custom maps"),
+  });
+  const remove = useMutation({
+    mutationFn: async (ids: string[]) => {
+      for (const id of ids) await api.notes.remove(id);
+    },
+    onSuccess: async () => {
+      sel.setSelected(new Set());
+      await invalidate();
+    },
+    onError: (err) => notifyError(err, "Couldn't delete"),
+  });
+  const styleRows = (ids: string[], first: NoteRow | undefined) =>
+    onStyle({
+      kind: "items",
+      title: ids.length === 1 ? `“${first?.title ?? "note"}”` : `${ids.length} notes`,
+      notes: ids,
+      style: first?.style ?? null,
+      map,
+    });
+
+  return (
+    <Stack gap="sm">
+      <TextInput
+        placeholder="Search titles and text"
+        value={search}
+        onChange={(e) => {
+          setSearch(e.currentTarget.value);
+          setPage(1);
+        }}
+      />
+      {sel.selected.size > 0 && (
+        <Paper withBorder p="xs">
+          <Group gap="xs">
+            <Text size="sm" fw={600}>
+              {formatCount(sel.selected.size)} selected
+            </Text>
+            <MapMenu
+              label="Add to"
+              tags={maps.data?.customMaps ?? []}
+              onPick={(t) => setTags.mutate({ add: [t.id] })}
+            />
+            <MapMenu
+              label="Remove from"
+              tags={(maps.data?.customMaps ?? []).filter((t) => selectedTags.has(t.id))}
+              onPick={(t) => setTags.mutate({ remove: [t.id] })}
+            />
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() =>
+                styleRows(
+                  [...sel.selected],
+                  rows.find((r) => sel.selected.has(r.id)),
+                )
+              }>
+              Style…
+            </Button>
+            <Button
+              size="xs"
+              variant="subtle"
+              color="red"
+              loading={remove.isPending}
+              onClick={() =>
+                window.confirm(`Delete ${sel.selected.size} note${sel.selected.size === 1 ? "" : "s"}?`) &&
+                remove.mutate([...sel.selected])
+              }>
+              Delete
+            </Button>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => sel.setSelected(new Set())}>
+              Clear
+            </Button>
+          </Group>
+        </Paper>
+      )}
+      {notes.error && <Alert color="red">{errorMessage(notes.error)}</Alert>}
+      <Table striped highlightOnHover verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w={36}>{sel.header}</Table.Th>
+            <Table.Th>Note</Table.Th>
+            <Table.Th>Custom maps</Table.Th>
+            <Table.Th>When</Table.Th>
+            <Table.Th w={72} />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((n) => (
+            <Fragment key={n.id}>
+              <Table.Tr>
+                <Table.Td>
+                  <Checkbox
+                    aria-label="Select note"
+                    checked={sel.selected.has(n.id)}
+                    onChange={() => sel.toggle(n.id)}
+                  />
+                </Table.Td>
+                <Table.Td maw={340}>
+                  <Group gap={6} wrap="nowrap">
+                    <UnstyledButton onClick={() => setOpen(open === n.id ? null : n.id)} style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={500} truncate>
+                        {n.title || "Note"}
+                      </Text>
+                    </UnstyledButton>
+                    {ownStyle(n.style)}
+                  </Group>
+                  {n.body && (
+                    <Text size="xs" c="dimmed" truncate>
+                      {n.body}
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td>
+                  <Group gap={4}>
+                    {n.tagIds.map((id) => {
+                      const t = tagById.get(id);
+                      return t ? <MapChip key={id} tag={t} /> : null;
+                    })}
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {formatDateTime(n.ts, tz)}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Group gap={2} wrap="nowrap">
+                    <ShowOnMap to={`/map?note=${n.id}`} />
+                    <RowMenu>
+                      <Menu.Item onClick={() => setOpen(open === n.id ? null : n.id)}>
+                        {open === n.id ? "Hide details" : "Details"}
+                      </Menu.Item>
+                      <Menu.Item onClick={() => setEditing(n)}>Edit…</Menu.Item>
+                      <Menu.Item onClick={() => styleRows([n.id], n)}>Style…</Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item
+                        color="red"
+                        onClick={() => window.confirm("Delete this note?") && remove.mutate([n.id])}>
+                        Delete
+                      </Menu.Item>
+                    </RowMenu>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+              {open === n.id && (
+                <DetailRow cols={5}>
+                  <Stack gap={4}>
+                    {n.body && (
+                      <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                        {n.body}
+                      </Text>
+                    )}
+                    <MetaRows
+                      rows={[
+                        ["when", formatDateTime(n.ts, tz)],
+                        ["where", `${n.lat.toFixed(5)}, ${n.lon.toFixed(5)}`],
+                        ["added", formatDateTime(n.createdAt, tz)],
+                        ["edited", formatDateTime(n.updatedAt, tz)],
+                      ]}
+                    />
+                  </Stack>
+                </DetailRow>
+              )}
+            </Fragment>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {notes.isLoading && <Loader size="sm" />}
+      {notes.data && rows.length === 0 && (
+        <Text c="dimmed" size="sm">
+          No notes here. Right-click the map to write one.
+        </Text>
+      )}
+      {notes.data && <Pager total={notes.data.total} page={page} onPage={setPage} noun="notes" />}
+      {editing && <NoteModal note={editing} onClose={() => setEditing(null)} />}
+    </Stack>
+  );
+}
+
+// ---------- lines & areas ----------
+
+function measure(f: FeatureRow): string {
+  if (f.kind === "area" && f.areaM2 !== null)
+    return f.areaM2 >= 1_000_000
+      ? `${(f.areaM2 / 1_000_000).toFixed(2)} km²`
+      : `${formatCount(Math.round(f.areaM2))} m²`;
+  if (f.lengthM !== null) return formatDistance(f.lengthM);
+  return "—";
+}
+
+function LinesTab({ map, onStyle }: { map: CustomMap; onStyle: (t: StyleTarget) => void }) {
+  const tz = useUser().timezone;
+  const maps = useCustomMaps();
+  const invalidate = useInvalidatePlaces();
+  const [page, setPage] = useState(1);
+  const [open, setOpen] = useState<string | null>(null);
+  const query = { tag: map.id, offset: (page - 1) * PAGE, limit: PAGE };
+  const features = useQuery({
+    queryKey: ["feature-list", query],
+    queryFn: () => api.features.list(query),
+    placeholderData: keepPreviousData,
+  });
+  const rows = features.data?.items ?? [];
+  const sel = useSelection(rows);
+  const others = (maps.data?.customMaps ?? []).filter((t) => t.id !== map.id);
+  const move = useMutation({
+    mutationFn: async ({ ids, to }: { ids: string[]; to: string }) => {
+      for (const id of ids) await api.features.update(id, { tagId: to });
+    },
+    onSuccess: async () => {
+      sel.setSelected(new Set());
+      await invalidate();
+    },
+    onError: (err) => notifyError(err, "Couldn't move"),
+  });
+  const remove = useMutation({
+    mutationFn: async (ids: string[]) => {
+      for (const id of ids) await api.features.remove(id);
+    },
+    onSuccess: async () => {
+      sel.setSelected(new Set());
+      await invalidate();
+    },
+    onError: (err) => notifyError(err, "Couldn't delete"),
+  });
+  const styleRows = (ids: string[], first: FeatureRow | undefined) =>
+    onStyle({
+      kind: "items",
+      title: ids.length === 1 ? `“${first?.name ?? "line or area"}”` : `${ids.length} lines and areas`,
+      features: ids,
+      style: first?.style ?? null,
+      map,
+    });
+
+  return (
+    <Stack gap="sm">
+      {sel.selected.size > 0 && (
+        <Paper withBorder p="xs">
+          <Group gap="xs">
+            <Text size="sm" fw={600}>
+              {formatCount(sel.selected.size)} selected
+            </Text>
+            <MapMenu label="Move to" tags={others} onPick={(t) => move.mutate({ ids: [...sel.selected], to: t.id })} />
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() =>
+                styleRows(
+                  [...sel.selected],
+                  rows.find((r) => sel.selected.has(r.id)),
+                )
+              }>
+              Style…
+            </Button>
+            <Button
+              size="xs"
+              variant="subtle"
+              color="red"
+              loading={remove.isPending}
+              onClick={() => window.confirm(`Delete ${sel.selected.size}?`) && remove.mutate([...sel.selected])}>
+              Delete
+            </Button>
+            <Button size="xs" variant="subtle" color="gray" onClick={() => sel.setSelected(new Set())}>
+              Clear
+            </Button>
+          </Group>
+        </Paper>
+      )}
+      {features.error && <Alert color="red">{errorMessage(features.error)}</Alert>}
+      <Table striped highlightOnHover verticalSpacing="xs">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w={36}>{sel.header}</Table.Th>
+            <Table.Th>Name</Table.Th>
+            <Table.Th>Kind</Table.Th>
+            <Table.Th>Size</Table.Th>
+            <Table.Th>Added</Table.Th>
+            <Table.Th w={72} />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {rows.map((f) => (
+            <Fragment key={f.id}>
+              <Table.Tr>
+                <Table.Td>
+                  <Checkbox aria-label="Select" checked={sel.selected.has(f.id)} onChange={() => sel.toggle(f.id)} />
+                </Table.Td>
+                <Table.Td maw={340}>
+                  <Group gap={6} wrap="nowrap">
+                    <UnstyledButton onClick={() => setOpen(open === f.id ? null : f.id)} style={{ minWidth: 0 }}>
+                      <Text size="sm" fw={500} truncate>
+                        {f.name ?? (f.kind === "area" ? "Area" : "Line")}
+                      </Text>
+                    </UnstyledButton>
+                    {ownStyle(f.style)}
+                  </Group>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {f.kind === "area" ? "Area" : f.kind === "line" ? "Line" : "Points"} · {f.geometryType}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs">{measure(f)}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size="xs" c="dimmed">
+                    {formatDateTime(f.createdAt, tz)}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Group gap={2} wrap="nowrap">
+                    <ShowOnMap to={`/map?maps=${map.id}`} />
+                    <RowMenu>
+                      <Menu.Item onClick={() => setOpen(open === f.id ? null : f.id)}>
+                        {open === f.id ? "Hide details" : "Details"}
+                      </Menu.Item>
+                      <Menu.Item onClick={() => styleRows([f.id], f)}>Style…</Menu.Item>
+                      <Menu.Divider />
+                      <Menu.Item color="red" onClick={() => window.confirm("Delete it?") && remove.mutate([f.id])}>
+                        Delete
+                      </Menu.Item>
+                    </RowMenu>
+                  </Group>
+                </Table.Td>
+              </Table.Tr>
+              {open === f.id && (
+                <DetailRow cols={6}>
+                  <MetaRows rows={flatten(f.properties)} />
+                </DetailRow>
+              )}
+            </Fragment>
+          ))}
+        </Table.Tbody>
+      </Table>
+      {features.isLoading && <Loader size="sm" />}
+      {features.data && rows.length === 0 && (
+        <Text c="dimmed" size="sm">
+          No lines or areas in this custom map.
+        </Text>
+      )}
+      {features.data && <Pager total={features.data.total} page={page} onPage={setPage} noun="lines and areas" />}
+    </Stack>
+  );
+}
+
+// ---------- folders panel ----------
+
+function FoldersPanel({
   filter,
   onFilter,
-  onDeleted,
+  onEdit,
+  onStyle,
+  onMerge,
+  onDelete,
 }: {
   filter: Filter;
   onFilter: (f: Filter) => void;
-  onDeleted: (id: string) => void;
+  onEdit: (t: CustomMap) => void;
+  onStyle: (t: CustomMap) => void;
+  onMerge: (t: CustomMap) => void;
+  onDelete: (d: { tag?: CustomMap; group?: Folder }) => void;
 }) {
-  const lib = useLibrary();
+  const maps = useCustomMaps();
   const navigate = useNavigate();
-  const [listModal, setListModal] = useState<{ tag?: LibraryTag; groupId?: string | null } | null>(null);
-  const [groupModal, setGroupModal] = useState<{ group?: LibraryTagGroup } | null>(null);
-  const [merging, setMerging] = useState<LibraryTag | null>(null);
-  const [deleting, setDeleting] = useState<{ tag?: LibraryTag; group?: LibraryTagGroup } | null>(null);
-  const tags = lib.data?.tags ?? [];
-  const groups = lib.data?.tagGroups ?? [];
-  const ungrouped = tags.filter((t) => !t.groupId);
+  const [newMap, setNewMap] = useState<{ groupId?: string | null } | null>(null);
+  const [folderModal, setFolderModal] = useState<{ group?: Folder } | null>(null);
+  const tags = maps.data?.customMaps ?? [];
+  const folders = maps.data?.folders ?? [];
+  const loose = tags.filter((t) => !t.groupId);
   const active = (f: Filter) => f.kind === filter.kind && ("id" in f ? "id" in filter && f.id === filter.id : true);
 
   const row = (f: Filter, name: ReactNode, count: number | null, menu?: ReactNode, indent = false) => (
@@ -389,13 +962,13 @@ function ListsPanel({
     </Group>
   );
 
-  const tagMenu = (t: LibraryTag) => (
+  const tagMenu = (t: CustomMap) => (
     <Group gap={0} wrap="nowrap">
       <Tooltip label="Show on map">
         <ActionIcon
           size="sm"
           variant="subtle"
-          onClick={() => navigate(`/map?lists=${t.id}`)}
+          onClick={() => navigate(`/map?maps=${t.id}`)}
           aria-label={`Show ${t.name} on map`}>
           <MapIcon />
         </ActionIcon>
@@ -407,12 +980,15 @@ function ListsPanel({
           </ActionIcon>
         </Menu.Target>
         <Menu.Dropdown>
-          <Menu.Item onClick={() => navigate(`/map?lists=${t.id}`)}>Show on map</Menu.Item>
-          <Menu.Item onClick={() => setListModal({ tag: t })}>Edit…</Menu.Item>
-          <Menu.Item onClick={() => setMerging(t)}>Merge into…</Menu.Item>
+          <Menu.Item onClick={() => navigate(`/map?maps=${t.id}`)}>Show on map</Menu.Item>
+          <Menu.Item onClick={() => onEdit(t)}>Edit…</Menu.Item>
+          <Menu.Item onClick={() => onStyle(t)}>Style…</Menu.Item>
+          <Menu.Item disabled={t.system !== null} onClick={() => onMerge(t)}>
+            Merge into…
+          </Menu.Item>
           <Menu.Divider />
-          <Menu.Item color="red" onClick={() => setDeleting({ tag: t })}>
-            Delete list
+          <Menu.Item color="red" disabled={t.system !== null} onClick={() => onDelete({ tag: t })}>
+            Delete custom map
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
@@ -424,27 +1000,27 @@ function ListsPanel({
       <Stack gap={2}>
         <Group justify="space-between" mb={4}>
           <Text size="xs" fw={700} c="dimmed" tt="uppercase">
-            Lists
+            Custom maps
           </Text>
           <Group gap={4}>
-            <Button size="compact-xs" variant="subtle" onClick={() => setGroupModal({})}>
-              + Group
+            <Button size="compact-xs" variant="subtle" onClick={() => setFolderModal({})}>
+              + Folder
             </Button>
-            <Button size="compact-xs" variant="light" onClick={() => setListModal({})}>
-              + List
+            <Button size="compact-xs" variant="light" onClick={() => setNewMap({})}>
+              + Custom map
             </Button>
           </Group>
         </Group>
-        {row({ kind: "all" }, "All places", null)}
-        {row({ kind: "none" }, "In no list", null)}
-        {lib.isLoading && <Loader size="xs" m="xs" />}
-        {ungrouped.map((t) => row({ kind: "tag", id: t.id }, <ListName tag={t} />, t.placeCount, tagMenu(t)))}
-        {groups.map((g) => (
+        {row({ kind: "all" }, "All places & notes", null)}
+        {row({ kind: "none" }, "In no custom map", null)}
+        {maps.isLoading && <Loader size="xs" m="xs" />}
+        {loose.map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t)))}
+        {folders.map((g) => (
           <Stack key={g.id} gap={2} mt={6}>
             {row(
               { kind: "group", id: g.id },
               <b>{g.name}</b>,
-              g.placeCount,
+              g.mapCount,
               <Menu position="bottom-end">
                 <Menu.Target>
                   <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`${g.name} actions`}>
@@ -456,41 +1032,45 @@ function ListsPanel({
                     disabled={!tags.some((t) => t.groupId === g.id)}
                     onClick={() =>
                       navigate(
-                        `/map?lists=${tags
+                        `/map?maps=${tags
                           .filter((t) => t.groupId === g.id)
                           .map((t) => t.id)
                           .join(",")}`,
                       )
                     }>
-                    Show on map
+                    Show all on map
                   </Menu.Item>
-                  <Menu.Item onClick={() => setListModal({ groupId: g.id })}>New list in {g.name}…</Menu.Item>
-                  <Menu.Item onClick={() => setGroupModal({ group: g })}>Rename…</Menu.Item>
+                  <Menu.Item onClick={() => setNewMap({ groupId: g.id })}>New custom map in {g.name}…</Menu.Item>
+                  <Menu.Item onClick={() => setFolderModal({ group: g })}>Rename…</Menu.Item>
                   <Menu.Divider />
-                  <Menu.Item color="red" onClick={() => setDeleting({ group: g })}>
-                    Delete group
+                  <Menu.Item color="red" onClick={() => onDelete({ group: g })}>
+                    Delete folder
                   </Menu.Item>
                 </Menu.Dropdown>
               </Menu>,
             )}
             {tags
               .filter((t) => t.groupId === g.id)
-              .map((t) => row({ kind: "tag", id: t.id }, <ListName tag={t} />, t.placeCount, tagMenu(t), true))}
+              .map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t), true))}
           </Stack>
         ))}
       </Stack>
 
-      {listModal && (
-        <ListModal tag={listModal.tag} defaultGroupId={listModal.groupId} onClose={() => setListModal(null)} />
+      {newMap && (
+        <CustomMapModal
+          defaultGroupId={newMap.groupId}
+          onClose={(created) => {
+            setNewMap(null);
+            if (created) onFilter({ kind: "tag", id: created.id });
+          }}
+        />
       )}
-      {groupModal && <GroupModal group={groupModal.group} onClose={() => setGroupModal(null)} />}
-      {merging && <MergeModal tag={merging} tags={tags} onClose={() => setMerging(null)} onMerged={onDeleted} />}
-      {deleting && <DeleteListModal {...deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
+      {folderModal && <FolderModal group={folderModal.group} onClose={() => setFolderModal(null)} />}
     </Paper>
   );
 }
 
-function ListName({ tag }: { tag: LibraryTag }) {
+function MapName({ tag }: { tag: CustomMap }) {
   return (
     <>
       <span style={{ color: tag.color ?? undefined }}>●</span> {tag.name}
@@ -498,7 +1078,7 @@ function ListName({ tag }: { tag: LibraryTag }) {
   );
 }
 
-function GroupModal({ group, onClose }: { group?: LibraryTagGroup; onClose: () => void }) {
+function FolderModal({ group, onClose }: { group?: Folder; onClose: () => void }) {
   const invalidate = useInvalidatePlaces();
   const [name, setName] = useState(group?.name ?? "");
   const save = useMutation({
@@ -510,7 +1090,7 @@ function GroupModal({ group, onClose }: { group?: LibraryTagGroup; onClose: () =
     },
   });
   return (
-    <Modal opened onClose={onClose} title={group ? "Rename group" : "New group"}>
+    <Modal opened onClose={onClose} title={group ? "Rename folder" : "New folder"}>
       <Stack>
         {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
@@ -533,8 +1113,8 @@ function MergeModal({
   onClose,
   onMerged,
 }: {
-  tag: LibraryTag;
-  tags: LibraryTag[];
+  tag: CustomMap;
+  tags: CustomMap[];
   onClose: () => void;
   onMerged: (id: string) => void;
 }) {
@@ -554,13 +1134,12 @@ function MergeModal({
       <Stack>
         {merge.error && <Alert color="red">{errorMessage(merge.error)}</Alert>}
         <Text size="sm">
-          Its {formatCount(tag.placeCount)} places move to the list you pick, maps showing it show that list instead,
-          and “{tag.name}” is deleted.
+          Everything in it ({contentsOf(tag)}) moves to the custom map you pick, and “{tag.name}” is deleted.
         </Text>
         <Select
           label="Into"
           searchable
-          data={tags.filter((t) => t.id !== tag.id).map((t) => ({ value: t.id, label: listLabel(t) }))}
+          data={tags.filter((t) => t.id !== tag.id).map((t) => ({ value: t.id, label: mapLabel(t) }))}
           value={into}
           onChange={setInto}
         />
@@ -577,14 +1156,14 @@ function MergeModal({
   );
 }
 
-function DeleteListModal({
+function DeleteModal({
   tag,
   group,
   onClose,
   onDeleted,
 }: {
-  tag?: LibraryTag;
-  group?: LibraryTagGroup;
+  tag?: CustomMap;
+  group?: Folder;
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
@@ -598,14 +1177,15 @@ function DeleteListModal({
     },
   });
   const name = tag?.name ?? group?.name;
+  const lines = tag ? tag.lineCount + tag.areaCount : 0;
   return (
     <Modal opened onClose={onClose} title={`Delete “${name}”?`}>
       <Stack>
         {remove.error && <Alert color="red">{errorMessage(remove.error)}</Alert>}
         <Text size="sm">
           {tag
-            ? `The list goes; its ${formatCount(tag.placeCount)} places stay (in their other lists, or in none). Maps stop showing it.`
-            : "The group goes; its lists stay, without a group."}
+            ? `The custom map goes${lines ? `, with its ${formatCount(lines)} lines and areas` : ""}. Its places and notes stay (in their other custom maps, or in none).`
+            : "The folder goes; its custom maps stay, outside any folder."}
         </Text>
         <Group justify="flex-end">
           <Button variant="default" onClick={onClose}>

@@ -1,10 +1,14 @@
-// Actions in a place's map popup: its lists (✕ to take it out), "Add to list", edit and delete.
+// Actions in the map popup of a custom map's place, note, line or area: the custom maps it's in (✕ to
+// take it out), "Add to" or "Move to", its own style, edit and delete, and when it's from.
 import { Button, Group, Menu, ScrollArea, Stack, Text } from "@mantine/core";
-import type { PlaceRow } from "@outside/shared";
+import type { CustomMap, ItemStyle, NoteRow, PlaceRow } from "@outside/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, notifyError } from "../api";
-import { ListChip, listLabel, PlaceModal, useInvalidatePlaces, useLibrary } from "./common";
+import { useUser } from "../auth";
+import { formatDateTime } from "../format";
+import { StyleModal } from "../map/StyleModal";
+import { MapChip, mapLabel, NoteModal, PlaceModal, useCustomMaps, useInvalidatePlaces } from "./common";
 import { PlaceDetails } from "./PlaceDetails";
 
 /** MapLibre hands array properties back as JSON strings. */
@@ -20,7 +24,48 @@ function idsOf(v: unknown): string[] {
   return [];
 }
 
-export function PlaceActions({
+/** An item's own style, from the properties the map draws with. */
+export function styleOf(props: Record<string, unknown>): ItemStyle | null {
+  const s: ItemStyle = {};
+  if (typeof props.styleColor === "string") s.color = props.styleColor;
+  if (typeof props.styleIcon === "string") s.icon = props.styleIcon as ItemStyle["icon"];
+  if (typeof props.styleSize === "number") s.size = props.styleSize;
+  if (typeof props.styleOpacity === "number") s.opacity = props.styleOpacity;
+  if (typeof props.styleWidth === "number") s.width = props.styleWidth;
+  return Object.keys(s).length ? s : null;
+}
+
+const num = (v: unknown) => (typeof v === "number" ? v : null);
+const strOrNull = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+
+/** Menu of custom maps to pick one from. */
+function MapMenu({ label, maps, onPick }: { label: string; maps: CustomMap[]; onPick: (m: CustomMap) => void }) {
+  return (
+    <Menu position="bottom-start" withinPortal>
+      <Menu.Target>
+        <Button size="compact-xs" variant="light">
+          {label} ▾
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <ScrollArea.Autosize mah={260}>
+          {maps.length === 0 && (
+            <Text size="xs" c="dimmed" p="xs">
+              No other custom maps
+            </Text>
+          )}
+          {maps.map((t) => (
+            <Menu.Item key={t.id} onClick={() => onPick(t)}>
+              {mapLabel(t)}
+            </Menu.Item>
+          ))}
+        </ScrollArea.Autosize>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+export function ItemActions({
   props,
   lon,
   lat,
@@ -29,46 +74,77 @@ export function PlaceActions({
   props: Record<string, unknown>;
   lon: number;
   lat: number;
-  /** Called when the place was deleted (close the popup). */
+  /** Called when the item was deleted or moved away (close the popup). */
   onDone: () => void;
 }) {
+  const tz = useUser().timezone;
   const id = String(props.id);
-  const lib = useLibrary();
+  const kind = props.kind as "place" | "note" | "feature";
+  const maps = useCustomMaps();
   const invalidate = useInvalidatePlaces();
   // Updated here straight away; the map's data catches up when it refetches.
-  const [tagIds, setTagIds] = useState(() => idsOf(props.tagIds));
+  const [tagIds, setTagIds] = useState(() => (kind === "feature" ? [String(props.tagId)] : idsOf(props.tagIds)));
   const [editing, setEditing] = useState(false);
-  const tags = lib.data?.tags ?? [];
-  const mine = tags.filter((t) => tagIds.includes(t.id));
-  const others = tags.filter((t) => !tagIds.includes(t.id));
+  const [styling, setStyling] = useState(false);
+  const all = maps.data?.customMaps ?? [];
+  const mine = all.filter((t) => tagIds.includes(t.id));
+  const others = all.filter((t) => !tagIds.includes(t.id));
 
   const setTags = useMutation({
-    mutationFn: (b: { add?: string[]; remove?: string[] }) => api.managePlaces.setTags({ placeIds: [id], ...b }),
+    mutationFn: (b: { add?: string[]; remove?: string[] }) =>
+      kind === "note" ? api.notes.setTags({ noteIds: [id], ...b }) : api.managePlaces.setTags({ placeIds: [id], ...b }),
     onMutate: (b) => setTagIds((cur) => [...cur.filter((t) => !b.remove?.includes(t)), ...(b.add ?? [])]),
     onSuccess: () => void invalidate(),
     onError: (err) => {
       setTagIds(idsOf(props.tagIds));
-      notifyError(err, "Couldn't change the place's lists");
+      notifyError(err, "Couldn't change its custom maps");
     },
   });
-  const remove = useMutation({
-    mutationFn: () => api.managePlaces.remove(id),
+  const move = useMutation({
+    mutationFn: (to: string) => api.features.update(id, { tagId: to }),
     onSuccess: async () => {
       await invalidate();
       onDone();
     },
-    onError: (err) => notifyError(err, "Couldn't delete the place"),
+    onError: (err) => notifyError(err, "Couldn't move it"),
+  });
+  const remove = useMutation({
+    mutationFn: () =>
+      kind === "place" ? api.managePlaces.remove(id) : kind === "note" ? api.notes.remove(id) : api.features.remove(id),
+    onSuccess: async () => {
+      await invalidate();
+      onDone();
+    },
+    onError: (err) => notifyError(err, "Couldn't delete it"),
   });
 
-  const asRow: PlaceRow = {
+  const name = String(props.name ?? (kind === "note" ? "Note" : kind === "place" ? "Place" : "Line or area"));
+  const createdAt = num(props.createdAt);
+  const style = styleOf(props);
+  const placeRow: PlaceRow = {
     id,
-    name: String(props.name ?? ""),
-    notes: typeof props.description === "string" ? props.description : null,
+    name,
+    notes: strOrNull(props.description),
     lat,
     lon,
     source: String(props.source ?? "manual"),
     tagIds,
-    ts: typeof props.savedTs === "number" ? props.savedTs : null,
+    ts: num(props.ts),
+    style,
+    createdAt: createdAt ?? 0,
+    updatedAt: 0,
+  };
+  const noteRow: NoteRow = {
+    id,
+    title: strOrNull(props.title),
+    body: strOrNull(props.description),
+    ts: num(props.ts) ?? Date.now(),
+    lat,
+    lon,
+    placeId: null,
+    tagIds,
+    style,
+    createdAt: createdAt ?? 0,
     updatedAt: 0,
   };
 
@@ -76,47 +152,60 @@ export function PlaceActions({
     <Stack gap={6} mt={6}>
       {mine.length > 0 && (
         <Group gap={4}>
-          {mine.map((t) => (
-            <ListChip key={t.id} tag={t} onRemove={() => setTags.mutate({ remove: [t.id] })} />
-          ))}
+          {mine.map((t) =>
+            kind === "feature" ? (
+              <MapChip key={t.id} tag={t} />
+            ) : (
+              <MapChip key={t.id} tag={t} onRemove={() => setTags.mutate({ remove: [t.id] })} />
+            ),
+          )}
         </Group>
       )}
       <Group gap={4}>
-        <Menu position="bottom-start" withinPortal>
-          <Menu.Target>
-            <Button size="compact-xs" variant="light">
-              Add to list ▾
-            </Button>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <ScrollArea.Autosize mah={260}>
-              {others.length === 0 && (
-                <Text size="xs" c="dimmed" p="xs">
-                  No other lists
-                </Text>
-              )}
-              {others.map((t) => (
-                <Menu.Item key={t.id} onClick={() => setTags.mutate({ add: [t.id] })}>
-                  {listLabel(t)}
-                </Menu.Item>
-              ))}
-            </ScrollArea.Autosize>
-          </Menu.Dropdown>
-        </Menu>
-        <Button size="compact-xs" variant="subtle" onClick={() => setEditing(true)}>
-          Edit
+        {kind === "feature" ? (
+          <MapMenu label="Move to" maps={others} onPick={(t) => move.mutate(t.id)} />
+        ) : (
+          <MapMenu label="Add to" maps={others} onPick={(t) => setTags.mutate({ add: [t.id] })} />
+        )}
+        <Button size="compact-xs" variant="subtle" onClick={() => setStyling(true)}>
+          Style…
         </Button>
+        {kind !== "feature" && (
+          <Button size="compact-xs" variant="subtle" onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+        )}
         <Button
           size="compact-xs"
           variant="subtle"
           color="red"
           loading={remove.isPending}
-          onClick={() => window.confirm(`Delete “${asRow.name}”?`) && remove.mutate()}>
+          onClick={() => window.confirm(`Delete “${name}”?`) && remove.mutate()}>
           Delete
         </Button>
       </Group>
-      <PlaceDetails id={id} source={asRow.source} ts={asRow.ts} />
-      {editing && <PlaceModal place={asRow} onClose={() => setEditing(false)} />}
+      {kind === "place" && (
+        <PlaceDetails id={id} source={placeRow.source} ts={placeRow.ts} createdAt={createdAt} defaultOpen />
+      )}
+      {kind !== "place" && createdAt !== null && (
+        <Text size="xs" c="dimmed">
+          Added {formatDateTime(createdAt, tz)}
+        </Text>
+      )}
+      {editing && kind === "place" && <PlaceModal place={placeRow} onClose={() => setEditing(false)} />}
+      {editing && kind === "note" && <NoteModal note={noteRow} onClose={() => setEditing(false)} />}
+      {styling && (
+        <StyleModal
+          target={{
+            kind: "items",
+            title: `“${name}”`,
+            ...(kind === "place" ? { places: [id] } : kind === "note" ? { notes: [id] } : { features: [id] }),
+            style,
+            map: mine[0] ?? null,
+          }}
+          onClose={() => setStyling(false)}
+        />
+      )}
     </Stack>
   );
 }

@@ -1,103 +1,49 @@
-// Places & lists management for the web (docs/16-maps-and-library.md#places--lists). A list is a tag,
-// a group of lists is a tag group. Phones edit the same rows through /sync, so every write here sets
-// updated_at = now() and a new seq: phones pull it, and the last write wins (docs/adr/0012-offline-sync-lww.md).
-// The map's GeoJSON (GET /places) stays in the library module.
-import {
-  type LibraryTag,
-  type LibraryTagGroup,
-  MARKER_ICONS,
-  type MarkerIcon,
-  type PlaceDetail,
-  type PlaceListResponse,
-  type PlaceRow,
-} from "@outside/shared";
+// Places in custom maps, for the web (docs/adr/0018-tracks-and-custom-maps.md). A place is a custom map's
+// point; it can be in several custom maps (tag_ids). Phones edit the same rows through /sync, so every
+// write here sets updated_at = now() and a new seq: phones pull it, and the last write wins
+// (docs/adr/0012-offline-sync-lww.md). Custom maps themselves: ./customMaps.ts.
+import type { ItemStyle, PlaceDetail, PlaceListResponse, PlaceRow } from "@outside/shared";
 import { type Request, Router } from "express";
-import type { PoolClient } from "pg";
 import type { AppContext } from "../../context";
 import { requireUser, userOf } from "../../http/auth";
-import {
-  type Body,
-  bodyOf,
-  COLOR_RE,
-  idParam,
-  optEnum,
-  optNullableStr,
-  optStr,
-  queryInt,
-  queryStr,
-  str,
-  uuidField,
-} from "../../lib/body";
-import { badRequest, conflict, notFound } from "../../lib/errors";
+import { bodyOf, idParam, optNullableStr, optStr, queryInt, queryStr, str } from "../../lib/body";
+import { badRequest, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
+import {
+  checkTags,
+  coord,
+  idList,
+  like,
+  LIVE_TAG_IDS,
+  MAX_BULK,
+  myPlacesTagId,
+  parseStyle,
+  setTags,
+  TOUCH,
+} from "./common";
 
-/** Every write: a new edit time and sync cursor, so phones pull the change. */
-const TOUCH = "updated_at = now(), seq = nextval('sync_seq')";
 /** Imported visited places: thousands of them, so the list only shows them when asked. */
 const VISITED = "google-visit";
-const MAX_BULK = 5000;
 
-const PLACE_COLS = `p.id, p.name, p.notes, p.source, p.updated_at AS "updatedAt", p.source_ts AS ts,
+const PLACE_COLS = `p.id, p.name, p.notes, p.source, p.style, p.source_ts AS ts,
+  p.created_at AS "createdAt", p.updated_at AS "updatedAt",
   ST_Y(ST_PointOnSurface(p.geom)) AS lat, ST_X(ST_PointOnSurface(p.geom)) AS lon,
-  ARRAY(SELECT t.id FROM tags t WHERE t.id = ANY(p.tag_ids) AND t.deleted_at IS NULL) AS "tagIds"`;
+  ${LIVE_TAG_IDS("p.tag_ids")} AS "tagIds"`;
 
-type PlaceDbRow = Omit<PlaceRow, "updatedAt" | "ts"> & { updatedAt: Date; ts: Date | null };
-const toPlace = (r: PlaceDbRow): PlaceRow => ({ ...r, ts: r.ts?.getTime() ?? null, updatedAt: r.updatedAt.getTime() });
-
-const TAG_SELECT = `SELECT t.id, t.name, t.color, t.icon, t.group_id AS "groupId", g.name AS "groupName",
-    (SELECT count(*)::int FROM places p WHERE p.owner_id = t.owner_id AND p.deleted_at IS NULL
-        AND p.tag_ids @> ARRAY[t.id]) AS "placeCount"
-  FROM tags t LEFT JOIN tag_groups g ON g.id = t.group_id`;
-
-const GROUP_SELECT = `SELECT g.id, g.name, g.color,
-    (SELECT count(*)::int FROM places p WHERE p.owner_id = g.owner_id AND p.deleted_at IS NULL
-        AND p.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = g.id AND deleted_at IS NULL)) AS "placeCount"
-  FROM tag_groups g`;
-
-// ---------- small body helpers ----------
-
-function coord(b: Body, key: "lat" | "lon"): number {
-  const v = b[key];
-  const max = key === "lat" ? 90 : 180;
-  if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > max) throw badRequest(`${key} must be a number`);
-  return v;
-}
-
-function idList(b: Body, key: string, max: number): string[] | undefined {
-  const v = b[key];
-  if (v === undefined) return undefined;
-  if (!Array.isArray(v) || v.length > max || !v.every(isUuid)) throw badRequest(`${key} must be a list of ids`);
-  return [...new Set(v as string[])];
-}
-
-const optColor = (b: Body) => optNullableStr(b, "color", { pattern: COLOR_RE });
-
-function optIcon(b: Body): MarkerIcon | null | undefined {
-  return b.icon === null ? null : optEnum(b, "icon", MARKER_ICONS);
-}
-
-/** `%term%` for ILIKE, with the user's own % and _ taken literally. */
-const like = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
-async function inTx<T>(ctx: AppContext, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await ctx.pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
-}
+type PlaceDbRow = Omit<PlaceRow, "updatedAt" | "createdAt" | "ts"> & {
+  updatedAt: Date;
+  createdAt: Date;
+  ts: Date | null;
+};
+const toPlace = (r: PlaceDbRow): PlaceRow => ({
+  ...r,
+  ts: r.ts?.getTime() ?? null,
+  createdAt: r.createdAt.getTime(),
+  updatedAt: r.updatedAt.getTime(),
+});
 
 export function placesRoutes(ctx: AppContext): Router {
   const r = Router();
-
-  // ---------- lookups ----------
 
   async function getPlace(ownerId: string, id: string): Promise<PlaceRow> {
     const { rows } = await ctx.pool.query<PlaceDbRow>(
@@ -108,51 +54,7 @@ export function placesRoutes(ctx: AppContext): Router {
     return toPlace(rows[0]);
   }
 
-  async function getTag(ownerId: string, id: string): Promise<LibraryTag> {
-    const { rows } = await ctx.pool.query<LibraryTag>(
-      `${TAG_SELECT} WHERE t.id = $1 AND t.owner_id = $2 AND t.deleted_at IS NULL`,
-      [id, ownerId],
-    );
-    if (!rows[0]) throw notFound("List");
-    return rows[0];
-  }
-
-  async function getGroup(ownerId: string, id: string): Promise<LibraryTagGroup> {
-    const { rows } = await ctx.pool.query<LibraryTagGroup>(
-      `${GROUP_SELECT} WHERE g.id = $1 AND g.owner_id = $2 AND g.deleted_at IS NULL`,
-      [id, ownerId],
-    );
-    if (!rows[0]) throw notFound("List group");
-    return rows[0];
-  }
-
-  /** Every id must be one of the owner's live lists. */
-  async function checkTags(ownerId: string, ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    const { rows } = await ctx.pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM tags WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
-      [ownerId, ids],
-    );
-    if (rows[0]!.n !== ids.length) throw badRequest("Unknown list");
-  }
-
-  async function checkGroup(ownerId: string, id: string | null | undefined): Promise<void> {
-    if (id) await getGroup(ownerId, id);
-  }
-
-  /** Two lists with one name in one group only confuse; names compare without case. */
-  async function checkTagName(ownerId: string, name: string, groupId: string | null, except?: string) {
-    const { rows } = await ctx.pool.query(
-      `SELECT 1 FROM tags WHERE owner_id = $1 AND deleted_at IS NULL AND lower(name) = lower($2)
-          AND group_id IS NOT DISTINCT FROM $3 AND id IS DISTINCT FROM $4 LIMIT 1`,
-      [ownerId, name, groupId, except ?? null],
-    );
-    if (rows.length) throw conflict(`There's already a list called “${name}” there`);
-  }
-
-  // ---------- places ----------
-
-  /** The Places page: search and filters, paged. Visited places only when `source` asks for them. */
+  /** The custom maps page: search and filters, paged. Visited places only when `source` asks for them. */
   r.get("/places/list", requireUser, async (req: Request, res) => {
     const user = userOf(req);
     const where = ["p.owner_id = $1", "p.deleted_at IS NULL"];
@@ -169,11 +71,11 @@ export function placesRoutes(ctx: AppContext): Router {
     if (tag === "none")
       where.push("NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(p.tag_ids) AND t.deleted_at IS NULL)");
     else if (tag) {
-      if (!isUuid(tag)) throw badRequest("Invalid list");
+      if (!isUuid(tag)) throw badRequest("Invalid custom map");
       add("p.tag_ids @> ARRAY[?::uuid]", tag);
     }
     if (group) {
-      if (!isUuid(group)) throw badRequest("Invalid list group");
+      if (!isUuid(group)) throw badRequest("Invalid folder");
       add("p.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = ?::uuid AND deleted_at IS NULL)", group);
     }
     if (source) add("p.source = ?", source);
@@ -198,27 +100,19 @@ export function placesRoutes(ctx: AppContext): Router {
     const user = userOf(req);
     const id = idParam(req, "id", "Place");
     const { rows } = await ctx.pool.query<
-      PlaceDbRow & {
-        details: Record<string, unknown> | null;
-        externalIds: Record<string, string> | null;
-        createdAt: Date;
-      }
+      PlaceDbRow & { details: Record<string, unknown> | null; externalIds: Record<string, string> | null }
     >(
-      `SELECT ${PLACE_COLS}, p.details, p.external_ids AS "externalIds", p.created_at AS "createdAt"
+      `SELECT ${PLACE_COLS}, p.details, p.external_ids AS "externalIds"
          FROM places p WHERE p.id = $1 AND p.owner_id = $2 AND p.deleted_at IS NULL`,
       [id, user.id],
     );
     const row = rows[0];
     if (!row) throw notFound("Place");
-    const body: PlaceDetail = {
-      ...toPlace(row),
-      details: row.details,
-      externalIds: row.externalIds,
-      createdAt: row.createdAt.getTime(),
-    };
+    const body: PlaceDetail = { ...toPlace(row), details: row.details, externalIds: row.externalIds };
     res.json(body);
   });
 
+  /** A new place goes in the custom maps it names, or in My places. */
   r.post("/places", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
@@ -226,8 +120,9 @@ export function placesRoutes(ctx: AppContext): Router {
     const notes = optNullableStr(b, "notes", { max: 10_000 }) ?? null;
     const lat = coord(b, "lat");
     const lon = coord(b, "lon");
-    const tagIds = idList(b, "tagIds", 100) ?? [];
-    await checkTags(user.id, tagIds);
+    let tagIds = idList(b, "tagIds", 100) ?? [];
+    await checkTags(ctx, user.id, tagIds);
+    if (tagIds.length === 0) tagIds = [await myPlacesTagId(ctx.pool, user.id)];
     const id = newId();
     await ctx.pool.query(
       `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, tag_ids)
@@ -258,6 +153,8 @@ export function placesRoutes(ctx: AppContext): Router {
       params.push(lon, lat);
       sets.push(`geom = ST_SetSRID(ST_MakePoint($${params.length - 1}, $${params.length}), 4326)`);
     }
+    const style = parseStyle(b.style, ["color", "icon", "size", "opacity"]);
+    if (style !== undefined) set("style", style === null ? null : JSON.stringify(style));
     if (sets.length > 0)
       await ctx.pool.query(`UPDATE places SET ${sets.join(", ")}, ${TOUCH} WHERE id = $1 AND owner_id = $2`, params);
     res.json(await getPlace(user.id, id));
@@ -274,156 +171,55 @@ export function placesRoutes(ctx: AppContext): Router {
     res.status(204).end();
   });
 
-  /** Bulk list membership. Only places that actually change are touched (and re-sent to phones). */
+  /** Bulk custom-map membership. Only places that actually change are touched (and re-sent to phones). */
   r.post("/places/tags", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const placeIds = idList(b, "placeIds", MAX_BULK);
     if (!placeIds?.length) throw badRequest("placeIds is required");
-    const addIds = idList(b, "add", 100) ?? [];
-    const removeIds = idList(b, "remove", 100) ?? [];
-    if (!addIds.length && !removeIds.length) throw badRequest("Nothing to add or remove");
-    await checkTags(user.id, addIds);
-    const { rowCount } = await ctx.pool.query(
-      `UPDATE places
-          SET tag_ids = ARRAY(SELECT DISTINCT x FROM unnest(tag_ids || $3::uuid[]) x WHERE x <> ALL($4::uuid[])), ${TOUCH}
-        WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
-          AND (NOT tag_ids @> $3::uuid[] OR tag_ids && $4::uuid[])`,
-      [user.id, placeIds, addIds, removeIds],
+    const updated = await setTags(
+      ctx,
+      "places",
+      user.id,
+      placeIds,
+      idList(b, "add", 100) ?? [],
+      idList(b, "remove", 100) ?? [],
     );
-    res.json({ updated: rowCount ?? 0 });
+    res.json({ updated });
   });
 
-  // ---------- lists (tags) ----------
-
-  r.post("/tags", requireUser, async (req, res) => {
+  /** One style for many places, notes and lines/areas at once (null: they follow their custom map again). */
+  r.post("/styles", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
-    const name = str(b, "name", { min: 1, max: 100 });
-    const groupId = b.groupId == null ? null : uuidField(b, "groupId");
-    await checkGroup(user.id, groupId);
-    await checkTagName(user.id, name, groupId);
-    const id = newId();
-    await ctx.pool.query(
-      "INSERT INTO tags (id, owner_id, updated_at, name, color, icon, group_id) VALUES ($1, $2, now(), $3, $4, $5, $6)",
-      [id, user.id, name, optColor(b) ?? null, optIcon(b) ?? null, groupId],
-    );
-    res.status(201).json(await getTag(user.id, id));
-  });
-
-  r.patch("/tags/:id", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const id = idParam(req, "id", "List");
-    const tag = await getTag(user.id, id);
-    const b = bodyOf(req);
-    const sets: string[] = [];
-    const params: unknown[] = [id, user.id];
-    const set = (col: string, v: unknown) => {
-      params.push(v);
-      sets.push(`${col} = $${params.length}`);
-    };
-    const name = optStr(b, "name", { min: 1, max: 100 });
-    const groupId = b.groupId === null ? null : b.groupId === undefined ? undefined : uuidField(b, "groupId");
-    if (groupId !== undefined) await checkGroup(user.id, groupId);
-    if (name !== undefined || groupId !== undefined)
-      await checkTagName(user.id, name ?? tag.name, groupId === undefined ? tag.groupId : groupId, id);
-    if (name !== undefined) set("name", name);
-    if (groupId !== undefined) set("group_id", groupId);
-    const color = optColor(b);
-    if (color !== undefined) set("color", color);
-    const icon = optIcon(b);
-    if (icon !== undefined) set("icon", icon);
-    if (sets.length > 0)
-      await ctx.pool.query(`UPDATE tags SET ${sets.join(", ")}, ${TOUCH} WHERE id = $1 AND owner_id = $2`, params);
-    res.json(await getTag(user.id, id));
-  });
-
-  /** The list goes; its places stay, without it. Maps stop showing it. */
-  r.delete("/tags/:id", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const id = idParam(req, "id", "List");
-    await getTag(user.id, id);
-    await inTx(ctx, async (c) => {
-      for (const table of ["places", "notes"])
-        await c.query(
-          `UPDATE ${table} SET tag_ids = array_remove(tag_ids, $2::uuid), ${TOUCH}
-            WHERE owner_id = $1 AND tag_ids @> ARRAY[$2::uuid]`,
-          [user.id, id],
-        );
-      await c.query("DELETE FROM map_items WHERE kind = 'tag' AND ref_id = $1", [id]);
-      await c.query(`UPDATE tags SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
-    });
-    res.status(204).end();
-  });
-
-  /** Merge this list into another: its places join `into`, maps showing it show `into`, and it's deleted. */
-  r.post("/tags/:id/merge", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const id = idParam(req, "id", "List");
-    const into = uuidField(bodyOf(req), "into");
-    if (into === id) throw badRequest("Can't merge a list into itself");
-    await getTag(user.id, id);
-    await getTag(user.id, into);
-    await inTx(ctx, async (c) => {
-      for (const table of ["places", "notes"])
-        await c.query(
-          `UPDATE ${table}
-              SET tag_ids = ARRAY(SELECT DISTINCT unnest(array_remove(tag_ids, $2::uuid) || ARRAY[$3::uuid])), ${TOUCH}
-            WHERE owner_id = $1 AND tag_ids @> ARRAY[$2::uuid]`,
-          [user.id, id, into],
-        );
-      // A map that already shows both keeps one item.
-      await c.query(
-        `DELETE FROM map_items i WHERE i.kind = 'tag' AND i.ref_id = $1
-            AND EXISTS (SELECT 1 FROM map_items j WHERE j.map_id = i.map_id AND j.kind = 'tag' AND j.ref_id = $2)`,
-        [id, into],
+    if (b.style === undefined) throw badRequest("style is required (null to reset)");
+    const style = parseStyle(b.style) ?? null;
+    const json = (s: ItemStyle | null) => (s === null ? null : JSON.stringify(s));
+    // Points don't have a line width; lines and areas don't have a marker.
+    const pointStyle = style && { ...style, width: undefined };
+    const lineStyle = style && { ...style, icon: undefined, size: undefined };
+    const clean = (s: ItemStyle | null) =>
+      s && Object.values(s).some((v) => v !== undefined) ? JSON.parse(JSON.stringify(s)) : null;
+    let updated = 0;
+    for (const table of ["places", "notes"] as const) {
+      const ids = idList(b, table, MAX_BULK) ?? [];
+      if (!ids.length) continue;
+      const r1 = await ctx.pool.query(
+        `UPDATE ${table} SET style = $3::jsonb, ${TOUCH}
+          WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND style IS DISTINCT FROM $3::jsonb`,
+        [user.id, ids, json(clean(pointStyle))],
       );
-      await c.query("UPDATE map_items SET ref_id = $2 WHERE kind = 'tag' AND ref_id = $1", [id, into]);
-      await c.query(`UPDATE tags SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
-    });
-    res.json(await getTag(user.id, into));
-  });
-
-  // ---------- list groups (tag groups) ----------
-
-  r.post("/tag-groups", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const b = bodyOf(req);
-    const id = newId();
-    await ctx.pool.query(
-      "INSERT INTO tag_groups (id, owner_id, updated_at, name, color) VALUES ($1, $2, now(), $3, $4)",
-      [id, user.id, str(b, "name", { min: 1, max: 100 }), optColor(b) ?? null],
-    );
-    res.status(201).json(await getGroup(user.id, id));
-  });
-
-  r.patch("/tag-groups/:id", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const id = idParam(req, "id", "List group");
-    await getGroup(user.id, id);
-    const b = bodyOf(req);
-    const name = optStr(b, "name", { min: 1, max: 100 });
-    const color = optColor(b);
-    if (name !== undefined || color !== undefined)
-      await ctx.pool.query(
-        `UPDATE tag_groups SET name = COALESCE($3, name), color = CASE WHEN $4 THEN $5 ELSE color END, ${TOUCH}
-          WHERE id = $1 AND owner_id = $2`,
-        [id, user.id, name ?? null, color !== undefined, color ?? null],
+      updated += r1.rowCount ?? 0;
+    }
+    const features = idList(b, "features", MAX_BULK) ?? [];
+    if (features.length) {
+      const r2 = await ctx.pool.query(
+        "UPDATE layer_features SET style = $3::jsonb WHERE owner_id = $1 AND id = ANY($2::uuid[])",
+        [user.id, features, json(clean(lineStyle))],
       );
-    res.json(await getGroup(user.id, id));
-  });
-
-  /** The group goes; its lists stay, ungrouped. */
-  r.delete("/tag-groups/:id", requireUser, async (req, res) => {
-    const user = userOf(req);
-    const id = idParam(req, "id", "List group");
-    await getGroup(user.id, id);
-    await inTx(ctx, async (c) => {
-      await c.query(`UPDATE tags SET group_id = NULL, ${TOUCH} WHERE owner_id = $1 AND group_id = $2`, [user.id, id]);
-      await c.query("DELETE FROM map_items WHERE kind = 'tag_group' AND ref_id = $1", [id]);
-      await c.query(`UPDATE tag_groups SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
-    });
-    res.status(204).end();
+      updated += r2.rowCount ?? 0;
+    }
+    res.json({ updated });
   });
 
   return r;

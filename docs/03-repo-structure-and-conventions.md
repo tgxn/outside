@@ -23,8 +23,8 @@ outside-trackie/
 │  │     ├─ redis.ts
 │  │     ├─ http/  app.ts  middleware/(auth, errors, upload)  sse.ts
 │  │     ├─ modules/<feature>/  routes.ts  service.ts  repo.ts
-│  │     │     auth, users, devices, tracks, ingest, query, sync, places, notes,
-│  │     │     tags, layers, activities, imports, processing, integrations, live
+│  │     │     auth, users, devices, tracks, ingest, query, ranges, sync, places (custom
+│  │     │     maps, places, notes, lines & areas), imports, processing, summaries, live
 │  │     ├─ jobs/  queues.ts  import.ts  process.ts  ha.ts  cron.ts
 │  │     └─ lib/  logger.ts  errors.ts  ids.ts  ewkb.ts  crypto.ts
 │  ├─ web/

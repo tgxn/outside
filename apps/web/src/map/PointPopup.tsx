@@ -255,7 +255,6 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
   );
 }
 
-/** Visits & trips, layer features and places: every property worth showing. */
 /** Shown while hovering a place, visit, trip or map feature: the gist; a click opens OverlayDetails. */
 export function OverlayHoverCard({
   props,
@@ -306,6 +305,7 @@ export function LiveHoverCard({ track, ts, tz }: { track: Track | undefined; ts:
   );
 }
 
+/** Visits & trips, and custom maps' places, notes, lines and areas: every property worth showing. */
 export function OverlayDetails({
   props,
   tz,
@@ -322,6 +322,7 @@ export function OverlayDetails({
   const kind = str("kind");
   const dist = num("distanceM");
   const isSegment = start !== null && end !== null && (kind === "stay" || kind === "move");
+  const custom = kind === "place" || kind === "note" || kind === "feature";
   const hidden = new Set([
     "name",
     "kind",
@@ -333,8 +334,13 @@ export function OverlayDetails({
     "overlay",
     "folder",
     "description",
-    // Places show these in their own section (PlaceActions).
-    ...(kind === "place" ? ["id", "tagIds", "source", "savedTs"] : []),
+    "styleColor",
+    "styleIcon",
+    "styleSize",
+    "styleOpacity",
+    "styleWidth",
+    // A custom map's places, notes, lines and areas show these in their own section (ItemActions).
+    ...(custom ? ["id", "tagIds", "tagId", "source", "ts", "createdAt", "title"] : []),
   ]);
   const others = Object.entries(props).filter(
     ([k, v]) => !hidden.has(k) && v !== null && v !== "" && (typeof v === "string" || typeof v === "number"),
@@ -347,6 +353,11 @@ export function OverlayDetails({
       {isSegment && (
         <Text size="xs" c="dimmed">
           {kind === "stay" ? "Visit" : "Trip"} · Google Timeline{trackName ? ` · ${trackName}` : ""}
+        </Text>
+      )}
+      {kind === "note" && num("ts") !== null && (
+        <Text size="xs" c="dimmed">
+          Note · {dateTime(num("ts")!, tz, false)}
         </Text>
       )}
       {str("folder") && (

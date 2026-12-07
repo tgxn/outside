@@ -67,41 +67,44 @@ UPDATE "places" p SET "tag_ids" = p."tag_ids" || w."tag_id", "updated_at" = now(
  WHERE w."layer_id" IS NULL AND w."source" = p."source" AND w."owner_id" = p."owner_id"
    AND p."deleted_at" IS NULL AND NOT p."tag_ids" @> ARRAY[w."tag_id"];--> statement-breakpoint
 -- 3. A layer's pins become places in its custom map, as a re-import would make them (same source, name
---    and place key, so the import sink finds them again). Their whole record stays in details (rule 12),
---    and the pin's own colour becomes its style.
-UPDATE "places" p SET "tag_ids" = p."tag_ids" || w."tag_id", "updated_at" = now(), "seq" = nextval('sync_seq')
-  FROM "layer_features" f
-  JOIN "m3f_lists" w ON w."layer_id" = f."layer_id"
- WHERE ST_GeometryType(f."geom") = 'ST_Point'
-   AND p."owner_id" = w."owner_id" AND p."deleted_at" IS NULL AND p."source" = w."source"
-   AND lower(p."name") = lower(COALESCE(NULLIF(f."properties"->>'name', ''), 'Pin'))
-   AND round(ST_Y(ST_PointOnSurface(p."geom"))::numeric, 5) = round(ST_Y(f."geom")::numeric, 5)
-   AND round(ST_X(ST_PointOnSurface(p."geom"))::numeric, 5) = round(ST_X(f."geom")::numeric, 5)
-   AND NOT p."tag_ids" @> ARRAY[w."tag_id"];--> statement-breakpoint
+--    and place key, so the import sink finds them again). A pin in several files is one place in each of
+--    their custom maps (points are shared). Its whole record stays in details (rule 12), and the pin's own
+--    colour becomes its style.
+CREATE TEMP TABLE "m3f_pins" ON COMMIT DROP AS
+SELECT f."id" AS feature_id, w."owner_id", w."source", w."tag_id", w."import_id", w."layer_created",
+       f."geom", f."properties", COALESCE(NULLIF(f."properties"->>'name', ''), 'Pin') AS name,
+       round(ST_Y(f."geom")::numeric, 5) AS lat5, round(ST_X(f."geom")::numeric, 5) AS lon5
+  FROM "layer_features" f JOIN "m3f_lists" w ON w."layer_id" = f."layer_id"
+ WHERE ST_GeometryType(f."geom") = 'ST_Point';--> statement-breakpoint
+UPDATE "places" p SET "tag_ids" = p."tag_ids" || k."tag_id", "updated_at" = now(), "seq" = nextval('sync_seq')
+  FROM "m3f_pins" k
+ WHERE p."owner_id" = k."owner_id" AND p."deleted_at" IS NULL AND p."source" = k."source"
+   AND lower(p."name") = lower(k.name)
+   AND round(ST_Y(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lat5
+   AND round(ST_X(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lon5
+   AND NOT p."tag_ids" @> ARRAY[k."tag_id"];--> statement-breakpoint
 INSERT INTO "places" ("id", "owner_id", "created_at", "updated_at", "name", "notes", "geom", "radius_m", "source",
                       "details", "tag_ids", "import_id", "style")
-SELECT DISTINCT ON (w."tag_id", lower(k.name), k.lat5, k.lon5)
-       pg_temp.uuidv7(), w."owner_id", COALESCE(w."layer_created", now()), now(), left(k.name, 200),
-       NULLIF(f."properties"->>'description', ''), ST_Force2D(f."geom"), 75, w."source", f."properties",
-       ARRAY[w."tag_id"], w."import_id",
-       CASE WHEN f."properties"->>'color' ~ '^#[0-9a-fA-F]{6}$'
-            THEN jsonb_build_object('color', f."properties"->>'color') END
-  FROM "layer_features" f
-  JOIN "m3f_lists" w ON w."layer_id" = f."layer_id"
-  CROSS JOIN LATERAL (
-    SELECT COALESCE(NULLIF(f."properties"->>'name', ''), 'Pin') AS name,
-           round(ST_Y(f."geom")::numeric, 5) AS lat5, round(ST_X(f."geom")::numeric, 5) AS lon5
-  ) k
- WHERE ST_GeometryType(f."geom") = 'ST_Point'
-   AND NOT EXISTS (
-     SELECT 1 FROM "places" p
-      WHERE p."owner_id" = w."owner_id" AND p."deleted_at" IS NULL AND p."source" = w."source"
-        AND lower(p."name") = lower(k.name)
-        AND round(ST_Y(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lat5
-        AND round(ST_X(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lon5)
- ORDER BY w."tag_id", lower(k.name), k.lat5, k.lon5, f."id";--> statement-breakpoint
-DELETE FROM "layer_features" f USING "m3f_lists" w
- WHERE f."layer_id" = w."layer_id" AND ST_GeometryType(f."geom") = 'ST_Point';--> statement-breakpoint
+SELECT pg_temp.uuidv7(), k."owner_id", COALESCE(k."layer_created", now()), now(), left(k.name, 200),
+       NULLIF(k."properties"->>'description', ''), ST_Force2D(k."geom"), 75, k."source", k."properties",
+       t.tag_ids, k."import_id",
+       CASE WHEN k."properties"->>'color' ~ '^#[0-9a-fA-F]{6}$'
+            THEN jsonb_build_object('color', k."properties"->>'color') END
+  FROM (SELECT DISTINCT ON ("owner_id", "source", lower(name), lat5, lon5) *
+          FROM "m3f_pins"
+         ORDER BY "owner_id", "source", lower(name), lat5, lon5, "layer_created", feature_id) k
+ CROSS JOIN LATERAL (
+   SELECT array_agg(DISTINCT q."tag_id") AS tag_ids FROM "m3f_pins" q
+    WHERE q."owner_id" = k."owner_id" AND q."source" = k."source" AND lower(q.name) = lower(k.name)
+      AND q.lat5 = k.lat5 AND q.lon5 = k.lon5
+ ) t
+ WHERE NOT EXISTS (
+   SELECT 1 FROM "places" p
+    WHERE p."owner_id" = k."owner_id" AND p."deleted_at" IS NULL AND p."source" = k."source"
+      AND lower(p."name") = lower(k.name)
+      AND round(ST_Y(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lat5
+      AND round(ST_X(ST_PointOnSurface(p."geom"))::numeric, 5) = k.lon5);--> statement-breakpoint
+DELETE FROM "layer_features" WHERE "id" IN (SELECT feature_id FROM "m3f_pins");--> statement-breakpoint
 -- Lines and areas belong to the custom map now (and to the import that brought them, for undo).
 UPDATE "layer_features" f
    SET "owner_id" = w."owner_id", "tag_id" = w."tag_id", "import_id" = w."import_id",

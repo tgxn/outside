@@ -22,28 +22,28 @@
 
 ## Architecture decision records
 
-| ADR                                                              | Decision                                                                             |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [0000](adr/0000-template.md)                                     | Template                                                                             |
-| [0001](adr/0001-monorepo-yarn-workspaces.md)                     | Monorepo with Yarn 4 workspaces                                                      |
-| [0002](adr/0002-postgis-store-redis-ephemeral-mqtt-transport.md) | PostGIS is the store, Redis holds temporary data, MQTT is only a transport           |
-| [0003](adr/0003-drizzle-orm.md)                                  | Drizzle ORM + drizzle-kit migrations                                                 |
-| [0004](adr/0004-bee-queue-and-node-cron.md)                      | Bee-Queue for jobs, node-cron for schedules                                          |
-| [0005](adr/0005-ids-and-time.md)                                 | UUIDv7 IDs and time conventions                                                      |
-| [0006](adr/0006-durable-raw-data-and-versions.md)                | Durable raw data, non-destructive processing, versions                               |
-| [0007](adr/0007-separate-tracks-no-merging.md)                   | One track per device or source, no merging (amended by 0015)                         |
-| [0008](adr/0008-pure-ts-pipeline.md)                             | Pure-TS pipeline shared by browser and worker                                        |
-| [0009](adr/0009-day-summaries-lod.md)                            | Per-day LOD summaries for long ranges and playback                                   |
-| [0010](adr/0010-android-expo-native-tracker.md)                  | Android-only Expo app with our own Kotlin tracker, built with EAS                    |
-| [0011](adr/0011-maplibre-osm-themes.md)                          | MapLibre + OSM + shared themes                                                       |
-| [0012](adr/0012-offline-sync-lww.md)                             | Offline-first, last-write-wins sync for user content                                 |
-| [0013](adr/0013-validation-at-edges.md)                          | Runtime validation only at the edges                                                 |
-| [0014](adr/0014-maps-as-collections.md)                          | Maps are collections of references to library content                                |
-| [0015](adr/0015-import-source-grouping.md)                       | Imports may group sources that hand off into one track (amends 0007)                 |
-| [0016](adr/0016-tracks-hold-points.md)                           | A track holds points; imports don't create tracks without them (amends 0015)         |
-| [0017](adr/0017-timelines-on-the-personal-map.md)                | Timelines belong to the personal map and show every track you can read (amends 0014) |
-| [0018](adr/0018-tracks-and-custom-maps.md)                       | Proposed: tracks and custom maps on one main map (supersedes 0014 and 0017)          |
-| [0019](adr/0019-tag-driven-releases.md)                          | Tag-driven releases: a GHCR image and an EAS-signed APK on GitHub Releases           |
+| ADR                                                              | Decision                                                                     |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| [0000](adr/0000-template.md)                                     | Template                                                                     |
+| [0001](adr/0001-monorepo-yarn-workspaces.md)                     | Monorepo with Yarn 4 workspaces                                              |
+| [0002](adr/0002-postgis-store-redis-ephemeral-mqtt-transport.md) | PostGIS is the store, Redis holds temporary data, MQTT is only a transport   |
+| [0003](adr/0003-drizzle-orm.md)                                  | Drizzle ORM + drizzle-kit migrations                                         |
+| [0004](adr/0004-bee-queue-and-node-cron.md)                      | Bee-Queue for jobs, node-cron for schedules                                  |
+| [0005](adr/0005-ids-and-time.md)                                 | UUIDv7 IDs and time conventions                                              |
+| [0006](adr/0006-durable-raw-data-and-versions.md)                | Durable raw data, non-destructive processing, versions                       |
+| [0007](adr/0007-separate-tracks-no-merging.md)                   | One track per device or source, no merging (amended by 0015)                 |
+| [0008](adr/0008-pure-ts-pipeline.md)                             | Pure-TS pipeline shared by browser and worker                                |
+| [0009](adr/0009-day-summaries-lod.md)                            | Per-day LOD summaries for long ranges and playback                           |
+| [0010](adr/0010-android-expo-native-tracker.md)                  | Android-only Expo app with our own Kotlin tracker, built with EAS            |
+| [0011](adr/0011-maplibre-osm-themes.md)                          | MapLibre + OSM + shared themes                                               |
+| [0012](adr/0012-offline-sync-lww.md)                             | Offline-first, last-write-wins sync for user content                         |
+| [0013](adr/0013-validation-at-edges.md)                          | Runtime validation only at the edges                                         |
+| [0014](adr/0014-maps-as-collections.md)                          | Superseded by 0018: maps were collections of references to library content   |
+| [0015](adr/0015-import-source-grouping.md)                       | Imports may group sources that hand off into one track (amends 0007)         |
+| [0016](adr/0016-tracks-hold-points.md)                           | A track holds points; imports don't create tracks without them (amends 0015) |
+| [0017](adr/0017-timelines-on-the-personal-map.md)                | Superseded by 0018: timelines belonged to the personal map                   |
+| [0018](adr/0018-tracks-and-custom-maps.md)                       | Tracks and custom maps on one main map (supersedes 0014 and 0017)            |
+| [0019](adr/0019-tag-driven-releases.md)                          | Tag-driven releases: a GHCR image and an EAS-signed APK on GitHub Releases   |
 
 ## Conventions used in these docs
 

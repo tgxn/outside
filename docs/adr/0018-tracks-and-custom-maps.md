@@ -1,6 +1,6 @@
 # ADR 0018: Two kinds of content, tracks and custom maps, on one main map
 
-- **Status:** proposed (supersedes [ADR 0014](0014-maps-as-collections.md) and [ADR 0017](0017-timelines-on-the-personal-map.md) once accepted)
+- **Status:** accepted and built 2026-12-07 as step 3f (supersedes [ADR 0014](0014-maps-as-collections.md) and [ADR 0017](0017-timelines-on-the-personal-map.md)); see the amendment below
 - **Date:** 2026-12-07
 
 ## Context
@@ -47,3 +47,15 @@ There are **two kinds of content**, shown on **one main map**.
 - The Places page becomes the **custom maps** page (folders, custom maps, their points/lines/areas; edit, merge, move, show on map).
 - Visited places (`google-visit`) move out of the places views into tracks' visits, which is where they mean something.
 - The phone keeps syncing places and custom maps (tags); lines and areas are web-only for now.
+
+## Amendment (2026-12-07, as built)
+
+Decided with the user while building step 3f:
+
+- **Notes are in custom maps like places.** They already had `tag_ids`; a custom map's points are its places and its notes. Notes show with their time, can be added to and removed from custom maps, styled, edited and deleted on the web (`/notes`), and the web can write one (right-click the map).
+- **Every marker can be styled on its own, or follow its custom map.** A custom map's default style is its colour and marker (`tags.color`, `tags.icon`, which phones sync) plus size, opacity and line width (`tags.style`). A place, note, line or area can set any of these in its own `style`; unset fields follow the custom map. `POST /styles` sets or clears many at once. Imported colours (My Maps) become the item's own style, so "reset" gives the custom map's.
+- **Places and notes say when they're from** (the source's own time, or when they were added or written) and show all their metadata in lists and popups.
+- **"My places" is a system custom map** (`tags.system = 'my-places'`, one per owner): made with the account (and by the migration for existing users), it can be renamed but not deleted or merged away. A new place or note that names no custom map goes there, from the web or from a phone (only when the phone creates it).
+- **Lines and areas are `layer_features` rows** with `owner_id`, `tag_id`, `import_id` and `style`; `layers` went with `maps` and `map_items`. Raster overlays (never built) would come back as their own thing if wanted.
+- **The migration** (`0008`–`0010`) made one custom map per layer in a folder per importer ("My Maps", "GeoJSON", "GPX"), reusing the pin list a My Maps import had already made, turned the layers' pins into places (one place for a pin in several files: points are shared), put OwnTracks regions and the phone Timeline's labelled places into custom maps, moved map item styles onto what they styled, and gave starred lists a star. The folder names Google imports use ("Google lists", "Google Maps") are unchanged, so re-imports still find their lists.
+- **Browser state** is `outside.map.customMaps` (which custom maps are added, and which of them are shown) next to `outside.map.timelines`. With nothing chosen, My places and starred lists are on.

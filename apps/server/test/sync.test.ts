@@ -14,6 +14,7 @@ let bob: ReturnType<typeof webAgent>;
 let phone: PairResult;
 
 const ids = { group: v7(), tag: v7(), place: v7(), note: v7() };
+let myPlaces = "";
 
 const push = (agent: ReturnType<typeof webAgent>, changes: object[]) =>
   agent.post(`${API}/sync`, { changes }).then((r) => r.body as SyncPushResult);
@@ -59,12 +60,16 @@ describe("sync", () => {
 
   it("pulls everything in seq order with a cursor", async () => {
     const all = await pull(alice);
-    expect(all.changes.map((c) => c.entity)).toEqual(["tag_group", "tag", "place", "note"]);
+    // Everyone's "My places" custom map comes first: it was made with the account.
+    expect(all.changes.map((c) => c.entity)).toEqual(["tag", "tag_group", "tag", "place", "note"]);
+    expect(all.changes[0]!.data).toMatchObject({ name: "My places", system: "my-places" });
+    myPlaces = all.changes[0]!.id;
     expect(all.hasMore).toBe(false);
     const place = all.changes.find((c) => c.entity === "place")!;
     expect(place.data).toMatchObject({ name: "Home", geom: point(151.2, -33.87), radiusM: 75, tagIds: [ids.tag] });
+    // A new note that names no custom map goes into My places.
     const note = all.changes.find((c) => c.entity === "note")!;
-    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place });
+    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place, tagIds: [myPlaces] });
     expect((await pull(alice, all.cursor)).changes).toEqual([]);
   });
 
@@ -99,7 +104,7 @@ describe("sync", () => {
   it("a device token syncs as its user", async () => {
     const res = await request(env.app).get(`${API}/sync?since=0`).set("Authorization", `Bearer ${phone.token}`);
     expect(res.status).toBe(200);
-    expect((res.body as SyncPullResult).changes.length).toBe(4);
+    expect((res.body as SyncPullResult).changes.length).toBe(5);
   });
 
   it("rejects bad changes individually", async () => {
@@ -115,8 +120,39 @@ describe("sync", () => {
     ]);
   });
 
+  it("leaves what only the web edits alone, and keeps a phone's empty list on update", async () => {
+    await alice.patch(`${API}/tags/${ids.tag}`, { description: "Good coffee", style: { size: 1.5 } });
+    await alice.patch(`${API}/places/${ids.place}`, { style: { color: "#123456" } });
+    const res = await push(alice, [
+      { entity: "tag", id: ids.tag, op: "upsert", updatedAt: Date.now(), data: { name: "Cafés", groupId: ids.group } },
+      {
+        entity: "place",
+        id: ids.place,
+        op: "upsert",
+        updatedAt: Date.now(),
+        data: { name: "Home 3", geom: point(151.2, -33.87), tagIds: [] },
+      },
+    ]);
+    expect(res.results.map((r) => r.status)).toEqual(["applied", "applied"]);
+    const rows = (await pull(alice)).changes;
+    expect(rows.find((c) => c.id === ids.tag)!.data).toMatchObject({
+      name: "Cafés",
+      description: "Good coffee",
+      style: { size: 1.5 },
+    });
+    // The place keeps its style, and an existing place emptied on the phone stays empty.
+    expect(rows.find((c) => c.id === ids.place)!.data).toMatchObject({
+      name: "Home 3",
+      style: { color: "#123456" },
+      tagIds: [],
+    });
+  });
+
   it("keeps users apart", async () => {
-    expect((await pull(bob)).changes).toEqual([]);
+    // Bob only has his own My places.
+    expect((await pull(bob)).changes.map((c) => [c.entity, (c.data as { system?: string }).system])).toEqual([
+      ["tag", "my-places"],
+    ]);
     // Bob can't overwrite Alice's row, nor point his note at her place.
     const res = await push(bob, [
       { entity: "place", id: ids.place, op: "upsert", updatedAt: T + 9999, data: { name: "Mine", geom: point(0, 0) } },
