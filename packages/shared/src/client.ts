@@ -176,6 +176,8 @@ export class ApiClient {
     create: (b: CreateTrackRequest) => this.post<Track>("/tracks", b),
     update: (id: string, b: UpdateTrackRequest) => this.patch<Track>(`/tracks/${id}`, b),
     remove: (id: string, confirm: string) => this.del<void>(`/tracks/${id}`, { confirm }),
+    /** Download URL of the track as an Outside track export (`TrackExportFile`). Owner only. */
+    exportUrl: (id: string) => this.url(`/tracks/${id}/export`),
     access: (id: string) => this.get<ListResponse<TrackAccessEntry>>(`/tracks/${id}/access`),
     setAccess: (id: string, userId: string, access: "read" | "write" | null) =>
       this.put<void>(`/tracks/${id}/access`, { userId, access }),

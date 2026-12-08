@@ -12,6 +12,7 @@ import type {
   NormalisedPlace,
   NormalisedSegment,
   RunContext,
+  TrackSettings,
 } from "../src/types";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -59,8 +60,16 @@ export class MemorySink implements ImportSink {
   targets_ = new Map<string, CollectionTarget>();
   unresolved_: { label: string; reason: string }[] = [];
   rejected_: { reason: string; detail?: string }[] = [];
+  settings_ = new Map<string, TrackSettings>();
+  /** The order calls arrive in, by kind (e.g. settings before points). */
+  calls_: string[] = [];
 
+  async trackSettings(key: string, s: TrackSettings) {
+    this.calls_.push("settings");
+    this.settings_.set(key, s);
+  }
   async points(key: string, batch: IngestPoint[]) {
+    this.calls_.push("points");
     this.points_.set(key, [...(this.points_.get(key) ?? []), ...batch]);
   }
   async segments(key: string | null, batch: NormalisedSegment[]) {

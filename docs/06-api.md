@@ -60,20 +60,42 @@ A device owns exactly one track, created with it ([05](05-auth-and-permissions.m
 
 ### Tracks
 
-| Method & path                                                                 | Purpose                                                                                                                                                                                 |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /tracks`                                                                 | Own tracks plus tracks shared with you, with cached stats, active version ID, `processing` (`{ preset, custom }`) and `deviceId` (owning device, or null for import/manual tracks)      |
-| `POST /tracks`                                                                | Manual track (default `sourceType: manual`). Device tracks come from `POST /devices`, import tracks from imports                                                                        |
-| `PATCH /tracks/:id` / `DELETE /tracks/:id`                                    | Edit (renaming a device's track renames the device). Delete requires `?confirm=<track name>` and also deletes the track's device                                                        |
-| `GET /tracks/:id` / `GET /tracks/:id/access`                                  | One track (with your access) / its share list (owner only)                                                                                                                              |
-| `GET /tracks/:id/contents`                                                    | What a track holds: raw and processed points, visits and trips (imported and found), places visited, workouts, days per year, the imports that wrote to it and points from live uploads |
-| `PUT /tracks/:id/access`                                                      | Share (`{ userId, access }`)                                                                                                                                                            |
-| `GET /tracks/:id/processing` / `PUT /tracks/:id/processing`                   | Get or save the config. Saving bumps `processing_rev` and queues a full re-run                                                                                                          |
-| `POST /tracks/:id/process`                                                    | Queue a full re-run now (`{ from?, to? }`)                                                                                                                                              |
-| `GET /tracks/:id/versions` / `POST /tracks/:id/versions/:vid/activate`        | List versions / roll back to a kept version                                                                                                                                             |
-| `GET/POST/DELETE /tracks/:id/overrides` (`DELETE /tracks/:id/overrides/:oid`) | Manual exclude or include ranges (queues an incremental re-run from the range's start)                                                                                                  |
-| `DELETE /tracks/:id/points?from&to&confirm=1`                                 | **Explicit raw delete** for a range (re-processes afterwards)                                                                                                                           |
-| `GET /tracks/:id/export?from&to&format=gpx\|geojson\|csv&raw=0\|1`            | Export processed (default) or raw points                                                                                                                                                |
+| Method & path                                                                 | Purpose                                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tracks`                                                                 | Own tracks plus tracks shared with you, with cached stats, active version ID, `processing` (`{ preset, custom }`) and `deviceId` (owning device, or null for import/manual tracks)                                  |
+| `POST /tracks`                                                                | Manual track (default `sourceType: manual`). Device tracks come from `POST /devices`, import tracks from imports                                                                                                    |
+| `PATCH /tracks/:id` / `DELETE /tracks/:id`                                    | Edit (renaming a device's track renames the device). Delete requires `?confirm=<track name>` and also deletes the track's device                                                                                    |
+| `GET /tracks/:id` / `GET /tracks/:id/access`                                  | One track (with your access) / its share list (owner only)                                                                                                                                                          |
+| `GET /tracks/:id/contents`                                                    | What a track holds: raw and processed points, visits and trips (imported and found), places visited, workouts, days per year, the imports that wrote to it and points from live uploads                             |
+| `PUT /tracks/:id/access`                                                      | Share (`{ userId, access }`)                                                                                                                                                                                        |
+| `GET /tracks/:id/processing` / `PUT /tracks/:id/processing`                   | Get or save the config. Saving bumps `processing_rev` and queues a full re-run                                                                                                                                      |
+| `POST /tracks/:id/process`                                                    | Queue a full re-run now (`{ from?, to? }`)                                                                                                                                                                          |
+| `GET /tracks/:id/versions` / `POST /tracks/:id/versions/:vid/activate`        | List versions / roll back to a kept version                                                                                                                                                                         |
+| `GET/POST/DELETE /tracks/:id/overrides` (`DELETE /tracks/:id/overrides/:oid`) | Manual exclude or include ranges (queues an incremental re-run from the range's start)                                                                                                                              |
+| `DELETE /tracks/:id/points?from&to&confirm=1`                                 | **Explicit raw delete** for a range (re-processes afterwards)                                                                                                                                                       |
+| `GET /tracks/:id/export`                                                      | Owner only. The whole track as one JSON file (`TrackExportFile`) to import on another server: track settings, overrides, workouts, imported visits and trips with their places, raw points ([below](#track-export)) |
+
+#### Track export
+
+`GET /tracks/:id/export` answers with `Content-Disposition: attachment; filename="outside-track-<name>-<YYYY-MM-DD>.json"`, gzipped on the wire when the client accepts it. The body is a `TrackExportFile` ([ADR 0020](adr/0020-track-export-format.md)), written from one read-only snapshot, members in this order:
+
+```jsonc
+{
+  "format": "outside-track",
+  "version": 1,
+  "exportedAt": 1765065600000,
+  "generator": "outside 0.3.0",
+  "track": { "id": "…", "name": "Pixel", "sourceType": "phone", "color": "#2f9e44", "icon": null, "originKey": null,
+             "origins": ["google:deviceTag:9"], "processing": { "preset": "phone-good", "stages": [] },
+             "haPublish": false, "pointCount": 12, "firstTs": 0, "lastTs": 0, "createdAt": 0 },
+  "overrides": [{ "fromTs": 0, "toTs": 0, "action": "exclude", "note": "tunnel" }],
+  "activities": [{ "externalId": "strava:42", "sport": "walk", "startTs": 0, "endTs": 0, … }],
+  "segments": [{ "source": "google", "kind": "stay", "startTs": 0, "endTs": 0, "geom": { "type": "Point", … }, "place": { … } }],
+  "points": [{ "ts": 0, "lat": -33.86, "lon": 151.2, "acc": 5, "src": "gps", "extra": { … } }]
+}
+```
+
+Points use the `IngestPoint` shape, without absent fields. Processed output isn't included: the importing server re-processes the track. A failure part-way aborts the download rather than ending the file early. The `outside-track` importer reads it back ([08](08-importers.md#outside-track-exports-outside-track)). GPX, GeoJSON and CSV exports for other tools aren't built yet.
 
 ### Time-range queries
 

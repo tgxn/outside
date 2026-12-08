@@ -7,14 +7,20 @@ import type {
   NormalisedActivity,
   NormalisedPlace,
   NormalisedSegment,
+  TrackSettings,
 } from "@outside/importers";
-import type {
-  ImportRecordKind,
-  ImportStats,
-  IngestPoint,
-  RunSection,
-  SourceTarget,
-  TrackSourceType,
+import { isPresetId, resolveConfig, toStored } from "@outside/pipeline";
+import {
+  trackExportOriginId,
+  type AnalysisSource,
+  type ImportRecordKind,
+  type ImportStats,
+  type IngestPoint,
+  type ProcessingConfig,
+  type ProcessingStageConfig,
+  type RunSection,
+  type SourceTarget,
+  type TrackSourceType,
 } from "@outside/shared";
 import { checkIngestPoint } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
@@ -43,6 +49,21 @@ ON CONFLICT (track_id, ts) DO NOTHING`;
 const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v));
 const round = (v: number | undefined): number | null => (v === undefined ? null : Math.round(v));
+
+/**
+ * The track an origin key lands on: through track_origins, or for an Outside track export on the
+ * server that exported it, the original track (if the importer owns it).
+ */
+export async function originTrackOf(ctx: AppContext, ownerId: string, key: string): Promise<string | null> {
+  const { rows } = await ctx.pool.query<{ track_id: string }>(
+    `SELECT track_id FROM track_origins WHERE owner_id = $1 AND origin_key = $2
+     UNION ALL
+     SELECT id FROM tracks WHERE owner_id = $1 AND id = $3::uuid
+     LIMIT 1`,
+    [ownerId, key, trackExportOriginId(key)],
+  );
+  return rows[0]?.track_id ?? null;
+}
 
 export function emptyStats(): ImportStats {
   return {
@@ -76,11 +97,7 @@ export class RunState {
 
   /** The track an origin key already lands on (from an earlier import or this run). */
   async originTrack(key: string): Promise<string | null> {
-    const { rows } = await this.ctx.pool.query<{ track_id: string }>(
-      "SELECT track_id FROM track_origins WHERE owner_id = $1 AND origin_key = $2",
-      [this.owner.id, key],
-    );
-    return rows[0]?.track_id ?? null;
+    return originTrackOf(this.ctx, this.owner.id, key);
   }
 
   /** Route an origin key to a track from now on (an explicit choice in a run wins over earlier ones). */
@@ -275,8 +292,8 @@ export class ServerSink implements ImportSink {
   constructor(
     private readonly run: RunState,
     private readonly section: RunSection,
-    /** Labels from analysis, used to name tracks for sources the run request didn't map. */
-    private readonly labels: Map<string, string>,
+    /** Sources from analysis: name and type tracks for sources the run request didn't map. */
+    private readonly sources: Map<string, AnalysisSource>,
     private readonly defaultSourceType: TrackSourceType,
     /** The importer's processing preset, for tracks of its own source type. */
     private readonly preset?: string,
@@ -339,9 +356,10 @@ export class ServerSink implements ImportSink {
       this.run.touch(known);
       return known;
     }
+    const found = this.sources.get(key ?? "");
     const trackId = await create(
-      target?.kind === "new" ? target.name : (this.labels.get(key ?? "") ?? key ?? "Import"),
-      target?.kind === "new" ? target.sourceType : this.defaultSourceType,
+      target?.kind === "new" ? target.name : (found?.label ?? key ?? "Import"),
+      target?.kind === "new" ? target.sourceType : (found?.suggestedSourceType ?? this.defaultSourceType),
       target?.kind === "new" ? target.color : undefined,
     );
     if (key !== null) await this.run.setOrigin(key, trackId);
@@ -359,6 +377,53 @@ export class ServerSink implements ImportSink {
     return null;
   }
 
+  async trackSettings(sourceKey: string, s: TrackSettings): Promise<void> {
+    const trackId = await this.track(sourceKey);
+    // Only a track this run made takes the file's settings; one that already existed keeps its own.
+    if (!trackId || !this.run.stats.createdTrackIds.includes(trackId)) return;
+    const pool = this.run.ctx.pool;
+    const target = this.section.mapping[sourceKey];
+    const color = target?.kind === "new" && target.color ? null : s.color && COLOR_RE.test(s.color) ? s.color : null;
+    const p = s.processing as Partial<ProcessingConfig> | null | undefined;
+    const processing =
+      p && typeof p === "object" && isPresetId(p.preset)
+        ? toStored(
+            resolveConfig({
+              preset: p.preset,
+              stages: (Array.isArray(p.stages) ? (p.stages as unknown[]) : []).filter(
+                (x): x is ProcessingStageConfig => typeof (x as { id?: unknown } | null)?.id === "string",
+              ),
+            }),
+          )
+        : null;
+    await pool.query(
+      `UPDATE tracks SET color = COALESCE($2, color), icon = COALESCE($3, icon),
+                         processing = COALESCE($4::jsonb, processing), updated_at = now()
+        WHERE id = $1`,
+      [trackId, color, s.icon ?? null, processing ? JSON.stringify(processing) : null],
+    );
+    // Other sources that fed the track find it too, unless they already lead to a track here.
+    const origins = (s.origins ?? []).filter((k) => k !== sourceKey);
+    if (origins.length > 0) {
+      await pool.query(
+        `INSERT INTO track_origins (owner_id, origin_key, track_id)
+         SELECT $1, k, $2 FROM unnest($3::text[]) AS k ON CONFLICT DO NOTHING`,
+        [this.run.owner.id, trackId, origins],
+      );
+    }
+    // Two exports of one track in the same upload land on the same new track: add each override once.
+    for (const o of s.overrides ?? []) {
+      await pool.query(
+        `INSERT INTO track_overrides (id, track_id, from_ts, to_ts, action, note, created_by)
+         SELECT $1::uuid, $2::uuid, ${TS("$3")}, ${TS("$4")}, $5::text, $6::text, $7::uuid
+          WHERE NOT EXISTS (SELECT 1 FROM track_overrides
+                             WHERE track_id = $2::uuid AND from_ts = ${TS("$3")} AND to_ts = ${TS("$4")}
+                               AND action = $5::text)`,
+        [newId(), trackId, o.fromTs, o.toTs, o.action, o.note, this.run.owner.id],
+      );
+    }
+  }
+
   async points(sourceKey: string, batch: IngestPoint[]): Promise<void> {
     const trackId = await this.track(sourceKey);
     if (!trackId) return;
@@ -371,7 +436,9 @@ export class ServerSink implements ImportSink {
         continue;
       }
       const r = checkIngestPoint(raw, now);
-      if (r.ok) valid.push(tag ? { ...r.point, extra: { ...r.point.extra, source: sourceKey } } : r.point);
+      // A point that already names its source (one from an Outside export of a track that held
+      // several) keeps it: that key says more than the file's.
+      if (r.ok) valid.push(tag ? { ...r.point, extra: { source: sourceKey, ...r.point.extra } } : r.point);
       else this.run.reject(r.reason, new Date(raw.ts).toISOString());
     }
     if (valid.length === 0) return;

@@ -1,0 +1,24 @@
+{
+  "format": "outside-track",
+  "version": 1,
+  "exportedAt": 1765065600000,
+  "generator": "outside 0.0.0-dev",
+  "track": {"id":"01930000-0000-7000-8000-000000000001","name":"Test Phone","sourceType":"phone","color":"#2f9e44","icon":null,"originKey":"google:deviceTag:1","origins":["google:deviceTag:1","google:deviceTag:2"],"processing":{"preset":"phone-good","stages":[{"id":"accuracy","enabled":false,"params":{}}]},"haPublish":false,"pointCount":4,"firstTs":1704067200000,"lastTs":1704067380000,"createdAt":1704000000000},
+  "overrides": [
+    {"fromTs":1704067260000,"toTs":1704067270000,"action":"exclude","note":"bad fix"},
+    {"fromTs":5,"toTs":1,"action":"exclude","note":null}
+  ],
+  "activities": [
+    {"externalId":"strava:42","name":"Morning Walk","sport":"walk","startTs":1704067200000,"endTs":1704067380000,"distanceM":120.5,"durationS":180,"movingS":170,"elevationGainM":null,"stats":{"hrAvg":101},"sourceFile":"42.fit"}
+  ],
+  "segments": [
+    {"source":"google","kind":"stay","startTs":1704067200000,"endTs":1704067260000,"geom":{"type":"Point","coordinates":[115.86,-31.95]},"mode":null,"modeConfidence":null,"distanceM":null,"stats":{"visitConfidence":90},"place":{"name":"Cafe","notes":null,"lat":-31.95,"lon":115.86,"radiusM":75,"source":"google-visit","externalIds":{"googlePlaceId":"ChIJtest"},"details":{"semanticType":"TYPE_UNKNOWN"},"sourceTs":null,"style":null}},
+    {"source":"google","kind":"move","startTs":1704067260000,"endTs":1704067380000,"geom":{"type":"LineString","coordinates":[[115.86,-31.95],[115.861,-31.951]]},"mode":"walking","modeConfidence":80,"distanceM":140,"stats":null,"place":null}
+  ],
+  "points": [
+    {"ts":1704067200000,"lat":-31.95,"lon":115.86,"acc":5,"src":"gps","batt":80,"chg":false,"net":"wifi","act":"still","actConf":90,"extra":{"source":"google:deviceTag:1"}},
+    {"ts":1704067260000,"lat":-31.9505,"lon":115.8605,"acc":8,"alt":12.5,"spd":1.2,"brg":135,"metrics":{"hr":110}},
+    {"ts":1704067320000,"lat":"bad","lon":115.861},
+    {"ts":1704067380000,"lat":-31.951,"lon":115.861,"src":"made-up","extra":{"source":"google:deviceTag:2","note":null}}
+  ]
+}

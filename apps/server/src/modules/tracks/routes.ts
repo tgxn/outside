@@ -19,6 +19,7 @@ import {
 } from "../../lib/body";
 import { badRequest, forbidden, notFound } from "../../lib/errors";
 import { trackContents } from "./contents";
+import { sendTrackExport } from "./export";
 import { insertTrack, listTracksForUser, renameDeviceAndTrack, requireTrackAccess, toTrackDto } from "./service";
 
 export function trackRoutes(ctx: AppContext): Router {
@@ -37,6 +38,13 @@ export function trackRoutes(ctx: AppContext): Router {
     const user = userOf(req);
     const { track } = await requireTrackAccess(ctx, user, idParam(req, "id", "Track"), "read");
     res.json(await trackContents(ctx, track, user.timezone));
+  });
+
+  // The whole track as one JSON file, to import on another server (docs/adr/0020). Owner only:
+  // sharing a track lets people view it, not take a copy of all of it.
+  r.get("/tracks/:id/export", requireSession, async (req, res) => {
+    const { track } = await requireTrackAccess(ctx, userOf(req), idParam(req, "id", "Track"), "owner");
+    await sendTrackExport(ctx, track, req, res);
   });
 
   // Manual tracks (no device). Device tracks are created by POST /devices; import tracks by imports.

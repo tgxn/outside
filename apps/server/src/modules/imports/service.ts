@@ -2,14 +2,15 @@
 // uploaded → analysing → ready → running → done | failed | cancelled → undone.
 // The API creates rows and enqueues jobs; the worker runs analyse / run / undo.
 import { getImporter, planSections, type ImportFile } from "@outside/importers";
-import type {
-  ImportAnalysis,
-  ImportDto,
-  ImportProgress,
-  ImportSection,
-  ImportStats,
-  ImportStatus,
-  RunImportRequest,
+import {
+  trackExportOriginId,
+  type ImportAnalysis,
+  type ImportDto,
+  type ImportProgress,
+  type ImportSection,
+  type ImportStats,
+  type ImportStatus,
+  type RunImportRequest,
 } from "@outside/shared";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { AppContext } from "../../context";
@@ -18,7 +19,7 @@ import type { ImportJob } from "../../jobs/queues";
 import { requestFullRun } from "../processing/service";
 import { notFound } from "../../lib/errors";
 import { keys } from "../../redis";
-import { RunState, ServerSink } from "./sink";
+import { originTrackOf, RunState, ServerSink } from "./sink";
 import { cleanupFiles, expandFiles, sha256File, type StoredFile } from "./storage";
 
 /** imports.analysis as stored: the public sections plus what the run job needs to find the files again. */
@@ -247,7 +248,11 @@ async function markExistingTracks(ctx: AppContext, ownerId: string, a: ImportAna
     .from(trackOrigins)
     .where(and(eq(trackOrigins.ownerId, ownerId), inArray(trackOrigins.originKey, keysWanted)));
   const byKey = new Map(rows.map((r) => [r.originKey, r.id]));
-  for (const s of a.sources) s.existingTrackId = byKey.get(s.key) ?? null;
+  for (const s of a.sources) {
+    // An Outside track export finds the original on the server that exported it.
+    s.existingTrackId =
+      byKey.get(s.key) ?? (trackExportOriginId(s.key) ? await originTrackOf(ctx, ownerId, s.key) : null);
+  }
 }
 
 async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
@@ -272,8 +277,8 @@ async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
       const section = stored.sections.find((s) => s.importerId === rs.importerId);
       const importer = getImporter(rs.importerId);
       if (!section || !importer) continue;
-      const labels = new Map((section.analysis?.sources ?? []).map((s) => [s.key, s.label]));
-      const sink = new ServerSink(state, rs, labels, importer.sourceType, importer.preset);
+      const sources = new Map((section.analysis?.sources ?? []).map((s) => [s.key, s]));
+      const sink = new ServerSink(state, rs, sources, importer.sourceType, importer.preset);
       await importer.run(
         section.files.map((p) => files.get(p)).filter((f): f is ImportFile => f !== undefined),
         sink,

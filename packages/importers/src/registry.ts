@@ -6,6 +6,7 @@ import { googleRecords } from "./google-records";
 import { googleSemantic } from "./google-semantic";
 import { googleTimelineDevice } from "./google-timeline-device";
 import { csvPoints, geojson, kml } from "./geo-files";
+import { outsideTrack } from "./outside-track";
 import { owntracks } from "./owntracks";
 import { fit, gpx, stravaExport, tcx } from "./workouts";
 import type { FileProbe, Importer, ImportFile } from "./types";
@@ -13,6 +14,7 @@ import { probeFile } from "./util/files";
 
 /** Order matters: sections run in this order, so device tracks exist before visits attach to them. */
 export const IMPORTERS: readonly Importer[] = [
+  outsideTrack,
   googleRecords,
   googleSemantic,
   googleTimelineDevice,
