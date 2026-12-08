@@ -38,42 +38,35 @@ import type {
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { api, errorMessage, notifyError } from "../api";
-import { useUser } from "../auth";
-import { formatCount, formatDateTime, formatDistance } from "../format";
-import { MapIcon } from "../icons";
+import { api, errorMessage, notifyError, qk } from "../api";
+import { useUser } from "../auth/session";
+import { formatArea, formatCount, formatDateTime, formatDistance } from "../lib/format";
+import { MapIcon } from "../components/icons";
 import { contentsOf } from "../map/CollectionRows";
-import { StyleModal, type StyleTarget } from "../map/StyleModal";
-import { itemCount } from "../places/CollectionPicker";
-import {
-  CollectionModal,
-  CollectionChip,
-  collectionLabel,
-  NoteModal,
-  PlaceModal,
-  useCollections,
-  useInvalidatePlaces,
-} from "../places/common";
-import { flatten, MetaRows, PLACE_SOURCE_LABELS, PlaceDetails, placeWhen, sourceLabel } from "../places/PlaceDetails";
+import { StyleModal, type StyleTarget } from "./StyleModal";
+import { itemCount } from "./CollectionPicker";
+import { CollectionModal, CollectionChip, collectionLabel, NoteModal, PlaceModal } from "./common";
+import { flatten, MetaRows, PLACE_SOURCE_LABELS, PlaceDetails, placeWhen, sourceLabel } from "./PlaceDetails";
+import { useCollections, useInvalidateCollections } from "../queries";
 
 const PAGE = 100;
 
-type Filter = { kind: "all" } | { kind: "none" } | { kind: "tag"; id: string } | { kind: "group"; id: string };
+type Filter = { kind: "all" } | { kind: "none" } | { kind: "collection"; id: string } | { kind: "folder"; id: string };
 type Tab = "places" | "notes" | "lines";
 
 export function CollectionsPage() {
-  const maps = useCollections();
+  const collections = useCollections();
   const navigate = useNavigate();
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
   const [tab, setTab] = useState<Tab>("places");
   const [styling, setStyling] = useState<StyleTarget | null>(null);
   const [editing, setEditing] = useState<Collection | null>(null);
   const [merging, setMerging] = useState<Collection | null>(null);
-  const [deleting, setDeleting] = useState<{ tag?: Collection; group?: Folder } | null>(null);
+  const [deleting, setDeleting] = useState<{ collection?: Collection; folder?: Folder } | null>(null);
 
-  const all = maps.data?.collections ?? [];
-  const tag = filter.kind === "tag" ? all.find((t) => t.id === filter.id) : undefined;
-  const folder = filter.kind === "group" ? maps.data?.folders.find((g) => g.id === filter.id) : undefined;
+  const all = collections.data?.collections ?? [];
+  const tag = filter.kind === "collection" ? all.find((t) => t.id === filter.id) : undefined;
+  const folder = filter.kind === "folder" ? collections.data?.folders.find((g) => g.id === filter.id) : undefined;
   const inFolder = (folderId: string) => all.filter((t) => t.folderId === folderId);
   const title = tag?.name ?? folder?.name ?? (filter.kind === "none" ? "In no collection" : "All places & notes");
   const mapLink = tag
@@ -86,7 +79,7 @@ export function CollectionsPage() {
   // Lines and areas belong to one collection, so they're only listed for one.
   const activeTab: Tab = tab === "lines" && !tag ? "places" : tab;
   const onDeleted = (id: string) => {
-    if ((filter.kind === "tag" || filter.kind === "group") && filter.id === id) setFilter({ kind: "all" });
+    if ((filter.kind === "collection" || filter.kind === "folder") && filter.id === id) setFilter({ kind: "all" });
   };
 
   return (
@@ -95,7 +88,7 @@ export function CollectionsPage() {
         filter={filter}
         onFilter={setFilter}
         onEdit={setEditing}
-        onStyle={(t) => setStyling({ kind: "map", map: t })}
+        onStyle={(t) => setStyling({ kind: "collection", collection: t })}
         onMerge={setMerging}
         onDelete={setDeleting}
       />
@@ -119,7 +112,7 @@ export function CollectionsPage() {
           <Group gap="xs">
             {tag && (
               <>
-                <Button variant="default" onClick={() => setStyling({ kind: "map", map: tag })}>
+                <Button variant="default" onClick={() => setStyling({ kind: "collection", collection: tag })}>
                   Style…
                 </Button>
                 <Button variant="default" onClick={() => setEditing(tag)}>
@@ -146,22 +139,24 @@ export function CollectionsPage() {
             {tag && <Tabs.Tab value="lines">Lines & areas ({formatCount(tag.lineCount + tag.areaCount)})</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="places" pt="sm">
-            <PlacesTab filter={filter} map={tag ?? null} onStyle={setStyling} />
+            <PlacesTab filter={filter} collection={tag ?? null} onStyle={setStyling} />
           </Tabs.Panel>
           <Tabs.Panel value="notes" pt="sm">
-            <NotesTab filter={filter} map={tag ?? null} onStyle={setStyling} />
+            <NotesTab filter={filter} collection={tag ?? null} onStyle={setStyling} />
           </Tabs.Panel>
           {tag && (
             <Tabs.Panel value="lines" pt="sm">
-              <LinesTab map={tag} onStyle={setStyling} />
+              <LinesTab collection={tag} onStyle={setStyling} />
             </Tabs.Panel>
           )}
         </Tabs>
       </Stack>
 
-      {editing && <CollectionModal tag={editing} onClose={() => setEditing(null)} />}
+      {editing && <CollectionModal collection={editing} onClose={() => setEditing(null)} />}
       {styling && <StyleModal target={styling} onClose={() => setStyling(null)} />}
-      {merging && <MergeModal tag={merging} tags={all} onClose={() => setMerging(null)} onMerged={onDeleted} />}
+      {merging && (
+        <MergeModal collection={merging} collections={all} onClose={() => setMerging(null)} onMerged={onDeleted} />
+      )}
       {deleting && <DeleteModal {...deleting} onClose={() => setDeleting(null)} onDeleted={onDeleted} />}
     </Group>
   );
@@ -180,23 +175,23 @@ function changedMessage(r: { updated: number; kept: number }, noun: string): str
 
 function CollectionMenu({
   label,
-  tags,
+  collections,
   onPick,
 }: {
   label: string;
-  tags: Collection[];
+  collections: Collection[];
   onPick: (t: Collection) => void;
 }) {
   return (
     <Menu position="bottom-start">
       <Menu.Target>
-        <Button size="xs" variant="light" disabled={tags.length === 0}>
+        <Button size="xs" variant="light" disabled={collections.length === 0}>
           {label} ▾
         </Button>
       </Menu.Target>
       <Menu.Dropdown>
         <ScrollArea.Autosize mah={320}>
-          {tags.map((t) => (
+          {collections.map((t) => (
             <Menu.Item key={t.id} onClick={() => onPick(t)}>
               {collectionLabel(t)}
             </Menu.Item>
@@ -303,16 +298,16 @@ const ownStyle = (s: ItemStyle | null) =>
 
 function PlacesTab({
   filter,
-  map,
+  collection,
   onStyle,
 }: {
   filter: Filter;
-  map: Collection | null;
+  collection: Collection | null;
   onStyle: (t: StyleTarget) => void;
 }) {
   const tz = useUser().timezone;
-  const maps = useCollections();
-  const invalidate = useInvalidatePlaces();
+  const collections = useCollections();
+  const invalidate = useInvalidateCollections();
   const [source, setSource] = useState("all");
   const [search, setSearch] = useState("");
   const [q] = useDebouncedValue(search.trim(), 250);
@@ -321,20 +316,23 @@ function PlacesTab({
   const [open, setOpen] = useState<string | null>(null);
   const query: PlaceListQuery = {
     q: q || undefined,
-    collection: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
-    folder: filter.kind === "group" ? filter.id : undefined,
+    collection: filter.kind === "collection" ? filter.id : filter.kind === "none" ? "none" : undefined,
+    folder: filter.kind === "folder" ? filter.id : undefined,
     source: source === "all" ? undefined : source,
     offset: (page - 1) * PAGE,
     limit: PAGE,
   };
   const places = useQuery({
-    queryKey: ["place-list", query],
+    queryKey: qk.placeList(query),
     queryFn: () => api.places.list(query),
     placeholderData: keepPreviousData,
   });
   const rows = places.data?.items ?? [];
   const sel = useSelection(rows);
-  const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
+  const tagById = useMemo(
+    () => new Map((collections.data?.collections ?? []).map((t) => [t.id, t])),
+    [collections.data],
+  );
   const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.collectionIds));
 
   const setTags = useMutation({
@@ -362,13 +360,13 @@ function PlacesTab({
       title: ids.length === 1 ? `“${first?.name ?? "place"}”` : `${ids.length} places`,
       places: ids,
       style: first?.style ?? null,
-      map,
+      collection,
     });
 
   // Visited places belong to tracks (their visits), not here.
   const sources = [
     { value: "all", label: "All sources" },
-    ...(maps.data?.placeSources ?? [])
+    ...(collections.data?.placeSources ?? [])
       .filter((s) => s.source !== "google-visit")
       .map((s) => ({
         value: s.source,
@@ -408,12 +406,12 @@ function PlacesTab({
             </Text>
             <CollectionMenu
               label="Add to"
-              tags={maps.data?.collections ?? []}
+              collections={collections.data?.collections ?? []}
               onPick={(t) => setTags.mutate({ add: [t.id] })}
             />
             <CollectionMenu
               label="Remove from"
-              tags={(maps.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
+              collections={(collections.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
               onPick={(t) => setTags.mutate({ remove: [t.id] })}
             />
             <Button
@@ -486,7 +484,7 @@ function PlacesTab({
                   <Group gap={4}>
                     {p.collectionIds.map((id) => {
                       const t = tagById.get(id);
-                      return t ? <CollectionChip key={id} tag={t} /> : null;
+                      return t ? <CollectionChip key={id} collection={t} /> : null;
                     })}
                   </Group>
                 </Table.Td>
@@ -542,16 +540,16 @@ function PlacesTab({
 
 function NotesTab({
   filter,
-  map,
+  collection,
   onStyle,
 }: {
   filter: Filter;
-  map: Collection | null;
+  collection: Collection | null;
   onStyle: (t: StyleTarget) => void;
 }) {
   const tz = useUser().timezone;
-  const maps = useCollections();
-  const invalidate = useInvalidatePlaces();
+  const collections = useCollections();
+  const invalidate = useInvalidateCollections();
   const [search, setSearch] = useState("");
   const [q] = useDebouncedValue(search.trim(), 250);
   const [page, setPage] = useState(1);
@@ -559,19 +557,22 @@ function NotesTab({
   const [open, setOpen] = useState<string | null>(null);
   const query: NoteListQuery = {
     q: q || undefined,
-    collection: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
-    folder: filter.kind === "group" ? filter.id : undefined,
+    collection: filter.kind === "collection" ? filter.id : filter.kind === "none" ? "none" : undefined,
+    folder: filter.kind === "folder" ? filter.id : undefined,
     offset: (page - 1) * PAGE,
     limit: PAGE,
   };
   const notes = useQuery({
-    queryKey: ["note-list", query],
+    queryKey: qk.noteList(query),
     queryFn: () => api.notes.list(query),
     placeholderData: keepPreviousData,
   });
   const rows = notes.data?.items ?? [];
   const sel = useSelection(rows);
-  const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
+  const tagById = useMemo(
+    () => new Map((collections.data?.collections ?? []).map((t) => [t.id, t])),
+    [collections.data],
+  );
   const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.collectionIds));
 
   const setTags = useMutation({
@@ -599,7 +600,7 @@ function NotesTab({
       title: ids.length === 1 ? `“${first?.title ?? "note"}”` : `${ids.length} notes`,
       notes: ids,
       style: first?.style ?? null,
-      map,
+      collection,
     });
 
   return (
@@ -620,12 +621,12 @@ function NotesTab({
             </Text>
             <CollectionMenu
               label="Add to"
-              tags={maps.data?.collections ?? []}
+              collections={collections.data?.collections ?? []}
               onPick={(t) => setTags.mutate({ add: [t.id] })}
             />
             <CollectionMenu
               label="Remove from"
-              tags={(maps.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
+              collections={(collections.data?.collections ?? []).filter((t) => selectedTags.has(t.id))}
               onPick={(t) => setTags.mutate({ remove: [t.id] })}
             />
             <Button
@@ -697,7 +698,7 @@ function NotesTab({
                   <Group gap={4}>
                     {n.collectionIds.map((id) => {
                       const t = tagById.get(id);
-                      return t ? <CollectionChip key={id} tag={t} /> : null;
+                      return t ? <CollectionChip key={id} collection={t} /> : null;
                     })}
                   </Group>
                 </Table.Td>
@@ -763,29 +764,26 @@ function NotesTab({
 // ---------- lines & areas ----------
 
 function measure(f: FeatureRow): string {
-  if (f.kind === "area" && f.areaM2 !== null)
-    return f.areaM2 >= 1_000_000
-      ? `${(f.areaM2 / 1_000_000).toFixed(2)} km²`
-      : `${formatCount(Math.round(f.areaM2))} m²`;
+  if (f.kind === "area" && f.areaM2 !== null) return formatArea(f.areaM2);
   if (f.lengthM !== null) return formatDistance(f.lengthM);
   return "—";
 }
 
-function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget) => void }) {
+function LinesTab({ collection, onStyle }: { collection: Collection; onStyle: (t: StyleTarget) => void }) {
   const tz = useUser().timezone;
-  const maps = useCollections();
-  const invalidate = useInvalidatePlaces();
+  const collections = useCollections();
+  const invalidate = useInvalidateCollections();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
-  const query = { collection: map.id, offset: (page - 1) * PAGE, limit: PAGE };
+  const query = { collection: collection.id, offset: (page - 1) * PAGE, limit: PAGE };
   const features = useQuery({
-    queryKey: ["feature-list", query],
+    queryKey: qk.featureList(query),
     queryFn: () => api.features.list(query),
     placeholderData: keepPreviousData,
   });
   const rows = features.data?.items ?? [];
   const sel = useSelection(rows);
-  const others = (maps.data?.collections ?? []).filter((t) => t.id !== map.id);
+  const others = (collections.data?.collections ?? []).filter((t) => t.id !== collection.id);
   const move = useMutation({
     mutationFn: async ({ ids, to }: { ids: string[]; to: string }) => {
       for (const id of ids) await api.features.update(id, { collectionId: to });
@@ -812,7 +810,7 @@ function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget)
       title: ids.length === 1 ? `“${first?.name ?? "line or area"}”` : `${ids.length} lines and areas`,
       features: ids,
       style: first?.style ?? null,
-      map,
+      collection,
     });
 
   return (
@@ -825,7 +823,7 @@ function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget)
             </Text>
             <CollectionMenu
               label="Move to"
-              tags={others}
+              collections={others}
               onPick={(t) => move.mutate({ ids: [...sel.selected], to: t.id })}
             />
             <Button
@@ -897,7 +895,7 @@ function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget)
                 </Table.Td>
                 <Table.Td>
                   <Group gap={2} wrap="nowrap">
-                    <ShowOnMap to={`/map?collections=${map.id}`} />
+                    <ShowOnMap to={`/map?collections=${collection.id}`} />
                     <RowMenu>
                       <Menu.Item onClick={() => setOpen(open === f.id ? null : f.id)}>
                         {open === f.id ? "Hide details" : "Details"}
@@ -946,14 +944,14 @@ function FoldersPanel({
   onEdit: (t: Collection) => void;
   onStyle: (t: Collection) => void;
   onMerge: (t: Collection) => void;
-  onDelete: (d: { tag?: Collection; group?: Folder }) => void;
+  onDelete: (d: { collection?: Collection; folder?: Folder }) => void;
 }) {
-  const maps = useCollections();
+  const collections = useCollections();
   const navigate = useNavigate();
-  const [newMap, setNewMap] = useState<{ folderId?: string | null } | null>(null);
-  const [folderModal, setFolderModal] = useState<{ group?: Folder } | null>(null);
-  const tags = maps.data?.collections ?? [];
-  const folders = maps.data?.folders ?? [];
+  const [newCollection, setNewCollection] = useState<{ folderId?: string | null } | null>(null);
+  const [folderModal, setFolderModal] = useState<{ folder?: Folder } | null>(null);
+  const tags = collections.data?.collections ?? [];
+  const folders = collections.data?.folders ?? [];
   const loose = tags.filter((t) => !t.folderId);
   const active = (f: Filter) => f.kind === filter.kind && ("id" in f ? "id" in filter && f.id === filter.id : true);
 
@@ -1009,7 +1007,7 @@ function FoldersPanel({
             Merge into…
           </Menu.Item>
           <Menu.Divider />
-          <Menu.Item color="red" disabled={t.system !== null} onClick={() => onDelete({ tag: t })}>
+          <Menu.Item color="red" disabled={t.system !== null} onClick={() => onDelete({ collection: t })}>
             Delete collection
           </Menu.Item>
         </Menu.Dropdown>
@@ -1028,19 +1026,21 @@ function FoldersPanel({
             <Button size="compact-xs" variant="subtle" onClick={() => setFolderModal({})}>
               + Folder
             </Button>
-            <Button size="compact-xs" variant="light" onClick={() => setNewMap({})}>
+            <Button size="compact-xs" variant="light" onClick={() => setNewCollection({})}>
               + Collection
             </Button>
           </Group>
         </Group>
         {row({ kind: "all" }, "All places & notes", null)}
         {row({ kind: "none" }, "In no collection", null)}
-        {maps.isLoading && <Loader size="xs" m="xs" />}
-        {loose.map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t)))}
+        {collections.isLoading && <Loader size="xs" m="xs" />}
+        {loose.map((t) =>
+          row({ kind: "collection", id: t.id }, <CollectionName collection={t} />, itemCount(t), tagMenu(t)),
+        )}
         {folders.map((g) => (
           <Stack key={g.id} gap={2} mt={6}>
             {row(
-              { kind: "group", id: g.id },
+              { kind: "folder", id: g.id },
               <b>{g.name}</b>,
               g.collectionCount,
               <Menu position="bottom-end">
@@ -1062,10 +1062,12 @@ function FoldersPanel({
                     }>
                     Show all on map
                   </Menu.Item>
-                  <Menu.Item onClick={() => setNewMap({ folderId: g.id })}>New collection in {g.name}…</Menu.Item>
-                  <Menu.Item onClick={() => setFolderModal({ group: g })}>Rename…</Menu.Item>
+                  <Menu.Item onClick={() => setNewCollection({ folderId: g.id })}>
+                    New collection in {g.name}…
+                  </Menu.Item>
+                  <Menu.Item onClick={() => setFolderModal({ folder: g })}>Rename…</Menu.Item>
                   <Menu.Divider />
-                  <Menu.Item color="red" onClick={() => onDelete({ group: g })}>
+                  <Menu.Item color="red" onClick={() => onDelete({ folder: g })}>
                     Delete folder
                   </Menu.Item>
                 </Menu.Dropdown>
@@ -1073,46 +1075,54 @@ function FoldersPanel({
             )}
             {tags
               .filter((t) => t.folderId === g.id)
-              .map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t), true))}
+              .map((t) =>
+                row(
+                  { kind: "collection", id: t.id },
+                  <CollectionName collection={t} />,
+                  itemCount(t),
+                  tagMenu(t),
+                  true,
+                ),
+              )}
           </Stack>
         ))}
       </Stack>
 
-      {newMap && (
+      {newCollection && (
         <CollectionModal
-          defaultFolderId={newMap.folderId}
+          defaultFolderId={newCollection.folderId}
           onClose={(created) => {
-            setNewMap(null);
-            if (created) onFilter({ kind: "tag", id: created.id });
+            setNewCollection(null);
+            if (created) onFilter({ kind: "collection", id: created.id });
           }}
         />
       )}
-      {folderModal && <FolderModal group={folderModal.group} onClose={() => setFolderModal(null)} />}
+      {folderModal && <FolderModal folder={folderModal.folder} onClose={() => setFolderModal(null)} />}
     </Paper>
   );
 }
 
-function MapName({ tag }: { tag: Collection }) {
+function CollectionName({ collection }: { collection: Collection }) {
   return (
     <>
-      <span style={{ color: tag.color ?? undefined }}>●</span> {tag.name}
+      <span style={{ color: collection.color ?? undefined }}>●</span> {collection.name}
     </>
   );
 }
 
-function FolderModal({ group, onClose }: { group?: Folder; onClose: () => void }) {
-  const invalidate = useInvalidatePlaces();
-  const [name, setName] = useState(group?.name ?? "");
+function FolderModal({ folder, onClose }: { folder?: Folder; onClose: () => void }) {
+  const invalidate = useInvalidateCollections();
+  const [name, setName] = useState(folder?.name ?? "");
   const save = useMutation({
     mutationFn: () =>
-      group ? api.folders.update(group.id, { name: name.trim() }) : api.folders.create({ name: name.trim() }),
+      folder ? api.folders.update(folder.id, { name: name.trim() }) : api.folders.create({ name: name.trim() }),
     onSuccess: async () => {
       await invalidate();
       onClose();
     },
   });
   return (
-    <Modal opened onClose={onClose} title={group ? "Rename folder" : "New folder"}>
+    <Modal opened onClose={onClose} title={folder ? "Rename folder" : "New folder"}>
       <Stack>
         {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
@@ -1130,38 +1140,41 @@ function FolderModal({ group, onClose }: { group?: Folder; onClose: () => void }
 }
 
 function MergeModal({
-  tag,
-  tags,
+  collection,
+  collections,
   onClose,
   onMerged,
 }: {
-  tag: Collection;
-  tags: Collection[];
+  collection: Collection;
+  collections: Collection[];
   onClose: () => void;
   onMerged: (id: string) => void;
 }) {
-  const invalidate = useInvalidatePlaces();
+  const invalidate = useInvalidateCollections();
   const [into, setInto] = useState<string | null>(null);
   const merge = useMutation({
-    mutationFn: () => api.collections.merge(tag.id, into!),
+    mutationFn: () => api.collections.merge(collection.id, into!),
     onSuccess: async (t) => {
       await invalidate();
-      notifications.show({ message: `Merged “${tag.name}” into “${t.name}”` });
-      onMerged(tag.id);
+      notifications.show({ message: `Merged “${collection.name}” into “${t.name}”` });
+      onMerged(collection.id);
       onClose();
     },
   });
   return (
-    <Modal opened onClose={onClose} title={`Merge “${tag.name}”`}>
+    <Modal opened onClose={onClose} title={`Merge “${collection.name}”`}>
       <Stack>
         {merge.error && <Alert color="red">{errorMessage(merge.error)}</Alert>}
         <Text size="sm">
-          Everything in it ({contentsOf(tag)}) moves to the collection you pick, and “{tag.name}” is deleted.
+          Everything in it ({contentsOf(collection)}) moves to the collection you pick, and “{collection.name}” is
+          deleted.
         </Text>
         <Select
           label="Into"
           searchable
-          data={tags.filter((t) => t.id !== tag.id).map((t) => ({ value: t.id, label: collectionLabel(t) }))}
+          data={collections
+            .filter((t) => t.id !== collection.id)
+            .map((t) => ({ value: t.id, label: collectionLabel(t) }))}
           value={into}
           onChange={setInto}
         />
@@ -1179,33 +1192,33 @@ function MergeModal({
 }
 
 function DeleteModal({
-  tag,
-  group,
+  collection,
+  folder,
   onClose,
   onDeleted,
 }: {
-  tag?: Collection;
-  group?: Folder;
+  collection?: Collection;
+  folder?: Folder;
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
-  const invalidate = useInvalidatePlaces();
+  const invalidate = useInvalidateCollections();
   const remove = useMutation({
-    mutationFn: () => (tag ? api.collections.remove(tag.id) : api.folders.remove(group!.id)),
+    mutationFn: () => (collection ? api.collections.remove(collection.id) : api.folders.remove(folder!.id)),
     onSuccess: async () => {
       await invalidate();
-      onDeleted(tag?.id ?? group!.id);
+      onDeleted(collection?.id ?? folder!.id);
       onClose();
     },
   });
-  const name = tag?.name ?? group?.name;
-  const lines = tag ? tag.lineCount + tag.areaCount : 0;
+  const name = collection?.name ?? folder?.name;
+  const lines = collection ? collection.lineCount + collection.areaCount : 0;
   return (
     <Modal opened onClose={onClose} title={`Delete “${name}”?`}>
       <Stack>
         {remove.error && <Alert color="red">{errorMessage(remove.error)}</Alert>}
         <Text size="sm">
-          {tag
+          {collection
             ? `The collection goes${lines ? `, with its ${formatCount(lines)} lines and areas` : ""}. Its places and notes stay (in their other collections, or in none).`
             : "The folder goes; its collections stay, outside any folder."}
         </Text>

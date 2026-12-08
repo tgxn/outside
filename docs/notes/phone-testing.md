@@ -14,7 +14,7 @@ The phone only talks to the **API** (port 3000), never to Vite. Pick one:
 
 The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for testing at home.
 
-**B. Deployed behind Traefik (the real setup).** Run the compose files in `docker/` with the Traefik override ([14 Deployment](../14-deployment.md#compose-files-docker)) so it's at your `PUBLIC_URL`.
+**B. Deployed behind Traefik (the real setup).** Run the compose files in `docker/` with the Traefik override ([14 Deployment](../14-deployment.md#install-with-docker-compose)) so it's at your `PUBLIC_URL`.
 
 1. If your certificates come from a private CA, install that CA on the phone: Settings → Security → Encryption & credentials → Install a certificate → **CA certificate**. The app trusts user-installed CAs.
 2. Off home Wi-Fi, connect the VPN. Without it the app just queues and uploads later.

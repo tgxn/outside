@@ -88,7 +88,7 @@ MQTT and Home Assistant connection details aren't environment variables. They're
 
 1. `docker compose pull && docker compose up -d`. If you pin `OUTSIDE_VERSION` in `.env`, change it first. Check the release notes for changes to `compose.yml`.
 2. Migrations run automatically on start. A failed migration stops startup, and the previous container keeps the data untouched.
-3. If `@outside/pipeline`'s `PIPELINE_VERSION` changed, the daily cron re-processes tracks in the background. Existing versions are served meanwhile.
+3. If `@outside/pipeline`'s `PIPELINE_VERSION` changed, the worker re-processes every track in the background when it starts. Existing versions are served meanwhile.
 
 ### Upgrading from 0.3
 

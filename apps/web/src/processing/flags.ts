@@ -1,11 +1,12 @@
 import { DROP_FLAGS, type FlagId } from "@outside/pipeline";
+import { NEUTRAL_GREY } from "../lib/colors";
 
 /** Point categories in the editor: a flag, or kept (moving / in a stay). */
 export type PointKind = FlagId | "kept" | "stationary";
 
 export const KIND_INFO: Record<PointKind, { label: string; color: string }> = {
   kept: { label: "Kept", color: "#495057" },
-  stationary: { label: "Kept (in a stay)", color: "#868e96" },
+  stationary: { label: "Kept (in a stay)", color: NEUTRAL_GREY },
   gap_jump: { label: "Gap jump (kept)", color: "#1c7ed6" },
   smoothed: { label: "Smoothed", color: "#495057" },
   low_accuracy: { label: "Low accuracy", color: "#f08c00" },

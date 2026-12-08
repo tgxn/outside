@@ -2,6 +2,7 @@
 // Google Timeline's own modes win (they come from the phone's activity recognition); otherwise the
 // mode processing found from speed (and the point's activity, where recorded).
 import type { SegmentOut } from "@outside/shared";
+import { NEUTRAL_GREY, NO_DATA_COLOR } from "../lib/colors";
 
 export interface ModeInfo {
   key: string;
@@ -10,7 +11,7 @@ export interface ModeInfo {
 }
 
 export const MODES: ModeInfo[] = [
-  { key: "still", label: "At a place", color: "#868e96" },
+  { key: "still", label: "At a place", color: NEUTRAL_GREY },
   { key: "walk", label: "Walking", color: "#2f9e44" },
   { key: "run", label: "Running", color: "#94d82d" },
   { key: "cycle", label: "Cycling", color: "#0c8599" },
@@ -19,7 +20,7 @@ export const MODES: ModeInfo[] = [
   { key: "train", label: "Train & tram", color: "#7048e8" },
   { key: "boat", label: "Boat", color: "#1c7ed6" },
   { key: "flight", label: "Flying", color: "#e03131" },
-  { key: "unknown", label: "Unknown", color: "#adb5bd" }, // = NO_DATA_COLOR
+  { key: "unknown", label: "Unknown", color: NO_DATA_COLOR },
 ];
 const BY_KEY = new Map(MODES.map((m) => [m.key, m]));
 export const modeInfo = (key: string): ModeInfo => BY_KEY.get(key) ?? BY_KEY.get("unknown")!;

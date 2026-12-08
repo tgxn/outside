@@ -5,9 +5,9 @@
 // builds them from each feature's own style or its collection's. The shapes are in markerIcons.tsx.
 import { MARKER_ICONS } from "@outside/shared";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { NOTE_MARKER, paintMarker, type Shape } from "./markerIcons";
+import { NOTE_MARKER, paintMarker, type Shape } from "../collections/markerIcons";
 
-export { NOTE_MARKER } from "./markerIcons";
+export { NOTE_MARKER } from "../collections/markerIcons";
 
 /** Logical size of a marker at size 1 (the disc is 20/24 of it, so about 17 px across). */
 const SIZE = 21;

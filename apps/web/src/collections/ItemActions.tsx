@@ -5,11 +5,12 @@ import type { Collection, ItemStyle, NoteRow, PlaceRow } from "@outside/shared";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, notifyError } from "../api";
-import { useUser } from "../auth";
-import { formatDateTime } from "../format";
-import { StyleModal } from "../map/StyleModal";
-import { CollectionChip, collectionLabel, NoteModal, PlaceModal, useCollections, useInvalidatePlaces } from "./common";
+import { useUser } from "../auth/session";
+import { formatDateTime } from "../lib/format";
+import { StyleModal } from "./StyleModal";
+import { CollectionChip, collectionLabel, NoteModal, PlaceModal } from "./common";
 import { PlaceDetails } from "./PlaceDetails";
+import { useCollections, useInvalidateCollections } from "../queries";
 
 /** MapLibre hands array properties back as JSON strings. */
 function idsOf(v: unknown): string[] {
@@ -25,7 +26,7 @@ function idsOf(v: unknown): string[] {
 }
 
 /** An item's own style, from the properties the map draws with. */
-export function styleOf(props: Record<string, unknown>): ItemStyle | null {
+function styleOf(props: Record<string, unknown>): ItemStyle | null {
   const s: ItemStyle = {};
   if (typeof props.styleColor === "string") s.color = props.styleColor;
   if (typeof props.styleIcon === "string") s.icon = props.styleIcon as ItemStyle["icon"];
@@ -41,11 +42,11 @@ const strOrNull = (v: unknown) => (typeof v === "string" && v !== "" ? v : null)
 /** Menu of collections to pick one from. */
 function CollectionMenu({
   label,
-  maps,
+  collections,
   onPick,
 }: {
   label: string;
-  maps: Collection[];
+  collections: Collection[];
   onPick: (m: Collection) => void;
 }) {
   return (
@@ -57,12 +58,12 @@ function CollectionMenu({
       </Menu.Target>
       <Menu.Dropdown>
         <ScrollArea.Autosize mah={260}>
-          {maps.length === 0 && (
+          {collections.length === 0 && (
             <Text size="xs" c="dimmed" p="xs">
               No other collections
             </Text>
           )}
-          {maps.map((t) => (
+          {collections.map((t) => (
             <Menu.Item key={t.id} onClick={() => onPick(t)}>
               {collectionLabel(t)}
             </Menu.Item>
@@ -142,15 +143,15 @@ export function ItemActions({
   const tz = useUser().timezone;
   const id = String(props.id);
   const kind = props.kind as "place" | "note" | "feature";
-  const maps = useCollections();
-  const invalidate = useInvalidatePlaces();
+  const collections = useCollections();
+  const invalidate = useInvalidateCollections();
   // Updated here straight away; the map's data catches up when it refetches.
   const [collectionIds, setCollectionIds] = useState(() =>
     kind === "feature" ? [String(props.collectionId)] : idsOf(props.collectionIds),
   );
   const [editing, setEditing] = useState(false);
   const [styling, setStyling] = useState(false);
-  const all = maps.data?.collections ?? [];
+  const all = collections.data?.collections ?? [];
   const mine = all.filter((t) => collectionIds.includes(t.id));
   const others = all.filter((t) => !collectionIds.includes(t.id));
 
@@ -220,13 +221,13 @@ export function ItemActions({
       {mine.length > 0 && (
         <Group gap={4}>
           {mine.map((t) => (
-            <CollectionChip key={t.id} tag={t} />
+            <CollectionChip key={t.id} collection={t} />
           ))}
         </Group>
       )}
       <Group gap={4}>
         {kind === "feature" ? (
-          <CollectionMenu label="Move to" maps={others} onPick={(t) => move.mutate(t.id)} />
+          <CollectionMenu label="Move to" collections={others} onPick={(t) => move.mutate(t.id)} />
         ) : (
           <CollectionsMenu
             mine={mine}
@@ -269,7 +270,7 @@ export function ItemActions({
             title: `“${name}”`,
             ...(kind === "place" ? { places: [id] } : kind === "note" ? { notes: [id] } : { features: [id] }),
             style,
-            map: mine[0] ?? null,
+            collection: mine[0] ?? null,
           }}
           onClose={() => setStyling(false)}
         />

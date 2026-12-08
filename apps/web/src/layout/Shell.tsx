@@ -15,7 +15,7 @@ import { useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { api } from "../api";
 import logoMark from "../assets/logo-mark-64.png";
-import { useUser } from "../auth";
+import { useUser } from "../auth/session";
 import { useLiveStream } from "../live";
 import { AppearanceModal } from "./AppearanceModal";
 

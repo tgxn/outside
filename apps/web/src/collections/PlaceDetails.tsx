@@ -3,9 +3,9 @@
 import { Anchor, Group, Loader, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../api";
-import { useUser } from "../auth";
-import { formatDateTime } from "../format";
+import { api, qk } from "../api";
+import { useUser } from "../auth/session";
+import { formatDateTime } from "../lib/format";
 
 export const PLACE_SOURCE_LABELS: Record<string, string> = {
   manual: "Added by you",
@@ -24,10 +24,6 @@ export const PLACE_SOURCE_LABELS: Record<string, string> = {
 const VERB: Record<string, string> = { "google-review": "Reviewed", "google-labeled": "Labelled" };
 
 export const sourceLabel = (source: string) => PLACE_SOURCE_LABELS[source] ?? source;
-
-export function formatDate(ms: number, tz: string): string {
-  return new Date(ms).toLocaleDateString(undefined, { timeZone: tz, day: "numeric", month: "short", year: "numeric" });
-}
 
 /** "Saved 3 Mar 2021, 14:05" (the source's own time) or "Added 7 Dec 2026, 09:12". */
 export function placeWhen(source: string, ts: number | null, createdAt: number | null, tz: string): string | null {
@@ -79,7 +75,7 @@ export function PlaceDetails({
 }) {
   const tz = useUser().timezone;
   const [open, setOpen] = useState(defaultOpen);
-  const detail = useQuery({ queryKey: ["place-detail", id], queryFn: () => api.places.get(id), enabled: open });
+  const detail = useQuery({ queryKey: qk.placeDetail(id), queryFn: () => api.places.get(id), enabled: open });
   const rows = detail.data
     ? [
         ...flatten(detail.data.details),

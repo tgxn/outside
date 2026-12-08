@@ -1,4 +1,4 @@
-import type { ListResponse, LivePosition, Track } from "@outside/shared";
+import type { ListResponse, LivePosition } from "@outside/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, qk } from "./api";
@@ -24,7 +24,7 @@ export function useLiveStream(): void {
       dirtyTracks.add(pos.trackId);
       window.clearTimeout(pending);
       pending = window.setTimeout(() => {
-        for (const id of dirtyTracks) void queryClient.invalidateQueries({ queryKey: ["points", id] });
+        for (const id of dirtyTracks) void queryClient.invalidateQueries({ queryKey: qk.points(id) });
         dirtyTracks.clear();
         void queryClient.invalidateQueries({ queryKey: qk.tracks });
       }, 1500);
@@ -40,8 +40,4 @@ export function useLiveStream(): void {
       es.close();
     };
   }, [queryClient]);
-}
-
-export function useTrackColor(tracks: Track[] | undefined) {
-  return (id: string) => tracks?.find((t) => t.id === id)?.color ?? "#868e96";
 }

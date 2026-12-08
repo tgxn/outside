@@ -5,7 +5,7 @@
 
 ## Context
 
-Imports produce overlay layers (one per My Maps file), saved lists (tags), thousands of visited places and many tracks, and none of it can be organised or viewed. The user wants separate, later shareable "maps": a personal map by default where their own markers and notes live, maps that came from imports, and the freedom to pull things (a saved list, a layer, some history) into any map. See [16](../16-maps-and-library.md).
+Imports produce overlay layers (one per My Maps file), saved lists (tags), thousands of visited places and many tracks, and none of it can be organised or viewed. The user wants separate, later shareable "maps": a personal map by default where their own markers and notes live, maps that came from imports, and the freedom to pull things (a saved list, a layer, some history) into any map. (Designed in doc 16, removed in 0.4 once collections replaced maps; it lives on in git history.)
 
 ## Decision
 

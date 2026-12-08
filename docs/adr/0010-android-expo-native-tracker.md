@@ -20,7 +20,7 @@ The tracker must be reliable: it keeps running in the background, survives reboo
 
   This is the same architecture OwnTracks uses.
 
-- **Builds:** **EAS Build** with `development` (dev client APK), `preview` (internal release APK) and `production` profiles. Local `expo prebuild` + Gradle is the fallback.
+- **Builds:** **EAS Build** with `development` (dev client APK), `preview` (internal release APK) and `production` profiles. (Local `expo prebuild` + Gradle was the fallback; see the 2026-12-08 amendment.)
 
 ## Alternatives considered
 
@@ -38,3 +38,7 @@ The tracker must be reliable: it keeps running in the background, survives reboo
 ## Amendment (2026-12-02, step 2 as built)
 
 The module was built with smaller pieces than listed above: a plain `SQLiteOpenHelper` fix store instead of Room, `HttpURLConnection` instead of OkHttp, and a small Android Keystore AES-GCM helper instead of the deprecated EncryptedSharedPreferences. Certificate pinning (TOFU) is deferred; installing the CA on the phone covers HTTPS for now. The decision itself (Expo + our own Kotlin module, built with EAS) is unchanged. Details: [07 Mobile app](../07-mobile-app.md#outside-tracker-native-module).
+
+## Amendment (2026-12-08)
+
+No local builds at all: no `expo prebuild`, Gradle or emulator runs on the development machine (they made it unusable). Every Android build goes through EAS, native changes are checked on a `preview` build, and release APKs are built from a `v*` tag ([ADR 0019](0019-tag-driven-releases.md)). Checks for a mobile change are typecheck, lint and an `expo export` bundle check.

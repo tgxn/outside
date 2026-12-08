@@ -5,13 +5,14 @@ import { Anchor, Box, Group, Stack, Text, TextInput } from "@mantine/core";
 import type { MarkerIcon } from "@outside/shared";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { useUser } from "../auth";
-import { formatCount, formatDateTime } from "../format";
-import { MarkerBadge } from "../map/markerIcons";
-import { placeWhen, sourceLabel } from "./PlaceDetails";
+import { useUser } from "../auth/session";
+import { formatCount, formatDateTime } from "../lib/format";
+import { MarkerBadge } from "../collections/markerIcons";
+import { placeWhen, sourceLabel } from "../collections/PlaceDetails";
+import { NEUTRAL_GREY } from "../lib/colors";
 
 /** A collection that's on. */
-export interface ShownList {
+export interface ListedCollection {
   id: string;
   name: string;
   color: string | null;
@@ -19,19 +20,19 @@ export interface ShownList {
 }
 
 /** A place or note of the collections that are on. */
-export interface ListPlace {
+export interface ListedPlace {
   id: string;
   lon: number;
   lat: number;
   props: Record<string, unknown>;
   /** The shown collections it's in. */
-  lists: ShownList[];
+  collections: ListedCollection[];
 }
 
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 
 /** "Saved 3 Mar 2021, 14:05 · Google saved places", or a note's own time. */
-function whenOf(p: ListPlace, tz: string): string | null {
+function whenOf(p: ListedPlace, tz: string): string | null {
   const ts = num(p.props.ts);
   if (p.props.kind === "note") return ts !== null ? `Note · ${formatDateTime(ts, tz)}` : "Note";
   const source = String(p.props.source ?? "manual");
@@ -44,25 +45,25 @@ type Sort = "name" | "newest";
 export function PlacesList({
   places,
   total,
-  lists,
+  collections,
   loading,
   onPick,
 }: {
   /** Those on screen. */
-  places: ListPlace[];
+  places: ListedPlace[];
   /** How many the shown collections have in all, on screen or not. */
   total: number;
-  lists: ShownList[];
+  collections: ListedCollection[];
   loading: boolean;
-  onPick: (p: ListPlace) => void;
+  onPick: (p: ListedPlace) => void;
 }) {
   const tz = useUser().timezone;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("name");
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const text = (p: ListPlace, k: string) => String(p.props[k] ?? "").toLowerCase();
-    const time = (p: ListPlace) => num(p.props.ts) ?? num(p.props.createdAt) ?? 0;
+    const text = (p: ListedPlace, k: string) => String(p.props[k] ?? "").toLowerCase();
+    const time = (p: ListedPlace) => num(p.props.ts) ?? num(p.props.createdAt) ?? 0;
     return places
       .filter((p) => !q || text(p, "name").includes(q) || text(p, "description").includes(q))
       .sort((a, b) =>
@@ -70,7 +71,7 @@ export function PlacesList({
       );
   }, [places, query, sort]);
 
-  if (lists.length === 0)
+  if (collections.length === 0)
     return (
       <Text size="sm" c="dimmed">
         Tick a collection under <b>Collections</b> to see its places and notes here.
@@ -81,7 +82,7 @@ export function PlacesList({
     <Stack gap={6}>
       <Group justify="space-between" wrap="nowrap">
         <Text size="xs" c="dimmed" truncate>
-          {lists.length === 1 ? lists[0]!.name : `${lists.length} collections`} ·{" "}
+          {collections.length === 1 ? collections[0]!.name : `${collections.length} collections`} ·{" "}
           {loading
             ? "…"
             : places.length < total
@@ -106,21 +107,15 @@ export function PlacesList({
       </Group>
       <Stack gap={0}>
         {shown.map((p) => (
-          <Box
-            key={p.id}
-            className="map-picker-row"
-            px={6}
-            py={5}
-            style={{ cursor: "pointer" }}
-            onClick={() => onPick(p)}>
+          <Box key={p.id} className="hover-row" px={6} py={5} style={{ cursor: "pointer" }} onClick={() => onPick(p)}>
             <Group gap={6} wrap="nowrap" justify="space-between">
               <Text size="sm" truncate>
                 {p.props.name ? String(p.props.name) : p.props.kind === "note" ? "Note" : "Place"}
               </Text>
               <Group gap={2} wrap="nowrap" style={{ flexShrink: 0 }}>
-                {p.lists.map((t) => (
+                {p.collections.map((t) => (
                   <span key={t.id} title={t.name}>
-                    <MarkerBadge icon={t.icon ?? "dot"} color={t.color ?? "#868e96"} size={14} />
+                    <MarkerBadge icon={t.icon ?? "dot"} color={t.color ?? NEUTRAL_GREY} size={14} />
                   </span>
                 ))}
               </Group>

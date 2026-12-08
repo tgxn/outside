@@ -26,6 +26,7 @@ erDiagram
   users ||--o{ notes : owns
   users ||--o{ imports : runs
   tracks ||--o{ track_access : "shared via"
+  tracks ||--o{ track_origins : "found by"
   tracks ||--o{ points : "raw"
   tracks ||--o{ track_versions : "processed into"
   track_versions ||--o{ processed_points : contains
@@ -58,22 +59,22 @@ erDiagram
 
 ### `tracks`
 
-| Column                     | Type                                      | Notes                                                                                                                                                                          |
-| -------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                       | uuid PK                                   |                                                                                                                                                                                |
-| `owner_id`                 | uuid FK → users                           |                                                                                                                                                                                |
-| `name`                     | text NOT NULL                             |                                                                                                                                                                                |
-| `source_type`              | text NOT NULL                             | `phone` \| `import` \| `ha` \| `vehicle` \| `watch` \| `manual`                                                                                                                |
-| `origin_key`               | text NULL                                 | Identity of the source, so importers and integrations can find the track again: `google:deviceTag:123`, `owntracks:alice/pixel`, `ha:device_tracker.car`, `fit:garmin:3412345` |
-| `color`, `icon`            | text                                      |                                                                                                                                                                                |
-| `processing`               | jsonb NOT NULL                            | `{ preset, stages: [{ id, enabled, params }] }` (see [09 Processing](09-processing.md#per-track-config))                                                                       |
-| `processing_rev`           | int NOT NULL default 1                    | Bumped on every config save                                                                                                                                                    |
-| `active_version_id`        | uuid NULL FK → track_versions             | What the UI shows                                                                                                                                                              |
-| `ha_publish`               | boolean NOT NULL default false            | Push the live position to HA                                                                                                                                                   |
-| `point_count`              | bigint, `first_ts`, `last_ts` timestamptz | Cached stats, refreshed by ingest and imports                                                                                                                                  |
-| `created_at`, `updated_at` | timestamptz                               |                                                                                                                                                                                |
+| Column                     | Type                                      | Notes                                                                                                                                                                               |
+| -------------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                       | uuid PK                                   |                                                                                                                                                                                     |
+| `owner_id`                 | uuid FK → users                           |                                                                                                                                                                                     |
+| `name`                     | text NOT NULL                             |                                                                                                                                                                                     |
+| `source_type`              | text NOT NULL                             | `phone` \| `import` \| `ha` \| `vehicle` \| `watch` \| `manual`                                                                                                                     |
+| `origin_key`               | text NULL                                 | The import source the track was created from (informational): `google:deviceTag:123`, `owntracks:alice/pixel`, `fit:garmin:3412345`. Re-imports find tracks through `track_origins` |
+| `color`, `icon`            | text (`color` NOT NULL)                   |                                                                                                                                                                                     |
+| `processing`               | jsonb NOT NULL                            | `{ preset, stages: [{ id, enabled, params }] }` (see [09 Processing](09-processing.md#per-track-config))                                                                            |
+| `processing_rev`           | int NOT NULL default 1                    | Bumped on every config save                                                                                                                                                         |
+| `active_version_id`        | uuid NULL FK → track_versions             | What the UI shows                                                                                                                                                                   |
+| `ha_publish`               | boolean NOT NULL default false            | Push the live position to HA (step 6)                                                                                                                                               |
+| `point_count`              | bigint, `first_ts`, `last_ts` timestamptz | Cached stats, refreshed by ingest and imports                                                                                                                                       |
+| `created_at`, `updated_at` | timestamptz                               |                                                                                                                                                                                     |
 
-UNIQUE `(owner_id, origin_key)` WHERE `origin_key IS NOT NULL`.
+A track can have several origin keys: `track_origins` (below).
 
 ### `track_access`
 
@@ -98,7 +99,6 @@ UNIQUE `(owner_id, origin_key)` WHERE `origin_key IS NOT NULL`.
 | `token_hash`   | text NULL, UNIQUE            | sha256 of the current device token. NULL while `pending` (never paired) or after revoke |
 | `config`       | jsonb                        | Tracking modes, upload policy (see [07 Mobile app](07-mobile-app.md#remote-config))     |
 | `config_rev`   | int                          | Returned in ingest responses. The phone pulls the config when it changes                |
-| `cert_pin`     | text NULL                    | SHA-256 fingerprint the device pinned at pairing (informational)                        |
 | `paired_at`    | timestamptz NULL             | Last time a phone redeemed a pairing code for this device                               |
 | `last_seen_at` | timestamptz                  |                                                                                         |
 | `last_status`  | jsonb                        | Battery, queue length, permission states, app version, tracker mode                     |
@@ -254,7 +254,7 @@ A style (`ItemStyle`) is `{ color?, icon?, size?, opacity?, width? }`. On a coll
 
 ## Track origins
 
-`track_origins` is described in [16 Maps, library & import grouping](16-maps-and-library.md#run-and-storage). `tracks.origin_key` stays as the informational “created from” key; re-imports resolve sources through `track_origins`.
+`track_origins` is described in [08 Importers](08-importers.md#sources-that-hand-off). `tracks.origin_key` stays as the informational “created from” key; re-imports resolve sources through `track_origins`.
 
 ## Imports
 
@@ -283,18 +283,21 @@ Not in the schema yet: each comes with its step, as a generated migration.
 
 ## Redis keyspace
 
-| Key                      | Type                                  | TTL              | Purpose                                                                                                      |
-| ------------------------ | ------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------ |
-| `sess:{sha256(token)}`   | string (JSON `{ userId, createdAt }`) | 30 days, sliding | Web sessions                                                                                                 |
-| `usess:{userId}`         | set of session hashes                 | 30 days          | Lets a password reset or disable end all of a user's sessions                                                |
-| `pair:{code}`            | string (JSON `{ deviceId }`)          | 10 min           | One-time QR pairing codes (redeemed with `GETDEL`)                                                           |
-| `live:{trackId}`         | hash (`ts`, `pos`)                    | none             | Live position, only replaced by a newer `ts`. Later also live-filter state and HA ts                         |
-| `live`                   | pub/sub channel                       | n/a              | SSE fan-out (`position`, `import`, `version` events)                                                         |
-| `proc:pending:{trackId}` | string (min ts ms)                    | 1 h              | Processing debounce window start                                                                             |
-| `cache:q:{sha1(query)}`  | string (JSON)                         | 1 h              | Range query cache. Key includes version IDs, so a new version is a new key                                   |
-| `authfail:{username}`    | counter                               | 15 min           | Failed-login throttling ([05](05-auth-and-permissions.md#threat-notes))                                      |
-| `job:cancel:{importId}`  | string                                | 24 h             | Cancel signal; a running import job checks it every second ([ADR 0004](adr/0004-bee-queue-and-node-cron.md)) |
-| `bq:*`                   | Bee-Queue                             | n/a              | Queue `import` (jobs `analyse`, `run`, `undo`); `process` and `ha` arrive with steps 4 and 6                 |
+| Key                     | Type                                  | TTL              | Purpose                                                                                                             |
+| ----------------------- | ------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sess:{sha256(token)}`  | string (JSON `{ userId, createdAt }`) | 30 days, sliding | Web sessions                                                                                                        |
+| `usess:{userId}`        | set of session hashes                 | 30 days          | Lets a password reset or disable end all of a user's sessions                                                       |
+| `pair:{code}`           | string (JSON `{ deviceId }`)          | 10 min           | One-time QR pairing codes (redeemed with `GETDEL`)                                                                  |
+| `live:{trackId}`        | hash (`ts`, `pos`, `filter`)          | none             | Live position, only replaced by a newer `ts`, and the live filter's state                                           |
+| `live`                  | pub/sub channel                       | n/a              | SSE fan-out (`position`, `import`, `version` events)                                                                |
+| `summary:dirty`         | hash (trackId → earliest new ts, ms)  | none             | Tracks live ingest touched; the worker's 30 s tick renames it to `summary:dirty:processing` and runs them           |
+| `proc:lock:{trackId}`   | string (token)                        | 2 min, refreshed | One processing run per track at a time                                                                              |
+| `proc:full:{trackId}`   | counter                               | none             | Bumped by each full re-run request; a run that sees it change goes round again, so requests collapse                |
+| `authfail:{username}`   | counter                               | 15 min           | Failed-login throttling ([05](05-auth-and-permissions.md#threat-notes))                                             |
+| `job:cancel:{importId}` | string                                | 24 h             | Cancel signal; a running import job checks it every second ([ADR 0004](adr/0004-bee-queue-and-node-cron.md))        |
+| `bq:*`                  | Bee-Queue                             | n/a              | Queues `import` (jobs `analyse`, `run`, `undo`) and `process` (full runs, one id per track); `ha` comes with step 6 |
+
+The per-client limit on login, setup and pairing counts in the API process's memory, not Redis.
 
 Everything in Redis can be lost without losing data. See [ADR 0002](adr/0002-postgis-store-redis-ephemeral-mqtt-transport.md).
 
@@ -303,5 +306,5 @@ Everything in Redis can be lost without losing data. See [ADR 0002](adr/0002-pos
 1. Edit `apps/server/src/db/schema/*.ts`.
 2. `yarn workspace @outside/server db:generate` creates `migrations/NNNN_<name>.sql`. Review the SQL and commit it.
 3. PostGIS geometry columns other than `Point` use `customType` definitions in `db/geo.ts`. `drizzle.config.ts` sets `extensionsFilters: ["postgis"]` so PostGIS's own tables are ignored.
-4. Hand-written SQL (functions, special indexes) goes in `drizzle-kit generate --custom` migrations.
+4. Express what you need in the schema files. Only what drizzle-kit can't generate (so far: the extensions) goes in a `drizzle-kit generate --custom` migration ([ADR 0021](adr/0021-fresh-start.md)).
 5. The server runs pending migrations on start, before listening.

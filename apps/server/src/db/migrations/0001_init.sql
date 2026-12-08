@@ -23,7 +23,6 @@ CREATE TABLE "devices" (
 	"token_hash" text,
 	"config" jsonb NOT NULL,
 	"config_rev" integer DEFAULT 1 NOT NULL,
-	"cert_pin" text,
 	"paired_at" timestamp with time zone,
 	"last_seen_at" timestamp with time zone,
 	"last_status" jsonb,
@@ -125,7 +124,8 @@ CREATE TABLE "processed_points" (
 	"bearing" real,
 	"state" text NOT NULL,
 	"segment_id" uuid,
-	CONSTRAINT "processed_points_version_id_ts_pk" PRIMARY KEY("version_id","ts")
+	CONSTRAINT "processed_points_version_id_ts_pk" PRIMARY KEY("version_id","ts"),
+	CONSTRAINT "processed_points_state_check" CHECK ("processed_points"."state" in ('moving', 'stationary'))
 );
 --> statement-breakpoint
 CREATE TABLE "segments" (
@@ -142,7 +142,9 @@ CREATE TABLE "segments" (
 	"distance_m" real,
 	"place_id" uuid,
 	"import_id" uuid,
-	"stats" jsonb
+	"stats" jsonb,
+	CONSTRAINT "segments_source_check" CHECK ("segments"."source" in ('pipeline', 'import')),
+	CONSTRAINT "segments_kind_check" CHECK ("segments"."kind" in ('stay', 'move'))
 );
 --> statement-breakpoint
 CREATE TABLE "track_days" (
@@ -278,7 +280,8 @@ CREATE TABLE "imports" (
 	"error" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"started_at" timestamp with time zone,
-	"finished_at" timestamp with time zone
+	"finished_at" timestamp with time zone,
+	CONSTRAINT "imports_status_check" CHECK ("imports"."status" in ('uploaded', 'analysing', 'ready', 'running', 'done', 'failed', 'cancelled', 'undone'))
 );
 --> statement-breakpoint
 ALTER TABLE "devices" ADD CONSTRAINT "devices_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { api, errorMessage, qk } from "../api";
 import logo from "../assets/logo-256.png";
-import { useSetupStatus } from "../auth";
+import { useSetupStatus } from "./session";
 
 export function LoginPage() {
   const status = useSetupStatus();

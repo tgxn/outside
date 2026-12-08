@@ -3,9 +3,9 @@
 import { ActionIcon, Button, ColorSwatch, Menu, Stack, Text } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
 import type { Collection } from "@outside/shared";
-import { formatCount } from "../format";
+import { formatCount } from "../lib/format";
 import { PanelHeading, PanelRow } from "../layout/SidePanel";
-import { MarkerBadge } from "./markerIcons";
+import { MarkerBadge } from "../collections/markerIcons";
 
 /** "12 places · 3 notes · 2 lines · 1 area". */
 export function contentsOf(t: Collection): string {
@@ -24,7 +24,7 @@ export function contentsOf(t: Collection): string {
 
 export function CollectionRows(props: {
   /** The collections added to the panel, shown or not. */
-  maps: Collection[];
+  collections: Collection[];
   isOn: (id: string) => boolean;
   /** The colour each is drawn in. */
   colorOf: (m: Collection) => string;
@@ -35,14 +35,14 @@ export function CollectionRows(props: {
   onEdit: (m: Collection) => void;
   onRemove: (id: string) => void;
 }) {
-  const { maps, isOn, colorOf, onToggle, onOnly, onZoom, onStyle, onEdit, onRemove } = props;
+  const { collections, isOn, colorOf, onToggle, onOnly, onZoom, onStyle, onEdit, onRemove } = props;
   // Folders folded away in this browser.
   const [closed, setClosed] = useLocalStorage<Record<string, boolean>>({
     key: "outside.map.foldersClosed",
     defaultValue: {},
   });
   const folders = new Map<string, Collection[]>();
-  for (const m of maps) {
+  for (const m of collections) {
     const k = m.folderName ?? "";
     folders.set(k, [...(folders.get(k) ?? []), m]);
   }
@@ -91,7 +91,7 @@ export function CollectionRows(props: {
     />
   );
 
-  if (maps.length === 0)
+  if (collections.length === 0)
     return (
       <Text size="xs" c="dimmed">
         None added yet. Pick some above, or right-click the map to add a place.

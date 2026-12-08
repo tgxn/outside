@@ -12,7 +12,7 @@ The web and mobile apps both use **MapLibre** (`maplibre-gl` through `react-map-
 | **Muted**        | Vector, OpenMapTiles schema                                        | Low-contrast greys, labels de-emphasised. Designed as a backdrop for data (multi-year lines, fog, heatmap) |
 
 - **Which theme is shown:** the map follows the colour scheme (the system's, or the web app's own toggle). Each scheme has its own theme, **Light** in light mode and **Dark** in dark mode by default (`DEFAULT_THEMES`). People can pick any of the four for each scheme: on the web in the user menu → **Appearance** (stored in the browser), and on the phone in **Settings → Map** (stored on the phone).
-- **Vector tile source (default):** **OpenFreeMap**, free with no API key, serving OSM-derived vector tiles in the OpenMapTiles schema. Our three vector themes are our own style JSON pointing at that source. Glyphs (fonts) and sprites come from the same host by default. **Verify** the current OpenFreeMap TileJSON, glyph and sprite URLs at scaffold time.
+- **Vector tile source (default):** **OpenFreeMap**, free with no API key, serving OSM-derived vector tiles in the OpenMapTiles schema. Our three vector themes are built in code (one OpenMapTiles layer list in `vector.ts`, a palette each) pointing at that source. Glyphs (fonts) and sprites come from the same host by default. The defaults are in `config.ts` (`DEFAULT_MAP_CONFIG`).
 - **Configurable:** the server exposes `GET /api/v1/map-config` → `{ vectorTileJson, glyphs, sprite, rasterOsm }` from env, with OpenFreeMap as the default. The style builders substitute these values. Switching later to self-hosted tiles (Protomaps PMTiles or an OpenMapTiles extract served by the server, see [15](15-build-order.md#ideas)) is then a config change.
 
 ## OSM tile usage policy
@@ -45,24 +45,23 @@ test/styles.test.ts        # every theme passes MapLibre's validateStyleMin; vec
 
 ## Overlay styles
 
-`overlays.ts` exports builders for every Outside layer kind ([11](11-web-frontend.md#map-layer-registry)) so the two platforms match:
+`overlays.ts` holds the paint both apps share for tracks: `trackLinePaint` (a thin opaque long-dash line, 1 → 3 px with zoom, so a recorded track never looks like a collection's solid line or a dotted trip), its casing, track points and the live dot. The web builds the rest itself ([11](11-web-frontend.md#how-layers-are-drawn)):
 
-| Overlay            | Style notes                                                                                                                                                                                                                                                |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Track lines        | A thin opaque long-dash line (1 → 3 px with zoom), so recorded tracks never look like a solid line from a collection or a dotted trip. Track colour, or a time gradient (`line-gradient`, needs `lineMetrics: true`). A gap part is drawn dashed and faint |
-| Raw points / flags | Small circles. Flag palette: kept = track colour, `low_accuracy` = amber, `spike` = magenta, `impossible_speed` = red, `stay_collapsed` = grey                                                                                                             |
-| Stays              | Circle sized by duration, outlined, with a place label when matched                                                                                                                                                                                        |
-| Playback           | Marker with a heading arrow, plus a fading trail                                                                                                                                                                                                           |
-| Places / notes     | Symbol layers with category icons from the sprite. Polygons as translucent fill + outline                                                                                                                                                                  |
-| Heatmap            | Sequential ramp per theme (dark-friendly on Dark and Muted)                                                                                                                                                                                                |
-| Fog                | Fill colour = the theme's "fog" token (≈ 60–75% opacity), slightly blurred outline                                                                                                                                                                         |
+| Overlay            | Style notes                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Track colouring    | By speed (10 km/h bands, magenta over 120, capped at 200), elevation (the view's own range) or activity, with legends; stretches with no value are grey                  |
+| Collections        | Places and notes as markers (below); lines and areas in the collection's colour, or each item's own style                                                                |
+| Visits & trips     | Ringed stays and dotted trips, in the track's colour (or the trip's mode's, when colouring by activity)                                                                  |
+| Processing editor  | Raw points coloured by what the pipeline did with them (kept, in a stay, or the flag that dropped them: `processing/flags.ts`), the preview line, the active line dashed |
+| Playback (planned) | Marker with a heading arrow, plus a fading trail                                                                                                                         |
+| Heatmap (planned)  | Sequential ramp per theme (dark-friendly on Dark and Muted)                                                                                                              |
+| Fog (planned)      | Fill colour = the theme's "fog" token (≈ 60–75% opacity), slightly blurred outline                                                                                       |
 
 ## Markers
 
-Collections' places and notes are drawn like Google My Maps markers (`apps/web/src/map/markerIcons.tsx`): a coloured disc with a white symbol, a teardrop pin, a dot or a rounded square, each with a slightly darker rim and a soft shadow (no white outline). The same shapes are painted into map images (`markers.ts`, through MapLibre's missing-image resolver, at the screen's pixel density and the marker's final size so they show 1:1) and drawn as SVG in pickers and lists. The symbols are [Material Icons](https://github.com/google/material-design-icons) by Google, used under the Apache License 2.0 (all but "info"). The list of markers is `MARKER_ICONS` in `@outside/shared`. Maps are flat (`map/flat.ts`): no pitch.
+Collections' places and notes are drawn like Google My Maps markers (`apps/web/src/collections/markerIcons.tsx`): a coloured disc with a white symbol, a teardrop pin, a dot or a rounded square, each with a slightly darker rim and a soft shadow (no white outline). The same shapes are painted into map images (`map/markers.ts`, through MapLibre's missing-image resolver, at the screen's pixel density and the marker's final size so they show 1:1) and drawn as SVG in pickers and lists. The symbols are [Material Icons](https://github.com/google/material-design-icons) by Google, used under the Apache License 2.0 (all but "info"). The list of markers is `MARKER_ICONS` in `@outside/shared`. Maps are flat (`FLAT_MAP` in `map/maplibre.ts`): no pitch.
 
 ## Adding a theme
 
-1. Copy `muted.json` as a starting point, then edit in Maputnik against the OpenFreeMap source.
-2. Add palette tokens in `palette.ts`.
-3. Register it in `index.ts`. It then appears in both apps' theme switcher.
+1. Add a palette in `palette.ts` (start from an existing one; to try colours out, export a built style to Maputnik as above).
+2. Register it in `index.ts`. It then appears in both apps' theme switcher.

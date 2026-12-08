@@ -5,43 +5,36 @@
 import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Tabs, Text } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
-import { type Collection, dayKey, dayRange, type Track } from "@outside/shared";
+import { type Collection, dayKey, dayRange, isDayKey, type Track } from "@outside/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, notifyError, qk } from "../api";
-import { useUser } from "../auth";
-import { formatCount } from "../format";
+import { useUser } from "../auth/session";
+import { formatCount } from "../lib/format";
 import { PanelRow, PanelSection, SidePanel } from "../layout/SidePanel";
-import { ColorLegend } from "../map/ColorLegend";
-import { type Viewport, viewportTest } from "../map/geo";
-import { CollectionRows } from "../map/CollectionRows";
-import { useMapTheme } from "../map/mapTheme";
-import { MapView } from "../map/MapView";
-import { asCollection, featureBounds, type Overlay } from "../map/overlays";
-import { StyleModal, type StyleTarget } from "../map/StyleModal";
-import { dayKeyOf, dayNum, rangeAround, rangeUnit, Timeline, type DayRangeSel } from "../map/Timeline";
-import { type ColorBy, elevationDomain, lineAltitudes } from "../map/trackColor";
-import { TrackRows } from "../map/TrackRows";
-import { collectionColor, POINTS_MAX_DAYS, useMapContent } from "../map/useMapContent";
-import { VisitList } from "../map/VisitList";
-import { CollectionModal, myPlacesOf, NoteModal, PlaceModal, useCollections } from "../places/common";
-import { CollectionPicker } from "../places/CollectionPicker";
-import { ItemActions } from "../places/ItemActions";
-import { type ListPlace, PlacesList, type ShownList } from "../places/PlacesList";
+import { ColorLegend } from "./ColorLegend";
+import { type Viewport, viewportTest } from "../lib/geo";
+import { CollectionRows } from "./CollectionRows";
+import { useMapTheme } from "./mapTheme";
+import { MapView } from "./MapView";
+import { featureBounds } from "../lib/geo";
+import { asCollection, type Overlay } from "./overlays";
+import { StyleModal, type StyleTarget } from "../collections/StyleModal";
+import { type DayRangeSel, dayKeyOf, dayNum, rangeAround, rangeUnit } from "../lib/days";
+import { Timeline } from "./Timeline";
+import { type ColorBy, elevationDomain, lineAltitudes } from "./trackColor";
+import { TrackRows } from "./TrackRows";
+import { collectionColor, POINTS_MAX_DAYS, useMapContent } from "./useMapContent";
+import { VisitList } from "./VisitList";
+import { CollectionModal, myPlacesOf, NoteModal, PlaceModal } from "../collections/common";
+import { CollectionPicker } from "../collections/CollectionPicker";
+import { ItemActions } from "../collections/ItemActions";
+import { type ListedPlace, PlacesList, type ListedCollection } from "./PlacesList";
+import { useCollections, useTracks } from "../queries";
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Lists of favourites are on the map until you choose otherwise. */
 const STARRED_RE = /^(saved places|starred|favou?rites?)/i;
-
-function legacyVis(): Record<string, boolean> | null {
-  try {
-    const v = JSON.parse(localStorage.getItem("outside.map.customMaps") ?? "null") as unknown;
-    return v && typeof v === "object" ? (v as Record<string, boolean>) : null;
-  } catch {
-    return null;
-  }
-}
 
 const daySel = (ms: number, tz: string): DayRangeSel => {
   const n = dayNum(dayKey(ms, tz));
@@ -60,8 +53,8 @@ export function MapPage() {
     const d = params.get("day");
     const f = params.get("from");
     const t = params.get("to");
-    if (f && t && DAY_RE.test(f) && DAY_RE.test(t)) return { from: dayNum(f), to: dayNum(t) };
-    const one = d && DAY_RE.test(d) ? dayNum(d) : todayNum;
+    if (f && t && isDayKey(f) && isDayKey(t)) return { from: dayNum(f), to: dayNum(t) };
+    const one = d && isDayKey(d) ? dayNum(d) : todayNum;
     return { from: one, to: one };
   });
   // Until you pick something, the map opens on the latest day that has data.
@@ -70,14 +63,13 @@ export function MapPage() {
   const theme = useMapTheme();
   // Tracks: your own are on unless you turn them off, shared ones off unless you turn them on.
   const [trackVis, setTrackVis] = useLocalStorage<Record<string, boolean>>({
-    key: "outside.map.timelines",
+    key: "outside.map.tracks",
     defaultValue: {},
   });
-  // Collections added to the panel (true: shown). Null until you change anything. (Briefly stored as
-  // `outside.map.customMaps`, before custom maps were called collections.)
-  const [customVis, setCustomVis] = useLocalStorage<Record<string, boolean> | null>({
+  // Collections added to the panel (true: shown). Null until you change anything.
+  const [collectionVis, setCollectionVis] = useLocalStorage<Record<string, boolean> | null>({
     key: "outside.map.collections",
-    defaultValue: legacyVis(),
+    defaultValue: null,
   });
   const [colorBy, setColorBy] = useLocalStorage<ColorBy>({ key: "outside.map.colorBy", defaultValue: "track" });
   const [showVisits, setShowVisits] = useLocalStorage<boolean>({ key: "outside.map.visits", defaultValue: true });
@@ -87,9 +79,9 @@ export function MapPage() {
   const [styling, setStyling] = useState<StyleTarget | null>(null);
   const [editing, setEditing] = useState<Collection | null>(null);
 
-  const tracks = useQuery({ queryKey: qk.tracks, queryFn: () => api.tracks.list() });
+  const tracks = useTracks();
   const live = useQuery({ queryKey: qk.live, queryFn: () => api.live.current() });
-  const maps = useCollections();
+  const collections = useCollections();
 
   const sel = useMemo(
     () => ({
@@ -101,28 +93,28 @@ export function MapPage() {
   );
   const allTracks = tracks.data?.items ?? [];
   const trackOn = (t: Track) => trackVis[t.id] ?? t.ownerId === user.id;
-  const timelineTracks = allTracks.filter(trackOn);
+  const shownTracks = allTracks.filter(trackOn);
 
   // Collections: what you've added (by default My places and your starred lists), in folder order.
-  const allMaps = useMemo(() => maps.data?.collections ?? [], [maps.data]);
+  const allCollections = useMemo(() => collections.data?.collections ?? [], [collections.data]);
   const vis = useMemo<Record<string, boolean>>(() => {
-    if (customVis) return customVis;
-    const defaults = allMaps.filter((m) => m.system === "my-places" || STARRED_RE.test(m.name));
+    if (collectionVis) return collectionVis;
+    const defaults = allCollections.filter((m) => m.system === "my-places" || STARRED_RE.test(m.name));
     return Object.fromEntries(defaults.map((m) => [m.id, true]));
-  }, [customVis, allMaps]);
-  const added = allMaps.filter((m) => m.id in vis);
-  const shownMaps = added.filter((m) => vis[m.id]);
-  const setVis = (next: Record<string, boolean>) => setCustomVis(next);
+  }, [collectionVis, allCollections]);
+  const added = allCollections.filter((m) => m.id in vis);
+  const shownCollections = added.filter((m) => vis[m.id]);
+  const setVis = (next: Record<string, boolean>) => setCollectionVis(next);
   /** Add (and show) collections, or take them off; `only` shows just these. */
-  const showMaps = (ids: string[], on: boolean, only = false) => {
+  const showCollections = (ids: string[], on: boolean, only = false) => {
     const next = only ? Object.fromEntries(Object.keys(vis).map((k) => [k, false])) : { ...vis };
     for (const id of ids) next[id] = on;
     setVis(next);
     if (on) setRightTab("places");
   };
 
-  const content = useMapContent(shownMaps, timelineTracks, showVisits, colorBy, sel, tz);
-  const colorOf = (m: Collection) => collectionColor(m, Math.max(0, shownMaps.indexOf(m)));
+  const content = useMapContent(shownCollections, shownTracks, showVisits, colorBy, sel, tz);
+  const colorOf = (m: Collection) => collectionColor(m, Math.max(0, shownCollections.indexOf(m)));
 
   /** Fly to everything in a collection (loading it first if it isn't on). */
   async function zoomTo(m: Collection) {
@@ -141,11 +133,11 @@ export function MapPage() {
   }
 
   // ?collections=<id,…> (Show on map, from the collections page): add and show those, and fit to them.
-  const mapsParam = params.get("collections");
-  const [fitMaps, setFitMaps] = useState<string[] | null>(null);
+  const collectionsParam = params.get("collections");
+  const [fitCollections, setFitCollections] = useState<string[] | null>(null);
   useEffect(() => {
-    if (!mapsParam || !maps.data) return;
-    const ids = mapsParam.split(",").filter((id) => allMaps.some((m) => m.id === id));
+    if (!collectionsParam || !collections.data) return;
+    const ids = collectionsParam.split(",").filter((id) => allCollections.some((m) => m.id === id));
     setParams(
       (p) => {
         p.delete("collections");
@@ -154,25 +146,25 @@ export function MapPage() {
       { replace: true },
     );
     if (ids.length) {
-      showMaps(ids, true);
-      setFitMaps(ids);
+      showCollections(ids, true);
+      setFitCollections(ids);
     }
-  }, [mapsParam, maps.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [collectionsParam, collections.data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!fitMaps) return;
-    const loaded = content.collections.filter((c) => fitMaps.includes(c.map.id));
-    if (loaded.length < fitMaps.length || loaded.some((c) => !c.data)) return;
-    setFitMaps(null);
+    if (!fitCollections) return;
+    const loaded = content.collections.filter((c) => fitCollections.includes(c.collection.id));
+    if (loaded.length < fitCollections.length || loaded.some((c) => !c.data)) return;
+    setFitCollections(null);
     const b = featureBounds(loaded.map((c) => asCollection(c.data!)));
     if (b) setFocus({ key: Date.now(), bounds: b });
-  }, [fitMaps, content.collections]);
+  }, [fitCollections, content.collections]);
 
   // ?place=<id> / ?note=<id> (Show on map, from the collections page): draw it on top and fly to it.
   const placeParam = params.get("place");
   const noteParam = params.get("note");
   const single = placeParam ? { place: placeParam } : noteParam ? { note: noteParam } : null;
   const shownItem = useQuery({
-    queryKey: qk.places(single ?? {}),
+    queryKey: qk.item(single ?? {}),
     queryFn: () => api.places.geojson(single!),
     enabled: single !== null,
   });
@@ -180,7 +172,7 @@ export function MapPage() {
     single && shownItem.data
       ? {
           id: `shown-${placeParam ?? noteParam}`,
-          kind: "custom",
+          kind: "collection",
           color: "#e8590c",
           size: 1.3,
           data: asCollection(shownItem.data),
@@ -198,23 +190,29 @@ export function MapPage() {
   }, [placeParam, noteParam, shownItem.data, content.loading]);
 
   // The right panel lists the places and notes of the collections that are on, where the map is looking.
-  const sidebarLists: ShownList[] = content.collections.map((c) => ({
-    id: c.map.id,
-    name: c.map.name,
+  const listedCollections: ListedCollection[] = content.collections.map((c) => ({
+    id: c.collection.id,
+    name: c.collection.name,
     color: c.color,
-    icon: c.map.icon,
+    icon: c.collection.icon,
   }));
-  const listPlaces = useMemo(() => {
-    const byId = new Map<string, ListPlace>();
+  const listedPlaces = useMemo(() => {
+    const byId = new Map<string, ListedPlace>();
     content.collections.forEach((c, i) => {
-      const list = sidebarLists[i]!;
+      const listed = listedCollections[i]!;
       for (const f of c.data?.features ?? []) {
         const k = f.properties.kind;
         if ((k !== "place" && k !== "note") || f.geometry.type !== "Point" || typeof f.properties.id !== "string")
           continue;
         const [lon, lat] = f.geometry.coordinates as [number, number];
-        const cur = byId.get(f.properties.id) ?? { id: f.properties.id, lon, lat, props: f.properties, lists: [] };
-        if (!cur.lists.some((l) => l.id === list.id)) cur.lists.push(list);
+        const cur = byId.get(f.properties.id) ?? {
+          id: f.properties.id,
+          lon,
+          lat,
+          props: f.properties,
+          collections: [],
+        };
+        if (!cur.collections.some((l) => l.id === listed.id)) cur.collections.push(listed);
         byId.set(cur.id, cur);
       }
     });
@@ -223,18 +221,18 @@ export function MapPage() {
   // Only those on screen are listed (all of them until the map has loaded).
   const [view, setView] = useState<Viewport | null>(null);
   const viewPlaces = useMemo(() => {
-    if (!view) return listPlaces;
+    if (!view) return listedPlaces;
     const onScreen = viewportTest(view);
-    return listPlaces.filter((p) => onScreen(p.lon, p.lat));
-  }, [listPlaces, view]);
-  const listsLoading = content.collections.some((c) => !c.data);
+    return listedPlaces.filter((p) => onScreen(p.lon, p.lat));
+  }, [listedPlaces, view]);
+  const collectionsLoading = content.collections.some((c) => !c.data);
   const [openPlace, setOpenPlace] = useState<{
     key: number;
     lon: number;
     lat: number;
     props: Record<string, unknown>;
   } | null>(null);
-  const pickPlace = (pl: ListPlace) => {
+  const pickPlace = (pl: ListedPlace) => {
     setFocus({ key: Date.now(), bounds: [pl.lon - 0.003, pl.lat - 0.003, pl.lon + 0.003, pl.lat + 0.003] });
     setOpenPlace({ key: Date.now(), lon: pl.lon, lat: pl.lat, props: pl.props });
   };
@@ -262,7 +260,7 @@ export function MapPage() {
     return { from: dayNum(dayKey(Math.min(...firsts), tz)), to: dayNum(dayKey(Math.max(...lasts), tz)) };
   }, [shown, tz]);
   const histogram = useQuery({
-    queryKey: ["histogram", content.trackIds.join(","), extent?.from, extent?.to],
+    queryKey: qk.days(content.trackIds, extent?.from, extent?.to),
     queryFn: () =>
       api.days({
         tracks: content.trackIds,
@@ -318,15 +316,15 @@ export function MapPage() {
   const mapLoading = content.loading || jumping;
 
   const ownOn = allTracks.filter((t) => t.ownerId === user.id && trackOn(t)).length;
-  const myPlaces = myPlacesOf(maps.data);
+  const myPlaces = myPlacesOf(collections.data);
 
   /** After adding a place or note: say where it went, and make sure that collection is on. */
   function announceAdded(collectionIds: string[], name: string) {
-    const where = allMaps.filter((m) => collectionIds.includes(m.id));
+    const where = allCollections.filter((m) => collectionIds.includes(m.id));
     notifications.show({ message: `Added “${name}” to ${where.map((m) => m.name).join(", ") || "My places"}` });
     const hidden = collectionIds.filter((id) => !vis[id]);
-    if (hidden.length) showMaps(hidden, true);
-    else if (myPlaces && collectionIds.length === 0) showMaps([myPlaces.id], true);
+    if (hidden.length) showCollections(hidden, true);
+    else if (myPlaces && collectionIds.length === 0) showCollections([myPlaces.id], true);
   }
 
   return (
@@ -402,15 +400,15 @@ export function MapPage() {
             <PanelSection
               id="collections"
               title="Collections"
-              summary={`${shownMaps.length} on`}
+              summary={`${shownCollections.length} on`}
               extra={
                 <Button size="compact-xs" variant="subtle" component={Link} to="/collections">
                   Manage
                 </Button>
               }>
               <CollectionPicker
-                tags={allMaps}
-                value={shownMaps.map((m) => m.id)}
+                collections={allCollections}
+                value={shownCollections.map((m) => m.id)}
                 onChange={(ids) => {
                   // The picker says what's shown; anything it turned off stays in the panel, unticked.
                   const next: Record<string, boolean> = Object.fromEntries(Object.keys(vis).map((k) => [k, false]));
@@ -419,18 +417,18 @@ export function MapPage() {
                   const addedNow = ids.filter((id) => !vis[id]);
                   if (addedNow.length) {
                     setRightTab("places");
-                    setFitMaps(addedNow);
+                    setFitCollections(addedNow);
                   }
                 }}
               />
               <CollectionRows
-                maps={added}
+                collections={added}
                 isOn={(id) => vis[id] === true}
                 colorOf={colorOf}
-                onToggle={(ids, on) => showMaps(ids, on)}
-                onOnly={(id) => showMaps([id], true, true)}
+                onToggle={(ids, on) => showCollections(ids, on)}
+                onOnly={(id) => showCollections([id], true, true)}
                 onZoom={(m) => void zoomTo(m)}
-                onStyle={(m) => setStyling({ kind: "map", map: m, color: colorOf(m) })}
+                onStyle={(m) => setStyling({ kind: "collection", collection: m, color: colorOf(m) })}
                 onEdit={setEditing}
                 onRemove={(id) => {
                   const next = { ...vis };
@@ -459,7 +457,7 @@ export function MapPage() {
             )}
             onAddHere={(at, what) => setAddAt({ at, what })}
             onViewChange={setView}
-            fitKey={`${selection.from}-${selection.to}|${content.trackIds.join(",")}|${shownMaps.map((m) => m.id).join(",")}`}
+            fitKey={`${selection.from}-${selection.to}|${content.trackIds.join(",")}|${shownCollections.map((m) => m.id).join(",")}`}
             // On first open, also wait to learn which day it opens on (today may have nothing to fit to).
             loading={content.loading || tracks.isLoading || (!picked.current && histogram.isLoading)}
           />
@@ -492,10 +490,10 @@ export function MapPage() {
             </Tabs.List>
             <Tabs.Panel value="places">
               <PlacesList
-                lists={sidebarLists}
+                collections={listedCollections}
                 places={viewPlaces}
-                total={listPlaces.length}
-                loading={listsLoading}
+                total={listedPlaces.length}
+                loading={collectionsLoading}
                 onPick={pickPlace}
               />
             </Tabs.Panel>
@@ -558,7 +556,7 @@ export function MapPage() {
           }}
         />
       )}
-      {editing && <CollectionModal tag={editing} onClose={() => setEditing(null)} />}
+      {editing && <CollectionModal collection={editing} onClose={() => setEditing(null)} />}
       {styling && <StyleModal target={styling} onClose={() => setStyling(null)} />}
     </Box>
   );

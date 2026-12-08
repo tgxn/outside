@@ -82,14 +82,12 @@ const PIN = "M12 23.2C9 19.4 4.5 14.6 4.5 9.4a7.5 7.5 0 0 1 15 0c0 5.2-4.5 10-7.
 const PIN_HOLE = "M12 6.6a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 1 0 0-5.6z";
 
 /** Where the marker stands: pins on their point, everything else centred on it. */
-export const markerAnchor = (shape: string): "bottom" | "center" => (shape === "pin" ? "bottom" : "center");
-
 function outlineOf(shape: Shape): string {
   return shape === "pin" ? PIN : shape === "dot" ? DOT : shape === "square" ? SQUARE : DISC;
 }
 
 /** The rim: the colour a little darker, so a marker stands out against a road or park of its own colour. */
-export function rimOf(hex: string): string {
+function rimOf(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
   const f = (v: number) =>
     Math.round(v * 0.72)

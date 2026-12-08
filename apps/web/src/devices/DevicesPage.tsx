@@ -17,12 +17,13 @@ import {
   Title,
 } from "@mantine/core";
 import type { Device, DeviceState, PairingCode, Track } from "@outside/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { type FormEvent, useEffect, useState } from "react";
 import { api, errorMessage, notifyError, qk } from "../api";
-import { useUser } from "../auth";
-import { formatAgo, formatCount } from "../format";
+import { useUser } from "../auth/session";
+import { formatAgo, formatCount, formatHm } from "../lib/format";
+import { useDevices, useInvalidateTracks, useTracks } from "../queries";
 
 const STATE_BADGE: Record<DeviceState, { color: string; label: string }> = {
   pending: { color: "yellow", label: "waiting for phone" },
@@ -32,18 +33,14 @@ const STATE_BADGE: Record<DeviceState, { color: string; label: string }> = {
 
 export function DevicesPage() {
   const user = useUser();
-  const queryClient = useQueryClient();
-  const devices = useQuery({ queryKey: qk.devices, queryFn: () => api.devices.list() });
-  const tracks = useQuery({ queryKey: qk.tracks, queryFn: () => api.tracks.list() });
+  const devices = useDevices();
+  const tracks = useTracks();
   const [adding, setAdding] = useState(false);
   const [pairing, setPairing] = useState<Device | null>(null);
   const [renaming, setRenaming] = useState<Device | null>(null);
   const canUpload = user.role === "admin" || user.canUpload;
   const trackOf = (id: string) => tracks.data?.items.find((t) => t.id === id);
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: qk.devices });
-    void queryClient.invalidateQueries({ queryKey: qk.tracks });
-  };
+  const invalidate = useInvalidateTracks();
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.devices.revoke(id),
@@ -222,7 +219,7 @@ function AddDeviceModal({ onClose, onCreated }: { onClose: () => void; onCreated
 
 function PairModal({ device, onClose }: { device: Device; onClose: () => void }) {
   const code = useQuery({
-    queryKey: ["pairing-code", device.id],
+    queryKey: qk.pairingCode(device.id),
     queryFn: () => api.devices.pairingCode(device.id),
     staleTime: Infinity,
     gcTime: 0,
@@ -246,6 +243,7 @@ function PairModal({ device, onClose }: { device: Device; onClose: () => void })
 }
 
 function PairingPanel({ code, onDone }: { code: PairingCode; onDone: () => void }) {
+  const tz = useUser().timezone;
   const [qr, setQr] = useState<string | null>(null);
   useEffect(() => {
     void QRCode.toDataURL(code.qrUri, { margin: 1, width: 240 }).then(setQr);
@@ -267,7 +265,7 @@ function PairingPanel({ code, onDone }: { code: PairingCode; onDone: () => void 
             {code.code}
           </Text>
           <Text size="xs" c="dimmed">
-            Single use · expires {new Date(code.expiresAt).toLocaleTimeString()}
+            Single use · expires {formatHm(code.expiresAt, tz)}
           </Text>
         </Stack>
       </Group>
