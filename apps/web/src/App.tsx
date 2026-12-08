@@ -1,7 +1,7 @@
-import { Center, Loader } from "@mantine/core";
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { RequireAuth } from "./auth";
+import { PageLoader } from "./layout/PageLoader";
 import { Shell } from "./layout/Shell";
 import { AdminPage } from "./routes/AdminPage";
 import { DevicesPage } from "./routes/DevicesPage";
@@ -16,11 +16,7 @@ const MapPage = lazy(() => import("./routes/MapPage").then((m) => ({ default: m.
 // The processing editor brings the map, uPlot and the pipeline.
 const ProcessingPage = lazy(() => import("./routes/ProcessingPage").then((m) => ({ default: m.ProcessingPage })));
 
-const mapFallback = (
-  <Center h="100%">
-    <Loader />
-  </Center>
-);
+const mapFallback = <PageLoader />;
 
 export function App() {
   return (

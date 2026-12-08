@@ -40,6 +40,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { api, notifyError } from "../api";
 import { useUser } from "../auth";
 import { formatCount, formatDateTime, formatTime } from "../format";
+import { PageLoader } from "../layout/PageLoader";
 import { useMapTheme } from "../map/mapTheme";
 import { ProcessingCharts } from "../processing/Charts";
 import { countKinds, KIND_INFO, kindByTs, type PointKind } from "../processing/flags";
@@ -192,13 +193,7 @@ export function ProcessingPage() {
     onError: (e) => notifyError(e, "Couldn't save"),
   });
 
-  if (!track.data || !config || !day || !range) {
-    return (
-      <Group justify="center" p="xl">
-        <Loader />
-      </Group>
-    );
-  }
+  if (!track.data || !config || !day || !range) return <PageLoader />;
 
   const exportFixture = () => {
     if (!rawPoints) return;
