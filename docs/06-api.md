@@ -21,6 +21,7 @@
 | 404  | `not_found`         |                                                                           |
 | 409  | `conflict`          | Setup already done, duplicate username, import not in a runnable state    |
 | 413  | `payload_too_large` | Ingest batch > 1000 points or body > 5 MB                                 |
+| 429  | `rate_limited`      | Too many login, setup or pairing attempts from one client in a minute     |
 | 500  | `internal`          | Logged with a request ID, returned in `X-Request-Id`                      |
 
 - **Validation:** only edge endpoints (ingest, sync, uploads, integration config) use zod. Other bodies are typed in `@outside/shared` and checked by DB constraints ([ADR 0013](adr/0013-validation-at-edges.md)).

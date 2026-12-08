@@ -18,7 +18,9 @@ services:
     ports: !reset [] # Traefik fronts the app, so port 3000 isn't published
     networks: [default, traefik-net] # add mqtt-net here if you use it
     environment:
-      TRUST_PROXY: "true"
+      # Who may set X-Forwarded-For: Traefik, over a private Docker network. For less, list traefik-net's
+      # subnet (docker network inspect traefik-net), e.g. "172.18.0.0/16"; several, comma-separated.
+      TRUST_PROXY: "uniquelocal"
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik-net"

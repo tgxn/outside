@@ -11,7 +11,14 @@ export type TrackerMode = "off" | "significant" | "move" | "auto";
 export type UploadPolicy = "auto" | "interval" | "wifi" | "charging" | "manual";
 
 export type ApiErrorCode =
-  "validation_failed" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "payload_too_large" | "internal";
+  | "validation_failed"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "payload_too_large"
+  | "rate_limited"
+  | "internal";
 
 export interface ApiErrorBody {
   error: { code: ApiErrorCode; message: string; details?: unknown };
