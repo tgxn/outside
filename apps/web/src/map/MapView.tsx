@@ -73,6 +73,8 @@ interface Props {
   timezone: string;
   /** Changes when the user picks a new day/selection: triggers fit-to-data once data arrives. */
   fitKey: string;
+  /** The selection's data is still loading: the fit waits until it's all in. */
+  loading?: boolean;
   /** Collections and visits/trips, drawn beneath the tracks. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
@@ -140,6 +142,7 @@ export function MapView({
   live,
   timezone,
   fitKey,
+  loading = false,
   overlays = [],
   lines = [],
   focus,
@@ -214,9 +217,11 @@ export function MapView({
     "line-opacity": 1,
   });
 
-  // Fit once per (day, selection): to the day's points, or to the overlays when there are none.
+  // Fit once per (day, selection): to the day's points, or to the overlays when there are none. Only once
+  // everything has loaded: before the points arrive the fit would fall back to the overlays (often the
+  // whole world) and then stay there, and with several tracks or years it would fit to whichever came first.
   useEffect(() => {
-    if (fittedKey.current === fitKey) return;
+    if (fittedKey.current === fitKey || loading) return;
     const b =
       boundsOf(data.map((d) => d.points)) ??
       featureBounds(lines.map((l) => l.data)) ??
@@ -227,7 +232,7 @@ export function MapView({
     const wide = mapRef.current.getContainer().clientWidth > 900;
     const padding = wide ? 60 : 40;
     mapRef.current.fitBounds(b, { padding, maxZoom: 16, duration: 600 });
-  }, [data, lines, overlays, fitKey]);
+  }, [data, lines, overlays, fitKey, loading]);
 
   useEffect(() => {
     if (open) setPicked({ kind: "overlay", lon: open.lon, lat: open.lat, props: open.props });
