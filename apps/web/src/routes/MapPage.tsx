@@ -2,7 +2,7 @@
 // time, with their visits & trips) and collections (places, notes, lines and areas you keep). What's on
 // is this browser's choice: your own tracks on and shared ones off by default, plus the collections you
 // add. Panels dock to the screen's edges; the timeline bar runs along the bottom when tracks are shown.
-import { Box, Button, Divider, SegmentedControl, Stack, Tabs, Text } from "@mantine/core";
+import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Tabs, Text } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { type Collection, dayKey, dayRange, type Track } from "@outside/shared";
@@ -287,9 +287,12 @@ export function MapPage() {
     setParams(p, { replace: true });
   }
 
+  // Looking up the previous/next day with data, before its points start loading.
+  const [jumping, setJumping] = useState(false);
   async function jump(dir: "prev" | "next") {
     if (content.trackIds.length === 0) return;
     const r = { from: dayRange(dayKeyOf(selection.from), tz).from, to: dayRange(dayKeyOf(selection.to), tz).to };
+    setJumping(true);
     try {
       const res =
         dir === "prev"
@@ -300,8 +303,11 @@ export function MapPage() {
       if (found) select(rangeAround(dayNum(found.day), rangeUnit(selection), selection.to - selection.from + 1, dir));
     } catch (err) {
       notifyError(err);
+    } finally {
+      setJumping(false);
     }
   }
+  const mapLoading = content.loading || jumping;
 
   const ownOn = allTracks.filter((t) => t.ownerId === user.id && trackOn(t)).length;
   const myPlaces = myPlacesOf(maps.data);
@@ -445,7 +451,26 @@ export function MapPage() {
             )}
             onAddHere={(at, what) => setAddAt({ at, what })}
             fitKey={`${selection.from}-${selection.to}|${content.trackIds.join(",")}|${shownMaps.map((m) => m.id).join(",")}`}
+            // On first open, also wait to learn which day it opens on (today may have nothing to fit to).
+            loading={content.loading || tracks.isLoading || (!picked.current && histogram.isLoading)}
           />
+          {mapLoading && (
+            <Paper
+              shadow="sm"
+              radius="xl"
+              px="sm"
+              py={6}
+              pos="absolute"
+              top={10}
+              left="50%"
+              style={{ transform: "translateX(-50%)", zIndex: 2, pointerEvents: "none" }}
+              role="status">
+              <Group gap={8} wrap="nowrap">
+                <Loader size={14} />
+                <Text size="xs">Loading…</Text>
+              </Group>
+            </Paper>
+          )}
         </Box>
 
         <SidePanel side="right" id="map-right" title="Details" width={310}>
@@ -496,7 +521,7 @@ export function MapPage() {
           onSelect={select}
           onJump={(dir) => void jump(dir)}
           today={todayNum}
-          loading={content.loading}
+          loading={mapLoading}
         />
       )}
 
