@@ -432,7 +432,7 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
 }
 
 /**
- * Delete everything an import wrote. Synced content (places, tags) is soft-deleted with a new seq
+ * Delete everything an import wrote. Synced content (places, collections) is soft-deleted with a new seq
  * so phones remove it too. Tracks the import created that end up empty are deleted; the others it
  * touched get their stats refreshed and a full processing run. Safe to run again.
  */
@@ -441,7 +441,7 @@ async function removeImportData(ctx: AppContext, id: string, stats: ImportStats 
   await q("DELETE FROM points WHERE import_id = $1");
   await q("DELETE FROM segments WHERE import_id = $1");
   await q("DELETE FROM activities WHERE import_id = $1");
-  for (const table of ["places", "notes", "tags", "tag_groups"]) {
+  for (const table of ["places", "notes", "collections", "folders"]) {
     await q(
       `UPDATE ${table} SET deleted_at = now(), updated_at = now(), seq = nextval('sync_seq')
         WHERE import_id = $1 AND deleted_at IS NULL`,
@@ -449,8 +449,8 @@ async function removeImportData(ctx: AppContext, id: string, stats: ImportStats 
   }
   // Lines and areas aren't synced, so they go for good: the ones it brought, and any others in the
   // collections it made (they'd be left in a deleted collection).
-  await q("DELETE FROM layer_features WHERE import_id = $1");
-  await q("DELETE FROM layer_features WHERE tag_id IN (SELECT id FROM tags WHERE import_id = $1)");
+  await q("DELETE FROM collection_features WHERE import_id = $1");
+  await q("DELETE FROM collection_features WHERE collection_id IN (SELECT id FROM collections WHERE import_id = $1)");
   const touched = stats?.trackIds ?? [];
   await refreshTrackStats(ctx, touched);
   // Tracks it created that are now empty go too. Processed output (versions, pipeline segments)
@@ -536,7 +536,7 @@ export async function deleteImport(ctx: AppContext, row: ImportRow): Promise<voi
   try {
     await inTx(ctx, async (c) => {
       // Synced rows it brought stay as tombstones (phones need the deletion); they let go of it.
-      for (const table of ["places", "notes", "tags", "tag_groups"]) {
+      for (const table of ["places", "notes", "collections", "folders"]) {
         await c.query(`UPDATE ${table} SET import_id = NULL WHERE import_id = $1 AND deleted_at IS NOT NULL`, [row.id]);
       }
       await c.query("DELETE FROM imports WHERE id = $1", [row.id]);

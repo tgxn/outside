@@ -8,13 +8,13 @@ import { bodyOf, idParam, optNullableStr, queryInt, queryStr } from "../../lib/b
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
 import {
-  checkTags,
+  checkCollections,
   coord,
   idList,
   like,
-  LIVE_TAG_IDS,
+  LIVE_COLLECTION_IDS,
   MAX_BULK,
-  myPlacesTagId,
+  myPlacesId,
   parseStyle,
   setTags,
   TOUCH,
@@ -23,7 +23,7 @@ import {
 
 const NOTE_COLS = `n.id, n.title, n.body, n.ts, n.place_id AS "placeId", n.style,
   n.created_at AS "createdAt", n.updated_at AS "updatedAt",
-  ST_Y(n.geom) AS lat, ST_X(n.geom) AS lon, ${LIVE_TAG_IDS("n.tag_ids")} AS "tagIds"`;
+  ST_Y(n.geom) AS lat, ST_X(n.geom) AS lon, ${LIVE_COLLECTION_IDS("n.collection_ids")} AS "collectionIds"`;
 
 type NoteDbRow = Omit<NoteRow, "ts" | "createdAt" | "updatedAt"> & { ts: Date; createdAt: Date; updatedAt: Date };
 const toNote = (r: NoteDbRow): NoteRow => ({
@@ -61,18 +61,23 @@ export function noteRoutes(ctx: AppContext): Router {
       where.push(sql.replaceAll("?", `$${params.length}`));
     };
     const q = queryStr(req, "q")?.trim();
-    const tag = queryStr(req, "tag");
-    const group = queryStr(req, "tagGroup");
+    const collection = queryStr(req, "collection");
+    const folder = queryStr(req, "folder");
     if (q) add("(n.title ILIKE ? OR n.body ILIKE ?)", like(q));
-    if (tag === "none")
-      where.push("NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(n.tag_ids) AND t.deleted_at IS NULL)");
-    else if (tag) {
-      if (!isUuid(tag)) throw badRequest("Invalid collection");
-      add("n.tag_ids @> ARRAY[?::uuid]", tag);
+    if (collection === "none")
+      where.push(
+        "NOT EXISTS (SELECT 1 FROM collections t WHERE t.id = ANY(n.collection_ids) AND t.deleted_at IS NULL)",
+      );
+    else if (collection) {
+      if (!isUuid(collection)) throw badRequest("Invalid collection");
+      add("n.collection_ids @> ARRAY[?::uuid]", collection);
     }
-    if (group) {
-      if (!isUuid(group)) throw badRequest("Invalid folder");
-      add("n.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = ?::uuid AND deleted_at IS NULL)", group);
+    if (folder) {
+      if (!isUuid(folder)) throw badRequest("Invalid folder");
+      add(
+        "n.collection_ids && ARRAY(SELECT id FROM collections WHERE folder_id = ?::uuid AND deleted_at IS NULL)",
+        folder,
+      );
     }
     const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
     const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
@@ -102,14 +107,14 @@ export function noteRoutes(ctx: AppContext): Router {
     const lat = coord(b, "lat");
     const lon = coord(b, "lon");
     const ts = optTs(b.ts) ?? Date.now();
-    let tagIds = idList(b, "tagIds", 100) ?? [];
-    await checkTags(ctx, user.id, tagIds);
-    if (tagIds.length === 0) tagIds = [await myPlacesTagId(ctx.pool, user.id)];
+    let collectionIds = idList(b, "collectionIds", 100) ?? [];
+    await checkCollections(ctx, user.id, collectionIds);
+    if (collectionIds.length === 0) collectionIds = [await myPlacesId(ctx.pool, user.id)];
     const id = newId();
     await ctx.pool.query(
-      `INSERT INTO notes (id, owner_id, updated_at, ts, geom, title, body, tag_ids)
+      `INSERT INTO notes (id, owner_id, updated_at, ts, geom, title, body, collection_ids)
        VALUES ($1, $2, now(), ${TS("$3")}, ST_SetSRID(ST_MakePoint($4, $5), 4326), $6, $7, $8::uuid[])`,
-      [id, user.id, ts, lon, lat, title, body, tagIds],
+      [id, user.id, ts, lon, lat, title, body, collectionIds],
     );
     res.status(201).json(await getNote(user.id, id));
   });
@@ -158,7 +163,7 @@ export function noteRoutes(ctx: AppContext): Router {
     res.status(204).end();
   });
 
-  r.post("/notes/tags", requireUser, async (req, res) => {
+  r.post("/notes/collections", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const noteIds = idList(b, "noteIds", MAX_BULK);

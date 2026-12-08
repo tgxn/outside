@@ -12,7 +12,7 @@ import { child, descendants, find, kids, numOf, parseXmlFile, textOf, type XmlNo
 export interface Parsed {
   workouts: Workout[];
   features: GeoFeature[];
-  /** Name of the collection `features` go into (everything, in "layer" mode). */
+  /** Name of the collection `features` go into (everything, as a collection). */
   mapName: string;
 }
 

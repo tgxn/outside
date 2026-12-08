@@ -89,6 +89,15 @@ MQTT and Home Assistant connection details aren't environment variables. They're
 2. Migrations run automatically on start. A failed migration stops startup, and the previous container keeps the data untouched.
 3. If `@outside/pipeline`'s `PIPELINE_VERSION` changed, the daily cron re-processes tracks in the background. Existing versions are served meanwhile.
 
+### Upgrading from 0.3
+
+0.4 started afresh ([ADR 0021](adr/0021-fresh-start.md)): it can't use a 0.3 database. Pointed at one, the server logs "database migration failed" and exits, leaving the database as it was.
+
+1. **Keep what you want first.** On 0.3, **Tracks → Export** each track worth keeping (one JSON file per track). Collections and places aren't in those files: keep the files you imported them from (Google Takeout, My Maps KMZs, …).
+2. **Remove the old data:** `docker compose down -v` (or delete the Postgres volume), then start 0.4 with `docker compose pull && docker compose up -d`. Set up the admin account again.
+3. **Bring it back:** import the track files and your source files on the **Imports** page.
+4. **Phones:** uninstall the 0.3 app (this deliberately discards anything it hadn't sent), install the 0.4 APK and pair again. A 0.3 app can still upload GPS points to 0.4, but can't sync notes and places.
+
 ## Releases
 
 Releases are cut by pushing a version tag. The tag is the only place a version is set ([ADR 0019](adr/0019-tag-driven-releases.md)):

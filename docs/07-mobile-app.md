@@ -202,9 +202,9 @@ addListener("onFix" | "onStatus" | "onUpload", cb);
 
 ## JS app data (expo-sqlite)
 
-A separate database from FixStore:
+A separate database from FixStore, in `outside.db` (0.3 and earlier used `outside-app.db`, with older column names; 0.4 doesn't read it, [ADR 0021](adr/0021-fresh-start.md)):
 
-- **Mirror tables** `notes` and `places`. Same fields as the server, plus `sync_state` (`synced` \| `pending` \| `conflict`) and `sync_error`. Tags and tag groups are stored as they arrive in `synced_misc` until the app has UI for them.
+- **Mirror tables** `notes` and `places`. Same fields as the server, plus `sync_state` (`synced` \| `pending` \| `conflict`) and `sync_error`. Collections and folders are stored as they arrive in `synced_misc` until the app has UI for them.
 - **`outbox`** (`seq`, `entity`, `entity_id`, `op`, `updated_at`, `payload`). Only the newest change per entity is kept, since each change is a full row and the last write wins.
 - **`meta`** (`sync_cursor`, `last_sync_at`, `sync_device`, `map_theme_light`, `map_theme_dark`).
 - **`lines_cache`** (later, with step 5): cached `/lines` and `/days` responses so playback and history work offline.

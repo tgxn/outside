@@ -19,16 +19,16 @@ type Queryable = Pool | PoolClient;
  * The owner's "My places" collection, made if it's missing. New places and notes that name no custom
  * map go there (from the web and from phones).
  */
-export async function myPlacesTagId(q: Queryable, ownerId: string): Promise<string> {
+export async function myPlacesId(q: Queryable, ownerId: string): Promise<string> {
   const find = () =>
     q.query<{ id: string }>(
-      "SELECT id FROM tags WHERE owner_id = $1 AND system = 'my-places' AND deleted_at IS NULL LIMIT 1",
+      "SELECT id FROM collections WHERE owner_id = $1 AND system = 'my-places' AND deleted_at IS NULL LIMIT 1",
       [ownerId],
     );
   const found = await find();
   if (found.rows[0]) return found.rows[0].id;
   await q.query(
-    `INSERT INTO tags (id, owner_id, updated_at, name, system) VALUES ($1, $2, now(), 'My places', 'my-places')
+    `INSERT INTO collections (id, owner_id, updated_at, name, system) VALUES ($1, $2, now(), 'My places', 'my-places')
      ON CONFLICT DO NOTHING`,
     [newId(), ownerId],
   );
@@ -103,18 +103,18 @@ export async function inTx<T>(ctx: AppContext, fn: (c: PoolClient) => Promise<T>
 }
 
 /** Every id must be one of the owner's live collections. */
-export async function checkTags(ctx: AppContext, ownerId: string, ids: string[]): Promise<void> {
+export async function checkCollections(ctx: AppContext, ownerId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const { rows } = await ctx.pool.query<{ n: number }>(
-    "SELECT count(*)::int AS n FROM tags WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
+    "SELECT count(*)::int AS n FROM collections WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
     [ownerId, ids],
   );
   if (rows[0]!.n !== ids.length) throw badRequest("Unknown collection");
 }
 
-/** Live tag ids of a row (soft-deleted collections drop out). */
-export const LIVE_TAG_IDS = (col: string) =>
-  `ARRAY(SELECT t.id FROM tags t WHERE t.id = ANY(${col}) AND t.deleted_at IS NULL)`;
+/** A row's live collection ids (soft-deleted collections drop out). */
+export const LIVE_COLLECTION_IDS = (col: string) =>
+  `ARRAY(SELECT t.id FROM collections t WHERE t.id = ANY(${col}) AND t.deleted_at IS NULL)`;
 
 /**
  * Bulk collection membership for places or notes; only rows that change are touched. With `keepInOne`,
@@ -131,13 +131,13 @@ export async function setTags(
   keepInOne = false,
 ): Promise<{ updated: number; kept: number }> {
   if (!add.length && !remove.length) throw badRequest("Nothing to add or remove");
-  await checkTags(ctx, ownerId, add);
-  const next = "ARRAY(SELECT DISTINCT x FROM unnest(tag_ids || $3::uuid[]) x WHERE x <> ALL($4::uuid[]))";
-  const stillIn = `EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(${next}) AND t.deleted_at IS NULL)`;
+  await checkCollections(ctx, ownerId, add);
+  const next = "ARRAY(SELECT DISTINCT x FROM unnest(collection_ids || $3::uuid[]) x WHERE x <> ALL($4::uuid[]))";
+  const stillIn = `EXISTS (SELECT 1 FROM collections t WHERE t.id = ANY(${next}) AND t.deleted_at IS NULL)`;
   const { rowCount } = await ctx.pool.query(
-    `UPDATE ${table} SET tag_ids = ${next}, ${TOUCH}
+    `UPDATE ${table} SET collection_ids = ${next}, ${TOUCH}
       WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL
-        AND (NOT tag_ids @> $3::uuid[] OR tag_ids && $4::uuid[])
+        AND (NOT collection_ids @> $3::uuid[] OR collection_ids && $4::uuid[])
         AND (NOT $5::boolean OR ${stillIn})`,
     [ownerId, ids, add, remove, keepInOne],
   );
@@ -145,7 +145,7 @@ export async function setTags(
   if (keepInOne && remove.length) {
     const { rows } = await ctx.pool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM ${table}
-        WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND tag_ids && $4::uuid[]
+        WHERE owner_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL AND collection_ids && $4::uuid[]
           AND NOT ${stillIn}`,
       [ownerId, ids, add, remove],
     );

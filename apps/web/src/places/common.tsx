@@ -35,7 +35,7 @@ import { MarkerBadge } from "../map/markerIcons";
 import { PlaceDetails } from "./PlaceDetails";
 
 export function useCollections() {
-  return useQuery({ queryKey: qk.collections, queryFn: () => api.collections() });
+  return useQuery({ queryKey: qk.collections, queryFn: () => api.collections.list() });
 }
 
 /** The owner's "My places" (where new places and notes go unless you pick another). */
@@ -60,8 +60,8 @@ export function useInvalidatePlaces() {
 }
 
 /** "Folder ▸ Collection", or just the collection's name. */
-export const collectionLabel = (t: Pick<Collection, "name" | "groupName">) =>
-  t.groupName ? `${t.groupName} ▸ ${t.name}` : t.name;
+export const collectionLabel = (t: Pick<Collection, "name" | "folderName">) =>
+  t.folderName ? `${t.folderName} ▸ ${t.name}` : t.name;
 
 export const collectionOptions = (data: CollectionsResponse | undefined) =>
   (data?.collections ?? []).map((t) => ({ value: t.id, label: collectionLabel(t) }));
@@ -87,18 +87,18 @@ export function CollectionChip({ tag, onRemove }: { tag: Collection; onRemove?: 
 /** Create a collection, or rename / describe / recolour / move one to another folder. */
 export function CollectionModal({
   tag,
-  defaultGroupId,
+  defaultFolderId,
   onClose,
 }: {
   tag?: Collection;
-  defaultGroupId?: string | null;
+  defaultFolderId?: string | null;
   onClose: (created?: Collection) => void;
 }) {
   const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   const [name, setName] = useState(tag?.name ?? "");
   const [description, setDescription] = useState(tag?.description ?? "");
-  const [groupId, setGroupId] = useState<string | null>(tag?.groupId ?? defaultGroupId ?? null);
+  const [folderId, setFolderId] = useState<string | null>(tag?.folderId ?? defaultFolderId ?? null);
   const [color, setColor] = useState(tag?.color ?? "");
   const [icon, setIcon] = useState<MarkerIcon | "">(tag?.icon ?? "");
   const save = useMutation({
@@ -106,11 +106,11 @@ export function CollectionModal({
       const b = {
         name: name.trim(),
         description: description.trim() || null,
-        groupId,
+        folderId,
         color: color || null,
         icon: icon || null,
       };
-      return tag ? api.tags.update(tag.id, b) : api.tags.create(b);
+      return tag ? api.collections.update(tag.id, b) : api.collections.create(b);
     },
     onSuccess: async (t) => {
       await invalidate();
@@ -134,8 +134,8 @@ export function CollectionModal({
           placeholder="No folder"
           clearable
           data={(maps.data?.folders ?? []).map((g) => ({ value: g.id, label: g.name }))}
-          value={groupId}
-          onChange={setGroupId}
+          value={folderId}
+          onChange={setFolderId}
         />
         <ColorInput
           label="Colour"
@@ -173,7 +173,7 @@ export function CollectionModal({
 }
 
 /** The collections a new place or note goes in: My places unless you pick others. */
-function useNewTagIds(): [string[], (ids: string[]) => void, CollectionsResponse | undefined] {
+function useNewCollectionIds(): [string[], (ids: string[]) => void, CollectionsResponse | undefined] {
   const maps = useCollections();
   const [picked, setPicked] = useState<string[] | null>(null);
   const mine = myPlacesOf(maps.data);
@@ -245,11 +245,11 @@ export function PlaceModal({
   const invalidate = useInvalidatePlaces();
   const [name, setName] = useState(place?.name ?? "");
   const [notes, setNotes] = useState(place?.notes ?? "");
-  const [tagIds, setTagIds, maps] = useNewTagIds();
+  const [collectionIds, setCollectionIds, maps] = useNewCollectionIds();
   const save = useMutation({
     mutationFn: () => {
       const b = { name: name.trim(), notes: notes.trim() || null };
-      return place ? api.managePlaces.update(place.id, b) : api.managePlaces.create({ ...b, ...at!, tagIds });
+      return place ? api.places.update(place.id, b) : api.places.create({ ...b, ...at!, collectionIds });
     },
     onSuccess: async (p) => {
       await invalidate();
@@ -282,7 +282,7 @@ export function PlaceModal({
             value={notes}
             onChange={(e) => setNotes(e.currentTarget.value)}
           />
-          {!place && <CollectionSelect value={tagIds} onChange={setTagIds} data={maps} />}
+          {!place && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={maps} />}
           {place && place.updatedAt > 0 && (
             <PlaceDetails id={place.id} source={place.source} ts={place.ts} createdAt={place.createdAt} />
           )}
@@ -329,12 +329,12 @@ export function NoteModal({
   const [title, setTitle] = useState(note?.title ?? "");
   const [body, setBody] = useState(note?.body ?? "");
   const [when, setWhen] = useState(() => toLocalInput(note?.ts ?? Date.now(), tz));
-  const [tagIds, setTagIds, maps] = useNewTagIds();
+  const [collectionIds, setCollectionIds, maps] = useNewCollectionIds();
   const ts = fromLocalInput(when, tz);
   const save = useMutation({
     mutationFn: () => {
       const b = { title: title.trim() || null, body: body.trim() || null, ts: ts ?? undefined };
-      return note ? api.notes.update(note.id, b) : api.notes.create({ ...b, ...at!, tagIds });
+      return note ? api.notes.update(note.id, b) : api.notes.create({ ...b, ...at!, collectionIds });
     },
     onSuccess: async (n) => {
       await invalidate();
@@ -369,7 +369,7 @@ export function NoteModal({
             onChange={(e) => setWhen(e.currentTarget.value)}
             error={ts === null ? "Pick a date and time" : undefined}
           />
-          {!note && <CollectionSelect value={tagIds} onChange={setTagIds} data={maps} />}
+          {!note && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={maps} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => onClose()}>
               Cancel

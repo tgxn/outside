@@ -340,7 +340,7 @@ export function OverlayDetails({
     "styleOpacity",
     "styleWidth",
     // A collection's places, notes, lines and areas show these in their own section (ItemActions).
-    ...(custom ? ["id", "tagIds", "tagId", "source", "ts", "createdAt", "title"] : []),
+    ...(custom ? ["id", "collectionIds", "collectionId", "source", "ts", "createdAt", "title"] : []),
   ]);
   const others = Object.entries(props).filter(
     ([k, v]) => !hidden.has(k) && v !== null && v !== "" && (typeof v === "string" || typeof v === "number"),

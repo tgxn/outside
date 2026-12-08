@@ -76,7 +76,7 @@ function workoutImporter(def: WorkoutDef): Importer {
         // Untimed routes, waypoints and tracks: one collection per file, in a folder named after the format.
         if (parsed.features.length > 0)
           await sink.features(
-            { group: def.id.toUpperCase(), tag: parsed.mapName, placeSource: def.id },
+            { folder: def.id.toUpperCase(), collection: parsed.mapName, placeSource: def.id },
             parsed.features,
           );
       }
@@ -105,13 +105,13 @@ export const gpx = workoutImporter({
       type: "enum",
       values: [
         { value: "points", label: "Track points & activities" },
-        { value: "layer", label: "Collection" },
+        { value: "collection", label: "Collection" },
       ],
       default: "points",
     },
   ],
   detect: (f) => (f.ext === "gpx" && xmlRoot(f, "gpx") ? 0.95 : f.ext === "gpx" ? 0.6 : 0),
-  parse: (f, o) => parseGpx(f, o.as === "layer"),
+  parse: (f, o) => parseGpx(f, o.as === "collection"),
 });
 
 export const tcx = workoutImporter({

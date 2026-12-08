@@ -2,18 +2,20 @@
 // (docs/07-mobile-app.md#js-app-data-expo-sqlite, docs/adr/0012-offline-sync-lww.md).
 import * as SQLite from "expo-sqlite";
 
-export const db = SQLite.openDatabaseSync("outside-app.db");
+// Named for Outside 0.4, which started afresh (docs/adr/0021-fresh-start.md): an install over 0.3 gets a new,
+// empty file rather than one whose tables use the old names. 0.3's "outside-app.db" is left unread.
+export const db = SQLite.openDatabaseSync("outside.db");
 
 db.execSync(`
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY, ts INTEGER NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL,
-  title TEXT, body TEXT, place_id TEXT, tag_ids TEXT NOT NULL DEFAULT '[]',
+  title TEXT, body TEXT, place_id TEXT, collection_ids TEXT NOT NULL DEFAULT '[]',
   updated_at INTEGER NOT NULL, deleted_at INTEGER,
   sync_state TEXT NOT NULL DEFAULT 'pending', sync_error TEXT);
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, notes TEXT, geom TEXT NOT NULL, radius_m REAL, source TEXT,
-  tag_ids TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, deleted_at INTEGER,
+  collection_ids TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, deleted_at INTEGER,
   sync_state TEXT NOT NULL DEFAULT 'pending', sync_error TEXT);
 CREATE TABLE IF NOT EXISTS synced_misc (
   entity TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER);

@@ -71,7 +71,7 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as NoteData;
     db.runSync(
-      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, tag_ids, updated_at, deleted_at, sync_state, sync_error)
+      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, collection_ids, updated_at, deleted_at, sync_state, sync_error)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
@@ -81,7 +81,7 @@ function applyServerRow(r: SyncRow): void {
         d.title ?? null,
         d.body ?? null,
         d.placeId ?? null,
-        JSON.stringify(d.tagIds ?? []),
+        JSON.stringify(d.collectionIds ?? []),
         r.updatedAt,
       ],
     );
@@ -96,7 +96,7 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as PlaceData;
     db.runSync(
-      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, tag_ids, updated_at, deleted_at, sync_state, sync_error)
+      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, collection_ids, updated_at, deleted_at, sync_state, sync_error)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
@@ -105,12 +105,12 @@ function applyServerRow(r: SyncRow): void {
         JSON.stringify(d.geom),
         d.radiusM ?? null,
         d.source ?? null,
-        JSON.stringify(d.tagIds ?? []),
+        JSON.stringify(d.collectionIds ?? []),
         r.updatedAt,
       ],
     );
   } else {
-    // Tags and tag groups: kept for when the app grows UI for them.
+    // Collections and folders: kept for when the app grows UI for them.
     db.runSync("INSERT OR REPLACE INTO synced_misc (entity, id, data, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?)", [
       r.entity,
       r.id,

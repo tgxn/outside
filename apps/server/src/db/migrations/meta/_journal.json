@@ -5,78 +5,15 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796137943447,
+      "when": 1796739287917,
       "tag": "0000_extensions",
       "breakpoints": true
     },
     {
       "idx": 1,
       "version": "7",
-      "when": 1796137947527,
-      "tag": "0001_initial_schema",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1796139368991,
-      "tag": "0002_device_owns_track",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "7",
-      "when": 1796214777587,
-      "tag": "0003_imports",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1796219479019,
-      "tag": "0004_maps_and_grouping",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1796295030024,
-      "tag": "0005_track_presets",
-      "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "7",
-      "when": 1796567993963,
-      "tag": "0006_tag_icon",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1796569297570,
-      "tag": "0007_place_details",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1796640456660,
-      "tag": "0008_custom_maps",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1796640678493,
-      "tag": "0009_custom_maps_data",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1796640679360,
-      "tag": "0010_retire_maps_and_layers",
+      "when": 1796739292583,
+      "tag": "0001_init",
       "breakpoints": true
     }
   ]

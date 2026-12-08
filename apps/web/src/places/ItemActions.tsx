@@ -145,27 +145,29 @@ export function ItemActions({
   const maps = useCollections();
   const invalidate = useInvalidatePlaces();
   // Updated here straight away; the map's data catches up when it refetches.
-  const [tagIds, setTagIds] = useState(() => (kind === "feature" ? [String(props.tagId)] : idsOf(props.tagIds)));
+  const [collectionIds, setCollectionIds] = useState(() =>
+    kind === "feature" ? [String(props.collectionId)] : idsOf(props.collectionIds),
+  );
   const [editing, setEditing] = useState(false);
   const [styling, setStyling] = useState(false);
   const all = maps.data?.collections ?? [];
-  const mine = all.filter((t) => tagIds.includes(t.id));
-  const others = all.filter((t) => !tagIds.includes(t.id));
+  const mine = all.filter((t) => collectionIds.includes(t.id));
+  const others = all.filter((t) => !collectionIds.includes(t.id));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
       kind === "note"
-        ? api.notes.setTags({ noteIds: [id], keepInOne: true, ...b })
-        : api.managePlaces.setTags({ placeIds: [id], keepInOne: true, ...b }),
-    onMutate: (b) => setTagIds((cur) => [...cur.filter((t) => !b.remove?.includes(t)), ...(b.add ?? [])]),
+        ? api.notes.setCollections({ noteIds: [id], keepInOne: true, ...b })
+        : api.places.setCollections({ placeIds: [id], keepInOne: true, ...b }),
+    onMutate: (b) => setCollectionIds((cur) => [...cur.filter((t) => !b.remove?.includes(t)), ...(b.add ?? [])]),
     onSuccess: () => void invalidate(),
     onError: (err) => {
-      setTagIds(idsOf(props.tagIds));
+      setCollectionIds(idsOf(props.collectionIds));
       notifyError(err, "Couldn't change its collections");
     },
   });
   const move = useMutation({
-    mutationFn: (to: string) => api.features.update(id, { tagId: to }),
+    mutationFn: (to: string) => api.features.update(id, { collectionId: to }),
     onSuccess: async () => {
       await invalidate();
       onDone();
@@ -174,7 +176,7 @@ export function ItemActions({
   });
   const remove = useMutation({
     mutationFn: () =>
-      kind === "place" ? api.managePlaces.remove(id) : kind === "note" ? api.notes.remove(id) : api.features.remove(id),
+      kind === "place" ? api.places.remove(id) : kind === "note" ? api.notes.remove(id) : api.features.remove(id),
     onSuccess: async () => {
       await invalidate();
       onDone();
@@ -192,7 +194,7 @@ export function ItemActions({
     lat,
     lon,
     source: String(props.source ?? "manual"),
-    tagIds,
+    collectionIds,
     ts: num(props.ts),
     style,
     createdAt: createdAt ?? 0,
@@ -206,7 +208,7 @@ export function ItemActions({
     lat,
     lon,
     placeId: null,
-    tagIds,
+    collectionIds,
     style,
     createdAt: createdAt ?? 0,
     updatedAt: 0,

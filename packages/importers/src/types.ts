@@ -54,8 +54,8 @@ export interface NormalisedPlace {
   source: string;
   /** Stable IDs from the source; `googlePlaceId` is used to de-duplicate. */
   externalIds?: Record<string, string>;
-  /** Tags to attach, created on demand: one tag group per `group`. */
-  tags?: { group: string; tag: string }[];
+  /** Collections to put it in, by folder and name, created on demand. */
+  collections?: { folder: string; collection: string }[];
   /** The source's own record for the place, kept whole (importers don't drop fields). */
   details?: Record<string, unknown>;
   /** When the source says it was saved, reviewed or labelled (epoch ms), if it says. */
@@ -66,10 +66,10 @@ export interface NormalisedPlace {
 
 /** The collection an untimed file's contents go into (docs/adr/0018-tracks-and-collections.md). */
 export interface CollectionTarget {
-  /** Folder (tag group), e.g. "My Maps". */
-  group: string;
-  /** Collection (tag), e.g. the file's name. */
-  tag: string;
+  /** Folder, e.g. "My Maps". */
+  folder: string;
+  /** Collection, e.g. the file's name. */
+  collection: string;
   /** `source` of the places its points become, e.g. "kml". */
   placeSource: string;
 }

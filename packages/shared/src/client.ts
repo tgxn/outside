@@ -13,13 +13,13 @@ import type {
   NoteListQuery,
   NoteListResponse,
   NoteRow,
-  NoteTagsRequest,
+  NoteCollectionsRequest,
   StyleRequest,
-  TagsResult,
+  MembershipResult,
   UpdateFeatureRequest,
   UpdateNoteRequest,
   CreatePlaceRequest,
-  CreateTagRequest,
+  CreateCollectionRequest,
   CreateOverrideRequest,
   CreateDeviceResult,
   CreateTrackRequest,
@@ -48,7 +48,7 @@ import type {
   PlaceListQuery,
   PlaceListResponse,
   PlaceRow,
-  PlaceTagsRequest,
+  PlaceCollectionsRequest,
   PairRequest,
   PairResult,
   PointsResponse,
@@ -70,8 +70,8 @@ import type {
   TrackVersion,
   UpdateDeviceRequest,
   UpdatePlaceRequest,
-  UpdateTagRequest,
-  TagGroupRequest,
+  UpdateCollectionRequest,
+  FolderRequest,
   UpdateTrackRequest,
   UpdateUserRequest,
   User,
@@ -256,24 +256,38 @@ export class ApiClient {
     uploadUrl: () => this.url("/imports"),
   };
 
-  /** Collections (tags) and folders (tag groups), with counts. */
-  collections = () => this.get<CollectionsResponse>("/tags");
+  /** Collections and their folders, with counts. */
+  collections = {
+    list: () => this.get<CollectionsResponse>("/collections"),
+    /** One collection's places, notes, lines and areas, each with its own style where it has one. */
+    geojson: (id: string) => this.get<GeoFeatureCollection>(`/collections/${id}/geojson`),
+    create: (b: CreateCollectionRequest) => this.post<Collection>("/collections", b),
+    update: (id: string, b: UpdateCollectionRequest) => this.patch<Collection>(`/collections/${id}`, b),
+    /** The collection goes with its lines and areas; its places and notes stay (in their other collections). */
+    remove: (id: string) => this.del<void>(`/collections/${id}`),
+    /** Everything in this collection moves to `into`, then this one is deleted. */
+    merge: (id: string, into: string) => this.post<Collection>(`/collections/${id}/merge`, { into }),
+  };
 
-  /** One collection's places, notes, lines and areas, each with its own style where it has one. */
-  collectionGeojson = (id: string) => this.get<GeoFeatureCollection>(`/tags/${id}/geojson`);
+  /** Folders of collections. */
+  folders = {
+    create: (b: FolderRequest & { name: string }) => this.post<Folder>("/folders", b),
+    update: (id: string, b: FolderRequest) => this.patch<Folder>(`/folders/${id}`, b),
+    /** The folder goes; its collections stay, outside any folder. */
+    remove: (id: string) => this.del<void>(`/folders/${id}`),
+  };
 
-  /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
-  places = (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q);
-
-  /** Places in collections (the map's GeoJSON is `places` / `collectionGeojson`). */
-  managePlaces = {
+  /** Places in collections. */
+  places = {
+    /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
+    geojson: (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q),
     list: (q: PlaceListQuery) => this.get<PlaceListResponse>("/places/list", { ...q }),
     get: (id: string) => this.get<PlaceDetail>(`/places/${id}`),
     create: (b: CreatePlaceRequest) => this.post<PlaceRow>("/places", b),
     update: (id: string, b: UpdatePlaceRequest) => this.patch<PlaceRow>(`/places/${id}`, b),
     remove: (id: string) => this.del<void>(`/places/${id}`),
     /** Add places to, or remove them from, collections in bulk. */
-    setTags: (b: PlaceTagsRequest) => this.post<TagsResult>("/places/tags", b),
+    setCollections: (b: PlaceCollectionsRequest) => this.post<MembershipResult>("/places/collections", b),
   };
 
   notes = {
@@ -282,35 +296,19 @@ export class ApiClient {
     create: (b: CreateNoteRequest) => this.post<NoteRow>("/notes", b),
     update: (id: string, b: UpdateNoteRequest) => this.patch<NoteRow>(`/notes/${id}`, b),
     remove: (id: string) => this.del<void>(`/notes/${id}`),
-    setTags: (b: NoteTagsRequest) => this.post<TagsResult>("/notes/tags", b),
+    setCollections: (b: NoteCollectionsRequest) => this.post<MembershipResult>("/notes/collections", b),
   };
 
   /** A collection's lines and areas. */
   features = {
-    list: (q: { tag: string; offset?: number; limit?: number }) => this.get<FeatureListResponse>("/features/list", q),
+    list: (q: { collection: string; offset?: number; limit?: number }) =>
+      this.get<FeatureListResponse>("/features/list", q),
     update: (id: string, b: UpdateFeatureRequest) => this.patch<FeatureRow>(`/features/${id}`, b),
     remove: (id: string) => this.del<void>(`/features/${id}`),
   };
 
   /** Set or clear the own style of many places, notes and features at once. */
   styles = (b: StyleRequest) => this.post<{ updated: number }>("/styles", b);
-
-  tags = {
-    create: (b: CreateTagRequest) => this.post<Collection>("/tags", b),
-    update: (id: string, b: UpdateTagRequest) => this.patch<Collection>(`/tags/${id}`, b),
-    /** The collection goes with its lines and areas; its places and notes stay (in their other maps). */
-    remove: (id: string) => this.del<void>(`/tags/${id}`),
-    /** Everything in this collection moves to `into`, then this one is deleted. */
-    merge: (id: string, into: string) => this.post<Collection>(`/tags/${id}/merge`, { into }),
-  };
-
-  /** Folders of collections. */
-  tagGroups = {
-    create: (b: TagGroupRequest & { name: string }) => this.post<Folder>("/tag-groups", b),
-    update: (id: string, b: TagGroupRequest) => this.patch<Folder>(`/tag-groups/${id}`, b),
-    /** The folder goes; its collections stay, outside any folder. */
-    remove: (id: string) => this.del<void>(`/tag-groups/${id}`),
-  };
 
   segments = (q: { track: string; from: number; to: number; source?: "imported" | "pipeline" | "all" }) =>
     this.get<ListResponse<SegmentOut>>("/segments", q);

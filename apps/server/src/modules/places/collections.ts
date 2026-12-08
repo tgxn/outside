@@ -1,6 +1,6 @@
-// Collections and folders (docs/adr/0018-tracks-and-collections.md). A collection is a `tags` row and a
-// folder a `tag_groups` row: the names phones sync. Its points are the places and notes whose tag_ids
-// hold it (shared between collections); its lines and areas are layer_features rows that belong to it.
+// Collections and folders (docs/adr/0018-tracks-and-collections.md), both synced to phones. A collection's
+// points are the places and notes whose collection_ids hold it (shared between collections); its lines and
+// areas are collection_features rows that belong to it alone.
 import type {
   Collection,
   CollectionsResponse,
@@ -27,23 +27,23 @@ import {
 } from "../../lib/body";
 import { badRequest, conflict, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
-import { inTx, LIVE_TAG_IDS, MAX_FEATURES, parseStyle, styleProps, TOUCH } from "./common";
+import { inTx, LIVE_COLLECTION_IDS, MAX_FEATURES, parseStyle, styleProps, TOUCH } from "./common";
 
 const COLLECTION_SELECT = `SELECT t.id, t.name, t.description, t.color, t.icon, t.style, t.system,
-    t.group_id AS "groupId", g.name AS "groupName", t.import_id AS "importId", t.created_at AS "createdAt",
+    t.folder_id AS "folderId", g.name AS "folderName", t.import_id AS "importId", t.created_at AS "createdAt",
     (SELECT count(*)::int FROM places p WHERE p.owner_id = t.owner_id AND p.deleted_at IS NULL
-        AND p.tag_ids @> ARRAY[t.id]) AS "placeCount",
+        AND p.collection_ids @> ARRAY[t.id]) AS "placeCount",
     (SELECT count(*)::int FROM notes n WHERE n.owner_id = t.owner_id AND n.deleted_at IS NULL
-        AND n.tag_ids @> ARRAY[t.id]) AS "noteCount",
-    (SELECT count(*)::int FROM layer_features f WHERE f.tag_id = t.id AND ST_Dimension(f.geom) = 1) AS "lineCount",
-    (SELECT count(*)::int FROM layer_features f WHERE f.tag_id = t.id AND ST_Dimension(f.geom) = 2) AS "areaCount"
-  FROM tags t LEFT JOIN tag_groups g ON g.id = t.group_id`;
+        AND n.collection_ids @> ARRAY[t.id]) AS "noteCount",
+    (SELECT count(*)::int FROM collection_features f WHERE f.collection_id = t.id AND ST_Dimension(f.geom) = 1) AS "lineCount",
+    (SELECT count(*)::int FROM collection_features f WHERE f.collection_id = t.id AND ST_Dimension(f.geom) = 2) AS "areaCount"
+  FROM collections t LEFT JOIN folders g ON g.id = t.folder_id`;
 
 const FOLDER_SELECT = `SELECT g.id, g.name, g.color,
-    (SELECT count(*)::int FROM tags t WHERE t.group_id = g.id AND t.deleted_at IS NULL) AS "mapCount",
+    (SELECT count(*)::int FROM collections t WHERE t.folder_id = g.id AND t.deleted_at IS NULL) AS "collectionCount",
     (SELECT count(*)::int FROM places p WHERE p.owner_id = g.owner_id AND p.deleted_at IS NULL
-        AND p.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = g.id AND deleted_at IS NULL)) AS "placeCount"
-  FROM tag_groups g`;
+        AND p.collection_ids && ARRAY(SELECT id FROM collections WHERE folder_id = g.id AND deleted_at IS NULL)) AS "placeCount"
+  FROM folders g`;
 
 type CollectionDbRow = Omit<Collection, "createdAt"> & { createdAt: Date };
 const toCollection = (r: CollectionDbRow): Collection => ({ ...r, createdAt: r.createdAt.getTime() });
@@ -66,7 +66,7 @@ interface PlaceGeoRow {
   name: string;
   notes: string | null;
   source: string;
-  tagIds: string[];
+  collectionIds: string[];
   style: ItemStyle | null;
   ts: Date | null;
   createdAt: Date;
@@ -77,18 +77,18 @@ interface NoteGeoRow {
   geom: string;
   title: string | null;
   body: string | null;
-  tagIds: string[];
+  collectionIds: string[];
   style: ItemStyle | null;
   ts: Date;
   createdAt: Date;
 }
 
 const PLACE_GEO = `SELECT p.id, ST_AsGeoJSON(p.geom, 6) AS geom, p.name, p.notes, p.source, p.style,
-    p.source_ts AS ts, p.created_at AS "createdAt", ${LIVE_TAG_IDS("p.tag_ids")} AS "tagIds"
+    p.source_ts AS ts, p.created_at AS "createdAt", ${LIVE_COLLECTION_IDS("p.collection_ids")} AS "collectionIds"
   FROM places p`;
 
 const NOTE_GEO = `SELECT n.id, ST_AsGeoJSON(n.geom, 6) AS geom, n.title, n.body, n.style, n.ts,
-    n.created_at AS "createdAt", ${LIVE_TAG_IDS("n.tag_ids")} AS "tagIds"
+    n.created_at AS "createdAt", ${LIVE_COLLECTION_IDS("n.collection_ids")} AS "collectionIds"
   FROM notes n`;
 
 /** A place as a map feature: what popups and the side list need, and its own style. */
@@ -100,7 +100,7 @@ export function placeFeature(p: PlaceGeoRow): Feature {
     properties: {
       kind: "place",
       id: p.id,
-      tagIds: p.tagIds,
+      collectionIds: p.collectionIds,
       name: p.name,
       description: p.notes ?? undefined,
       source: p.source,
@@ -119,7 +119,7 @@ export function noteFeature(n: NoteGeoRow): Feature {
     properties: {
       kind: "note",
       id: n.id,
-      tagIds: n.tagIds,
+      collectionIds: n.collectionIds,
       name: n.title || "Note",
       title: n.title ?? undefined,
       description: n.body ?? undefined,
@@ -156,11 +156,11 @@ export function collectionRoutes(ctx: AppContext): Router {
   }
 
   /** Two collections with one name in one folder only confuse; names compare without case. */
-  async function checkName(ownerId: string, name: string, groupId: string | null, except?: string) {
+  async function checkName(ownerId: string, name: string, folderId: string | null, except?: string) {
     const { rows } = await ctx.pool.query(
-      `SELECT 1 FROM tags WHERE owner_id = $1 AND deleted_at IS NULL AND lower(name) = lower($2)
-          AND group_id IS NOT DISTINCT FROM $3 AND id IS DISTINCT FROM $4 LIMIT 1`,
-      [ownerId, name, groupId, except ?? null],
+      `SELECT 1 FROM collections WHERE owner_id = $1 AND deleted_at IS NULL AND lower(name) = lower($2)
+          AND folder_id IS NOT DISTINCT FROM $3 AND id IS DISTINCT FROM $4 LIMIT 1`,
+      [ownerId, name, folderId, except ?? null],
     );
     if (rows.length) throw conflict(`There's already a collection called “${name}” there`);
   }
@@ -168,7 +168,7 @@ export function collectionRoutes(ctx: AppContext): Router {
   // ---------- collections ----------
 
   /** Every collection and folder, with what's in them. */
-  r.get("/tags", requireUser, async (req, res) => {
+  r.get("/collections", requireUser, async (req, res) => {
     const user = userOf(req);
     const [maps, folders, sources] = await Promise.all([
       ctx.pool.query<CollectionDbRow>(
@@ -194,17 +194,17 @@ export function collectionRoutes(ctx: AppContext): Router {
   });
 
   /** One collection's points, lines and areas, each with its own style where it has one. */
-  r.get("/tags/:id/geojson", requireUser, async (req, res) => {
+  r.get("/collections/:id/geojson", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Collection");
     await getCollection(user.id, id);
     const [places, notes, features] = await Promise.all([
       ctx.pool.query<PlaceGeoRow>(
-        `${PLACE_GEO} WHERE p.owner_id = $1 AND p.deleted_at IS NULL AND p.tag_ids @> ARRAY[$2::uuid] LIMIT $3`,
+        `${PLACE_GEO} WHERE p.owner_id = $1 AND p.deleted_at IS NULL AND p.collection_ids @> ARRAY[$2::uuid] LIMIT $3`,
         [user.id, id, MAX_FEATURES],
       ),
       ctx.pool.query<NoteGeoRow>(
-        `${NOTE_GEO} WHERE n.owner_id = $1 AND n.deleted_at IS NULL AND n.tag_ids @> ARRAY[$2::uuid] LIMIT $3`,
+        `${NOTE_GEO} WHERE n.owner_id = $1 AND n.deleted_at IS NULL AND n.collection_ids @> ARRAY[$2::uuid] LIMIT $3`,
         [user.id, id, MAX_FEATURES],
       ),
       ctx.pool.query<{
@@ -215,7 +215,7 @@ export function collectionRoutes(ctx: AppContext): Router {
         createdAt: Date;
       }>(
         `SELECT id, ST_AsGeoJSON(geom, 6) AS geom, properties, style, created_at AS "createdAt"
-           FROM layer_features WHERE tag_id = $1 ORDER BY created_at, id LIMIT $2`,
+           FROM collection_features WHERE collection_id = $1 ORDER BY created_at, id LIMIT $2`,
         [id, MAX_FEATURES],
       ),
     ]);
@@ -233,7 +233,7 @@ export function collectionRoutes(ctx: AppContext): Router {
             ...(f.properties ?? {}),
             kind: "feature",
             id: f.id,
-            tagId: id,
+            collectionId: id,
             createdAt: f.createdAt.getTime(),
             ...styleProps(f.style),
           },
@@ -269,17 +269,17 @@ export function collectionRoutes(ctx: AppContext): Router {
     res.json(body);
   });
 
-  r.post("/tags", requireUser, async (req, res) => {
+  r.post("/collections", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const name = str(b, "name", { min: 1, max: 100 });
-    const groupId = b.groupId == null ? null : uuidField(b, "groupId");
-    await checkFolder(user.id, groupId);
-    await checkName(user.id, name, groupId);
+    const folderId = b.folderId == null ? null : uuidField(b, "folderId");
+    await checkFolder(user.id, folderId);
+    await checkName(user.id, name, folderId);
     const style = optTagStyle(b);
     const id = newId();
     await ctx.pool.query(
-      `INSERT INTO tags (id, owner_id, updated_at, name, description, color, icon, style, group_id)
+      `INSERT INTO collections (id, owner_id, updated_at, name, description, color, icon, style, folder_id)
        VALUES ($1, $2, now(), $3, $4, $5, $6, $7::jsonb, $8)`,
       [
         id,
@@ -289,16 +289,16 @@ export function collectionRoutes(ctx: AppContext): Router {
         optColor(b) ?? null,
         optIcon(b) ?? null,
         style ? JSON.stringify(style) : null,
-        groupId,
+        folderId,
       ],
     );
     res.status(201).json(await getCollection(user.id, id));
   });
 
-  r.patch("/tags/:id", requireUser, async (req, res) => {
+  r.patch("/collections/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Collection");
-    const tag = await getCollection(user.id, id);
+    const current = await getCollection(user.id, id);
     const b = bodyOf(req);
     const sets: string[] = [];
     const params: unknown[] = [id, user.id];
@@ -307,12 +307,12 @@ export function collectionRoutes(ctx: AppContext): Router {
       sets.push(`${col} = $${params.length}`);
     };
     const name = optStr(b, "name", { min: 1, max: 100 });
-    const groupId = b.groupId === null ? null : b.groupId === undefined ? undefined : uuidField(b, "groupId");
-    if (groupId !== undefined) await checkFolder(user.id, groupId);
-    if (name !== undefined || groupId !== undefined)
-      await checkName(user.id, name ?? tag.name, groupId === undefined ? tag.groupId : groupId, id);
+    const folderId = b.folderId === null ? null : b.folderId === undefined ? undefined : uuidField(b, "folderId");
+    if (folderId !== undefined) await checkFolder(user.id, folderId);
+    if (name !== undefined || folderId !== undefined)
+      await checkName(user.id, name ?? current.name, folderId === undefined ? current.folderId : folderId, id);
     if (name !== undefined) set("name", name);
-    if (groupId !== undefined) set("group_id", groupId);
+    if (folderId !== undefined) set("folder_id", folderId);
     const description = optNullableStr(b, "description", { max: 10_000 });
     if (description !== undefined) set("description", description);
     const color = optColor(b);
@@ -325,66 +325,71 @@ export function collectionRoutes(ctx: AppContext): Router {
       sets.push(`style = $${params.length}::jsonb`);
     }
     if (sets.length > 0)
-      await ctx.pool.query(`UPDATE tags SET ${sets.join(", ")}, ${TOUCH} WHERE id = $1 AND owner_id = $2`, params);
+      await ctx.pool.query(
+        `UPDATE collections SET ${sets.join(", ")}, ${TOUCH} WHERE id = $1 AND owner_id = $2`,
+        params,
+      );
     res.json(await getCollection(user.id, id));
   });
 
   /** The collection goes, with its lines and areas; its places and notes stay (in their other collections). */
-  r.delete("/tags/:id", requireUser, async (req, res) => {
+  r.delete("/collections/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Collection");
-    const tag = await getCollection(user.id, id);
-    if (tag.system) throw conflict(`“${tag.name}” can't be deleted`);
+    const collection = await getCollection(user.id, id);
+    if (collection.system) throw conflict(`“${collection.name}” can't be deleted`);
     await inTx(ctx, async (c) => {
       for (const table of ["places", "notes"])
         await c.query(
-          `UPDATE ${table} SET tag_ids = array_remove(tag_ids, $2::uuid), ${TOUCH}
-            WHERE owner_id = $1 AND tag_ids @> ARRAY[$2::uuid]`,
+          `UPDATE ${table} SET collection_ids = array_remove(collection_ids, $2::uuid), ${TOUCH}
+            WHERE owner_id = $1 AND collection_ids @> ARRAY[$2::uuid]`,
           [user.id, id],
         );
-      await c.query("DELETE FROM layer_features WHERE tag_id = $1", [id]);
-      await c.query(`UPDATE tags SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
+      await c.query("DELETE FROM collection_features WHERE collection_id = $1", [id]);
+      await c.query(`UPDATE collections SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
     });
     res.status(204).end();
   });
 
   /** Merge this collection into another: its points join `into`, its lines and areas move there, and it's deleted. */
-  r.post("/tags/:id/merge", requireUser, async (req, res) => {
+  r.post("/collections/:id/merge", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Collection");
     const into = uuidField(bodyOf(req), "into");
     if (into === id) throw badRequest("Can't merge a collection into itself");
-    const tag = await getCollection(user.id, id);
-    if (tag.system) throw conflict(`“${tag.name}” can't be merged away; merge others into it instead`);
+    const collection = await getCollection(user.id, id);
+    if (collection.system) throw conflict(`“${collection.name}” can't be merged away; merge others into it instead`);
     await getCollection(user.id, into);
     await inTx(ctx, async (c) => {
       for (const table of ["places", "notes"])
         await c.query(
           `UPDATE ${table}
-              SET tag_ids = ARRAY(SELECT DISTINCT unnest(array_remove(tag_ids, $2::uuid) || ARRAY[$3::uuid])), ${TOUCH}
-            WHERE owner_id = $1 AND tag_ids @> ARRAY[$2::uuid]`,
+              SET collection_ids = ARRAY(SELECT DISTINCT unnest(array_remove(collection_ids, $2::uuid) || ARRAY[$3::uuid])), ${TOUCH}
+            WHERE owner_id = $1 AND collection_ids @> ARRAY[$2::uuid]`,
           [user.id, id, into],
         );
-      await c.query("UPDATE layer_features SET tag_id = $2 WHERE tag_id = $1", [id, into]);
-      await c.query(`UPDATE tags SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
+      await c.query("UPDATE collection_features SET collection_id = $2 WHERE collection_id = $1", [id, into]);
+      await c.query(`UPDATE collections SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
     });
     res.json(await getCollection(user.id, into));
   });
 
-  // ---------- folders (tag groups) ----------
+  // ---------- folders ----------
 
-  r.post("/tag-groups", requireUser, async (req, res) => {
+  r.post("/folders", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const id = newId();
-    await ctx.pool.query(
-      "INSERT INTO tag_groups (id, owner_id, updated_at, name, color) VALUES ($1, $2, now(), $3, $4)",
-      [id, user.id, str(b, "name", { min: 1, max: 100 }), optColor(b) ?? null],
-    );
+    await ctx.pool.query("INSERT INTO folders (id, owner_id, updated_at, name, color) VALUES ($1, $2, now(), $3, $4)", [
+      id,
+      user.id,
+      str(b, "name", { min: 1, max: 100 }),
+      optColor(b) ?? null,
+    ]);
     res.status(201).json(await getFolder(user.id, id));
   });
 
-  r.patch("/tag-groups/:id", requireUser, async (req, res) => {
+  r.patch("/folders/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Folder");
     await getFolder(user.id, id);
@@ -393,7 +398,7 @@ export function collectionRoutes(ctx: AppContext): Router {
     const color = optColor(b);
     if (name !== undefined || color !== undefined)
       await ctx.pool.query(
-        `UPDATE tag_groups SET name = COALESCE($3, name), color = CASE WHEN $4 THEN $5 ELSE color END, ${TOUCH}
+        `UPDATE folders SET name = COALESCE($3, name), color = CASE WHEN $4 THEN $5 ELSE color END, ${TOUCH}
           WHERE id = $1 AND owner_id = $2`,
         [id, user.id, name ?? null, color !== undefined, color ?? null],
       );
@@ -401,13 +406,16 @@ export function collectionRoutes(ctx: AppContext): Router {
   });
 
   /** The folder goes; its collections stay, outside any folder. */
-  r.delete("/tag-groups/:id", requireUser, async (req, res) => {
+  r.delete("/folders/:id", requireUser, async (req, res) => {
     const user = userOf(req);
     const id = idParam(req, "id", "Folder");
     await getFolder(user.id, id);
     await inTx(ctx, async (c) => {
-      await c.query(`UPDATE tags SET group_id = NULL, ${TOUCH} WHERE owner_id = $1 AND group_id = $2`, [user.id, id]);
-      await c.query(`UPDATE tag_groups SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
+      await c.query(`UPDATE collections SET folder_id = NULL, ${TOUCH} WHERE owner_id = $1 AND folder_id = $2`, [
+        user.id,
+        id,
+      ]);
+      await c.query(`UPDATE folders SET deleted_at = now(), ${TOUCH} WHERE id = $1`, [id]);
     });
     res.status(204).end();
   });

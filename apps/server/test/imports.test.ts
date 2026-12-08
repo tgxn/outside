@@ -303,7 +303,7 @@ describe("imports", () => {
     });
     const done = await waitFor(ready.id, (i) => i.status === "done");
     expect(done.stats).toMatchObject({ inserted: { segments: 5, places: 4 }, unresolved: 2, rejected: 1 });
-    // The same pin in two lists is one place with two tags.
+    // The same pin in two lists is one place in two collections.
     expect(done.stats!.duplicates).toMatchObject({ places: 2 });
 
     const segs = await env.ctx.pool.query<{
@@ -328,10 +328,10 @@ describe("imports", () => {
 
     const after = (await alice.get(`${API}/sync?since=${before.cursor}`)).body as SyncPullResult;
     const pin = after.changes.find((c) => c.entity === "place" && (c.data as { name: string }).name === "Dropped pin");
-    expect((pin!.data as { tagIds: string[] }).tagIds).toHaveLength(2);
+    expect((pin!.data as { collectionIds: string[] }).collectionIds).toHaveLength(2);
     expect(
       after.changes
-        .filter((c) => c.entity === "tag")
+        .filter((c) => c.entity === "collection")
         .map((c) => (c.data as { name: string }).name)
         .sort(),
     ).toEqual(["Default list", "Tall Things"]);
@@ -360,7 +360,7 @@ describe("imports", () => {
         .filter((c) => c.deletedAt !== null)
         .map((c) => c.entity)
         .sort(),
-    ).toEqual(["place", "place", "place", "place", "tag", "tag", "tag_group"]);
+    ).toEqual(["collection", "collection", "folder", "place", "place", "place", "place"]);
     expect(
       (await env.ctx.pool.query("SELECT count(*)::int AS n FROM segments WHERE import_id = $1", [ready.id])).rows[0]!.n,
     ).toBe(0);

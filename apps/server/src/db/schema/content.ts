@@ -27,30 +27,32 @@ const syncColumns = () => ({
   importId: uuid("import_id").references(() => imports.id),
 });
 
-export const tagGroups = pgTable(
-  "tag_groups",
+/** A folder of collections (one level). */
+export const folders = pgTable(
+  "folders",
   {
     ...syncColumns(),
     name: text("name").notNull(),
     color: text("color"),
   },
   (t) => [
-    index("tag_groups_owner_seq_idx").on(t.ownerId, t.seq),
-    index("tag_groups_import_idx")
+    index("folders_owner_seq_idx").on(t.ownerId, t.seq),
+    index("folders_import_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
   ],
 );
 
-export const tags = pgTable(
-  "tags",
+/** A collection: places and notes (by membership, shared), lines and areas (its own). */
+export const collections = pgTable(
+  "collections",
   {
     ...syncColumns(),
     name: text("name").notNull(),
     color: text("color"),
     /** Default marker for the collection's points (one of MARKER_ICONS); null = dot. */
     icon: text("icon"),
-    groupId: uuid("group_id").references(() => tagGroups.id, { onDelete: "set null" }),
+    folderId: uuid("folder_id").references(() => folders.id, { onDelete: "set null" }),
     description: text("description"),
     /** The rest of the collection's default style (size, opacity, width); colour and icon are columns. */
     style: jsonb("style").$type<ItemStyle>(),
@@ -58,11 +60,11 @@ export const tags = pgTable(
     system: text("system"),
   },
   (t) => [
-    index("tags_owner_seq_idx").on(t.ownerId, t.seq),
-    index("tags_import_idx")
+    index("collections_owner_seq_idx").on(t.ownerId, t.seq),
+    index("collections_import_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
-    uniqueIndex("tags_my_places_uq")
+    uniqueIndex("collections_my_places_uq")
       .on(t.ownerId)
       .where(sql`${t.system} = 'my-places' and ${t.deletedAt} is null`),
   ],
@@ -82,7 +84,8 @@ export const places = pgTable(
     details: jsonb("details").$type<Record<string, unknown>>(),
     /** When the source says the place was saved, reviewed or labelled (not when it was imported). */
     sourceTs: tstz("source_ts"),
-    tagIds: uuid("tag_ids")
+    /** The collections it's in. */
+    collectionIds: uuid("collection_ids")
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
@@ -95,7 +98,7 @@ export const places = pgTable(
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
     index("places_geom_gist").using("gist", t.geom),
-    index("places_tag_ids_gin").using("gin", t.tagIds),
+    index("places_collection_ids_gin").using("gin", t.collectionIds),
   ],
 );
 
@@ -108,7 +111,8 @@ export const notes = pgTable(
     title: text("title"),
     body: text("body"),
     placeId: uuid("place_id").references(() => places.id, { onDelete: "set null" }),
-    tagIds: uuid("tag_ids")
+    /** The collections it's in. */
+    collectionIds: uuid("collection_ids")
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
@@ -121,22 +125,22 @@ export const notes = pgTable(
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
     index("notes_geom_gist").using("gist", t.geom),
-    index("notes_tag_ids_gin").using("gin", t.tagIds),
+    index("notes_collection_ids_gin").using("gin", t.collectionIds),
   ],
 );
 
 /** A collection's lines and areas (its points are places). Not synced to phones. */
-export const layerFeatures = pgTable(
-  "layer_features",
+export const collectionFeatures = pgTable(
+  "collection_features",
   {
     id: uuid("id").primaryKey(),
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     /** The collection it belongs to (lines and areas belong to exactly one). */
-    tagId: uuid("tag_id")
+    collectionId: uuid("collection_id")
       .notNull()
-      .references(() => tags.id, { onDelete: "cascade" }),
+      .references(() => collections.id, { onDelete: "cascade" }),
     geom: geometryCol("Geometry")("geom").notNull(),
     /** Everything the source said about the feature (imports keep all of it). */
     properties: jsonb("properties").$type<Record<string, unknown>>(),
@@ -146,10 +150,10 @@ export const layerFeatures = pgTable(
     createdAt: tstz("created_at").notNull().defaultNow(),
   },
   (t) => [
-    index("layer_features_tag_idx").on(t.tagId),
-    index("layer_features_import_idx")
+    index("collection_features_collection_idx").on(t.collectionId),
+    index("collection_features_import_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
-    index("layer_features_geom_gist").using("gist", t.geom),
+    index("collection_features_geom_gist").using("gist", t.geom),
   ],
 );

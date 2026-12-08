@@ -13,7 +13,7 @@ let alice: ReturnType<typeof webAgent>;
 let bob: ReturnType<typeof webAgent>;
 let phone: PairResult;
 
-const ids = { group: v7(), tag: v7(), place: v7(), note: v7() };
+const ids = { folder: v7(), collection: v7(), place: v7(), note: v7() };
 let myPlaces = "";
 
 const push = (agent: ReturnType<typeof webAgent>, changes: object[]) =>
@@ -38,14 +38,20 @@ afterAll(async () => {
 describe("sync", () => {
   it("applies a batch of creates in order (references resolve within the batch)", async () => {
     const res = await push(alice, [
-      { entity: "tag_group", id: ids.group, op: "upsert", updatedAt: T, data: { name: "Food" } },
-      { entity: "tag", id: ids.tag, op: "upsert", updatedAt: T, data: { name: "cafe", groupId: ids.group } },
+      { entity: "folder", id: ids.folder, op: "upsert", updatedAt: T, data: { name: "Food" } },
+      {
+        entity: "collection",
+        id: ids.collection,
+        op: "upsert",
+        updatedAt: T,
+        data: { name: "cafe", folderId: ids.folder },
+      },
       {
         entity: "place",
         id: ids.place,
         op: "upsert",
         updatedAt: T,
-        data: { name: "Home", geom: point(151.2, -33.87), tagIds: [ids.tag] },
+        data: { name: "Home", geom: point(151.2, -33.87), collectionIds: [ids.collection] },
       },
       {
         entity: "note",
@@ -61,15 +67,20 @@ describe("sync", () => {
   it("pulls everything in seq order with a cursor", async () => {
     const all = await pull(alice);
     // Everyone's "My places" collection comes first: it was made with the account.
-    expect(all.changes.map((c) => c.entity)).toEqual(["tag", "tag_group", "tag", "place", "note"]);
+    expect(all.changes.map((c) => c.entity)).toEqual(["collection", "folder", "collection", "place", "note"]);
     expect(all.changes[0]!.data).toMatchObject({ name: "My places", system: "my-places" });
     myPlaces = all.changes[0]!.id;
     expect(all.hasMore).toBe(false);
     const place = all.changes.find((c) => c.entity === "place")!;
-    expect(place.data).toMatchObject({ name: "Home", geom: point(151.2, -33.87), radiusM: 75, tagIds: [ids.tag] });
+    expect(place.data).toMatchObject({
+      name: "Home",
+      geom: point(151.2, -33.87),
+      radiusM: 75,
+      collectionIds: [ids.collection],
+    });
     // A new note that names no collection goes into My places.
     const note = all.changes.find((c) => c.entity === "note")!;
-    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place, tagIds: [myPlaces] });
+    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place, collectionIds: [myPlaces] });
     expect((await pull(alice, all.cursor)).changes).toEqual([]);
   });
 
@@ -110,8 +121,8 @@ describe("sync", () => {
   it("rejects bad changes individually", async () => {
     const res = await push(alice, [
       { entity: "place", id: v7(), op: "upsert", updatedAt: T, data: { name: "", geom: point(0, 0) } },
-      { entity: "tag", id: v7(), op: "upsert", updatedAt: Date.now() + 3 * 86_400_000, data: { name: "x" } },
-      { entity: "tag_group", id: v7(), op: "upsert", updatedAt: T, data: { name: "Fine" } },
+      { entity: "collection", id: v7(), op: "upsert", updatedAt: Date.now() + 3 * 86_400_000, data: { name: "x" } },
+      { entity: "folder", id: v7(), op: "upsert", updatedAt: T, data: { name: "Fine" } },
     ]);
     expect(res.results.map((r) => [r.status, r.reason])).toEqual([
       ["rejected", "invalid"],
@@ -121,21 +132,27 @@ describe("sync", () => {
   });
 
   it("leaves what only the web edits alone, and keeps a phone's empty list on update", async () => {
-    await alice.patch(`${API}/tags/${ids.tag}`, { description: "Good coffee", style: { size: 1.5 } });
+    await alice.patch(`${API}/collections/${ids.collection}`, { description: "Good coffee", style: { size: 1.5 } });
     await alice.patch(`${API}/places/${ids.place}`, { style: { color: "#123456" } });
     const res = await push(alice, [
-      { entity: "tag", id: ids.tag, op: "upsert", updatedAt: Date.now(), data: { name: "Cafés", groupId: ids.group } },
+      {
+        entity: "collection",
+        id: ids.collection,
+        op: "upsert",
+        updatedAt: Date.now(),
+        data: { name: "Cafés", folderId: ids.folder },
+      },
       {
         entity: "place",
         id: ids.place,
         op: "upsert",
         updatedAt: Date.now(),
-        data: { name: "Home 3", geom: point(151.2, -33.87), tagIds: [] },
+        data: { name: "Home 3", geom: point(151.2, -33.87), collectionIds: [] },
       },
     ]);
     expect(res.results.map((r) => r.status)).toEqual(["applied", "applied"]);
     const rows = (await pull(alice)).changes;
-    expect(rows.find((c) => c.id === ids.tag)!.data).toMatchObject({
+    expect(rows.find((c) => c.id === ids.collection)!.data).toMatchObject({
       name: "Cafés",
       description: "Good coffee",
       style: { size: 1.5 },
@@ -144,7 +161,7 @@ describe("sync", () => {
     expect(rows.find((c) => c.id === ids.place)!.data).toMatchObject({
       name: "Home 3",
       style: { color: "#123456" },
-      tagIds: [],
+      collectionIds: [],
     });
   });
 
@@ -162,7 +179,7 @@ describe("sync", () => {
           geom: point(151.3, -33.8),
           source: "google-saved",
           externalIds: { cid: "123" },
-          tagIds: [ids.tag],
+          collectionIds: [ids.collection],
         },
       },
       {
@@ -170,7 +187,13 @@ describe("sync", () => {
         id: note,
         op: "upsert",
         updatedAt: T,
-        data: { ts: T, geom: point(151.3, -33.8), title: "Flat white", placeId: place, tagIds: [ids.tag] },
+        data: {
+          ts: T,
+          geom: point(151.3, -33.8),
+          title: "Flat white",
+          placeId: place,
+          collectionIds: [ids.collection],
+        },
       },
     ]);
     // What the phone's editors send: only the fields they show, and source "manual".
@@ -198,12 +221,12 @@ describe("sync", () => {
       radiusM: 50,
       source: "google-saved",
       externalIds: { cid: "123" },
-      tagIds: [ids.tag],
+      collectionIds: [ids.collection],
     });
     expect(rows.find((c) => c.id === note)!.data).toMatchObject({
       title: "Long black",
       placeId: place,
-      tagIds: [ids.tag],
+      collectionIds: [ids.collection],
     });
 
     // Sent explicitly, they still apply.
@@ -213,16 +236,19 @@ describe("sync", () => {
         id: note,
         op: "upsert",
         updatedAt: T + 2,
-        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", placeId: null, tagIds: [] },
+        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", placeId: null, collectionIds: [] },
       },
     ]);
-    expect((await pull(alice)).changes.find((c) => c.id === note)!.data).toMatchObject({ placeId: null, tagIds: [] });
+    expect((await pull(alice)).changes.find((c) => c.id === note)!.data).toMatchObject({
+      placeId: null,
+      collectionIds: [],
+    });
   });
 
   it("keeps users apart", async () => {
     // Bob only has his own My places.
     expect((await pull(bob)).changes.map((c) => [c.entity, (c.data as { system?: string }).system])).toEqual([
-      ["tag", "my-places"],
+      ["collection", "my-places"],
     ]);
     // Bob can't overwrite Alice's row, nor point his note at her place.
     const res = await push(bob, [
