@@ -1,14 +1,14 @@
 import { ApiError, type User } from "@outside/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, Outlet, useLocation } from "react-router";
-import { api, qk } from "./api";
-import { PageLoader } from "./layout/PageLoader";
+import { api, qk } from "../api";
+import { PageLoader } from "../layout/PageLoader";
 
 export function useSetupStatus() {
   return useQuery({ queryKey: qk.setup, queryFn: () => api.auth.setupStatus(), staleTime: Infinity });
 }
 
-export function useMe() {
+function useMe() {
   return useQuery({ queryKey: qk.me, queryFn: () => api.auth.me(), staleTime: 5 * 60_000 });
 }
 

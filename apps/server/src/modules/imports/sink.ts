@@ -26,6 +26,7 @@ import { checkIngestPoint } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
 import type { UserRow } from "../../db/schema";
 import { COLOR_RE } from "../../lib/body";
+import { insertPoints } from "../../db/points";
 import { newId } from "../../lib/ids";
 import { insertTrack, requireTrackAccess } from "../tracks/service";
 
@@ -34,21 +35,7 @@ const SAMPLE_MAX = 20;
 /** Lists of favourites: a new one gets a star as its marker. */
 const STARRED_RE = /^(saved places|starred)/i;
 
-const INSERT_POINTS = `
-INSERT INTO points (track_id, ts, geom, accuracy, altitude, vertical_accuracy, speed, bearing,
-                    source, battery, charging, network, activity, activity_confidence, metrics, extra, import_id)
-SELECT $1, ${TS("u.t")}, ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
-       u.acc, u.alt, u.vacc, u.spd, u.brg, u.src, u.batt, u.chg, u.net, u.act, u.act_conf,
-       u.metrics::jsonb, u.extra::jsonb, $18
-FROM unnest($2::bigint[], $3::float8[], $4::float8[], $5::real[], $6::real[], $7::real[], $8::real[], $9::real[],
-            $10::text[], $11::smallint[], $12::boolean[], $13::text[], $14::text[], $15::smallint[],
-            $16::text[], $17::text[])
-     AS u(t, lat, lon, acc, alt, vacc, spd, brg, src, batt, chg, net, act, act_conf, metrics, extra)
-ON CONFLICT (track_id, ts) DO NOTHING`;
-
-const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v));
-const round = (v: number | undefined): number | null => (v === undefined ? null : Math.round(v));
 
 /**
  * The track an origin key lands on: through track_origins, or for an Outside track export on the
@@ -449,27 +436,7 @@ export class ServerSink implements ImportSink {
       else this.run.reject(r.reason, new Date(raw.ts).toISOString());
     }
     if (valid.length === 0) return;
-    const res = await this.run.ctx.pool.query(INSERT_POINTS, [
-      trackId,
-      valid.map((p) => p.ts),
-      valid.map((p) => p.lat),
-      valid.map((p) => p.lon),
-      valid.map((p) => n(p.acc)),
-      valid.map((p) => n(p.alt)),
-      valid.map((p) => n(p.vacc)),
-      valid.map((p) => n(p.spd)),
-      valid.map((p) => n(p.brg)),
-      valid.map((p) => n(p.src)),
-      valid.map((p) => round(p.batt)),
-      valid.map((p) => n(p.chg)),
-      valid.map((p) => n(p.net)),
-      valid.map((p) => n(p.act)),
-      valid.map((p) => round(p.actConf)),
-      valid.map((p) => json(p.metrics)),
-      valid.map((p) => json(p.extra)),
-      this.run.importId,
-    ]);
-    const inserted = res.rowCount ?? 0;
+    const inserted = (await insertPoints(this.run.ctx.pool, trackId, valid, this.run.importId)).length;
     this.run.add("points", inserted, valid.length - inserted);
   }
 

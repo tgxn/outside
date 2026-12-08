@@ -24,9 +24,9 @@ A personal "life map". It records where you go, cleans the data, and lets you ex
    - tracks
    - stays and trips
    - recorded activities (workouts)
-   - private places with tags and tag groups
+   - private places and notes, kept in collections (in folders)
    - location notes
-   - overlay area layers
+   - lines and areas (imported or drawn), in collections
    - heatmap and fog of war
 7. **Pluggable imports with a UI:**
    - OwnTracks (a one-time migration)
@@ -79,10 +79,9 @@ A personal "life map". It records where you go, cleans the data, and lets you ex
 | **Metrics**           | Per-point sensor values from fitness devices: heart rate, cadence, power, temperature (`points.metrics`)                                                                                                                                                                                                        |
 | **Day summary**       | A precomputed per-track, per-day row (`track_days`) holding simplified lines with timestamps at three LODs                                                                                                                                                                                                      |
 | **LOD**               | Level of detail: `hi`, `mid` or `lo` simplification of a day's line                                                                                                                                                                                                                                             |
-| **Cell**              | An H3 hexagon used for fog of war and heatmap aggregates (`cell_months`)                                                                                                                                                                                                                                        |
-| **Place**             | A named, private location (a point with a radius, or a polygon) with tags                                                                                                                                                                                                                                       |
+| **Cell**              | An H3 hexagon used for fog of war and heatmap aggregates (`cell_months`, step 7)                                                                                                                                                                                                                                |
+| **Place**             | A named, private location (a point with a radius, or a polygon) in collections                                                                                                                                                                                                                                  |
 | **Note**              | A timestamped, geo-located text note. It can be created offline on the phone                                                                                                                                                                                                                                    |
-| **Tag / tag group**   | Labels for places and notes. Groups organise tags (for example "Food" holds "cafe" and "restaurant")                                                                                                                                                                                                            |
-| **Layer**             | An overlay of geo features (areas, routes, POIs) uploaded or imported, drawn over the base map                                                                                                                                                                                                                  |
+| **Folder**            | Groups collections, one level deep: "Google lists" holds one collection per saved list, "My Maps" one per My Maps file                                                                                                                                                                                          |
 | **Import**            | One run of an importer over uploaded files. Every row it creates carries its `import_id`, so the import can be undone                                                                                                                                                                                           |
 | **Live position**     | The latest point that passed the live filter. Shown live and pushed to Home Assistant                                                                                                                                                                                                                           |

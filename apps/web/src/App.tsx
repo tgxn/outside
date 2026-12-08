@@ -1,20 +1,20 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router";
-import { RequireAuth } from "./auth";
+import { RequireAuth } from "./auth/session";
 import { PageLoader } from "./layout/PageLoader";
 import { Shell } from "./layout/Shell";
-import { AdminPage } from "./routes/AdminPage";
-import { DevicesPage } from "./routes/DevicesPage";
-import { ImportsPage } from "./routes/ImportsPage";
-import { CollectionsPage } from "./routes/CollectionsPage";
-import { LoginPage } from "./routes/LoginPage";
-import { SetupPage } from "./routes/SetupPage";
-import { TracksPage } from "./routes/TracksPage";
+import { AdminPage } from "./admin/AdminPage";
+import { DevicesPage } from "./devices/DevicesPage";
+import { ImportsPage } from "./imports/ImportsPage";
+import { CollectionsPage } from "./collections/CollectionsPage";
+import { LoginPage } from "./auth/LoginPage";
+import { SetupPage } from "./auth/SetupPage";
+import { TracksPage } from "./tracks/TracksPage";
 
 // The map pulls in maplibre-gl (~1 MB); load it only when the map route is opened.
-const MapPage = lazy(() => import("./routes/MapPage").then((m) => ({ default: m.MapPage })));
+const MapPage = lazy(() => import("./map/MapPage").then((m) => ({ default: m.MapPage })));
 // The processing editor brings the map, uPlot and the pipeline.
-const ProcessingPage = lazy(() => import("./routes/ProcessingPage").then((m) => ({ default: m.ProcessingPage })));
+const ProcessingPage = lazy(() => import("./processing/ProcessingPage").then((m) => ({ default: m.ProcessingPage })));
 
 const mapFallback = <PageLoader />;
 

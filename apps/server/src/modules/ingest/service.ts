@@ -1,27 +1,11 @@
 import type { IngestPoint, IngestResult, LivePosition } from "@outside/shared";
 import { checkIngestPoint } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
+import { insertPoints } from "../../db/points";
 import { LIVE_DEFAULTS, liveStep, type LiveState, resolveConfig } from "@outside/pipeline";
 import type { ProcessingConfig } from "@outside/shared";
 import { keys } from "../../redis";
 import { markDirty } from "../processing/service";
-
-// One statement for the whole batch: unnest the columns, insert, skip existing (track_id, ts).
-// ts is built from integer ms (exact; no float rounding). RETURNING gives the accepted rows.
-const INSERT_SQL = `
-INSERT INTO points (track_id, ts, geom, accuracy, altitude, vertical_accuracy, speed, bearing,
-                    source, battery, charging, network, activity, activity_confidence, metrics, extra)
-SELECT $1,
-       timestamptz 'epoch' + u.t * interval '1 millisecond',
-       ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
-       u.acc, u.alt, u.vacc, u.spd, u.brg, u.src, u.batt, u.chg, u.net, u.act, u.act_conf,
-       u.metrics::jsonb, u.extra::jsonb
-FROM unnest($2::bigint[], $3::float8[], $4::float8[], $5::real[], $6::real[], $7::real[], $8::real[], $9::real[],
-            $10::text[], $11::smallint[], $12::boolean[], $13::text[], $14::text[], $15::smallint[],
-            $16::text[], $17::text[])
-     AS u(t, lat, lon, acc, alt, vacc, spd, brg, src, batt, chg, net, act, act_conf, metrics, extra)
-ON CONFLICT (track_id, ts) DO NOTHING
-RETURNING (extract(epoch FROM ts) * 1000)::float8 AS ts`;
 
 const STATS_SQL = `
 UPDATE tracks
@@ -30,10 +14,6 @@ UPDATE tracks
        last_ts = GREATEST(last_ts, timestamptz 'epoch' + $4::bigint * interval '1 millisecond'),
        updated_at = now()
  WHERE id = $1`;
-
-const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
-const json = (v: unknown): string | null => (v === undefined ? null : JSON.stringify(v));
-const round = (v: number | undefined): number | null => (v === undefined ? null : Math.round(v));
 
 export type IngestOutcome = Omit<IngestResult, "configRev"> & { newest: LivePosition | null };
 
@@ -56,32 +36,11 @@ export async function ingestPoints(
   });
   if (valid.length === 0) return { accepted: 0, duplicates: 0, rejected, newest: null };
 
-  const params = [
-    trackId,
-    valid.map((p) => p.ts),
-    valid.map((p) => p.lat),
-    valid.map((p) => p.lon),
-    valid.map((p) => n(p.acc)),
-    valid.map((p) => n(p.alt)),
-    valid.map((p) => n(p.vacc)),
-    valid.map((p) => n(p.spd)),
-    valid.map((p) => n(p.brg)),
-    valid.map((p) => n(p.src)),
-    valid.map((p) => round(p.batt)),
-    valid.map((p) => n(p.chg)),
-    valid.map((p) => n(p.net)),
-    valid.map((p) => n(p.act)),
-    valid.map((p) => round(p.actConf)),
-    valid.map((p) => json(p.metrics)),
-    valid.map((p) => json(p.extra)),
-  ];
-
   const client = await ctx.pool.connect();
   let acceptedTs: number[];
   try {
     await client.query("BEGIN");
-    const ins = await client.query<{ ts: number }>(INSERT_SQL, params);
-    acceptedTs = ins.rows.map((r) => Math.round(r.ts));
+    acceptedTs = await insertPoints(client, trackId, valid);
     if (acceptedTs.length > 0) {
       await client.query(STATS_SQL, [trackId, acceptedTs.length, Math.min(...acceptedTs), Math.max(...acceptedTs)]);
     }
@@ -141,10 +100,10 @@ async function updateLive(ctx: AppContext, trackId: string, points: IngestPoint[
     ts: last.ts,
     lat: last.lat,
     lon: last.lon,
-    acc: n(src?.acc) ?? last.acc,
-    spd: n(src?.spd),
-    brg: n(src?.brg),
-    batt: round(src?.batt),
+    acc: src?.acc ?? last.acc,
+    spd: src?.spd ?? null,
+    brg: src?.brg ?? null,
+    batt: src?.batt === undefined ? null : Math.round(src.batt),
   };
   await ctx.live.publishPosition(pos);
   return pos;

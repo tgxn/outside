@@ -1,5 +1,5 @@
-// Shared pieces for collections (docs/adr/0018-tracks-and-collections.md): the collections query, cache
-// invalidation after an edit, collection chips, and the collection, place and note forms.
+// Shared pieces for collections (docs/adr/0018-tracks-and-collections.md): labels, collection chips, and
+// the collection, place and note forms. The collections query and its refresh are in ../queries.ts.
 import {
   Alert,
   Badge,
@@ -23,84 +23,71 @@ import {
   type NoteRow,
   type PlaceRow,
   TRACK_COLORS,
-  tzOffsetMs,
 } from "@outside/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { api, errorMessage, qk } from "../api";
-import { useUser } from "../auth";
-import { NoteIcon, PinIcon } from "../icons";
-import { IconPicker } from "../map/IconPicker";
-import { MarkerBadge } from "../map/markerIcons";
+import { api, errorMessage } from "../api";
+import { useUser } from "../auth/session";
+import { NoteIcon, PinIcon } from "../components/icons";
+import { IconPicker } from "./IconPicker";
+import { MarkerBadge } from "./markerIcons";
 import { PlaceDetails } from "./PlaceDetails";
-
-export function useCollections() {
-  return useQuery({ queryKey: qk.collections, queryFn: () => api.collections.list() });
-}
+import { NEUTRAL_GREY } from "../lib/colors";
+import { fromLocalInput, toLocalInput } from "../lib/days";
+import { useCollections, useInvalidateCollections } from "../queries";
 
 /** The owner's "My places" (where new places and notes go unless you pick another). */
 export const myPlacesOf = (data: CollectionsResponse | undefined): Collection | undefined =>
   data?.collections.find((m) => m.system === "my-places");
 
-/** After any edit to collections or what's in them: lists, counts, and the map's GeoJSON. */
-export function useInvalidatePlaces() {
-  const queryClient = useQueryClient();
-  return () =>
-    Promise.all(
-      [
-        qk.collections,
-        ["collection"],
-        ["places"],
-        ["place-list"],
-        ["note-list"],
-        ["feature-list"],
-        ["place-detail"],
-      ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
-    );
-}
-
 /** "Folder ▸ Collection", or just the collection's name. */
 export const collectionLabel = (t: Pick<Collection, "name" | "folderName">) =>
   t.folderName ? `${t.folderName} ▸ ${t.name}` : t.name;
 
-export const collectionOptions = (data: CollectionsResponse | undefined) =>
+const collectionOptions = (data: CollectionsResponse | undefined) =>
   (data?.collections ?? []).map((t) => ({ value: t.id, label: collectionLabel(t) }));
 
 /** A collection as a small chip: its colour and marker, then its name; optional ✕ to take something out. */
-export function CollectionChip({ tag, onRemove }: { tag: Collection; onRemove?: () => void }) {
+export function CollectionChip({ collection, onRemove }: { collection: Collection; onRemove?: () => void }) {
   return (
     <Badge
       variant="light"
-      color={tag.color ?? "gray"}
+      color={collection.color ?? "gray"}
       radius="sm"
       tt="none"
       fw={500}
-      leftSection={tag.icon ? <MarkerBadge icon={tag.icon} color={tag.color ?? "#868e96"} size={14} /> : undefined}
+      leftSection={
+        collection.icon ? (
+          <MarkerBadge icon={collection.icon} color={collection.color ?? NEUTRAL_GREY} size={14} />
+        ) : undefined
+      }
       rightSection={
-        onRemove ? <CloseButton size="xs" aria-label={`Remove from ${tag.name}`} onClick={onRemove} /> : undefined
+        onRemove ? (
+          <CloseButton size="xs" aria-label={`Remove from ${collection.name}`} onClick={onRemove} />
+        ) : undefined
       }>
-      {tag.name}
+      {collection.name}
     </Badge>
   );
 }
 
 /** Create a collection, or rename / describe / recolour / move one to another folder. */
 export function CollectionModal({
-  tag,
+  collection,
   defaultFolderId,
   onClose,
 }: {
-  tag?: Collection;
+  collection?: Collection;
   defaultFolderId?: string | null;
   onClose: (created?: Collection) => void;
 }) {
-  const maps = useCollections();
-  const invalidate = useInvalidatePlaces();
-  const [name, setName] = useState(tag?.name ?? "");
-  const [description, setDescription] = useState(tag?.description ?? "");
-  const [folderId, setFolderId] = useState<string | null>(tag?.folderId ?? defaultFolderId ?? null);
-  const [color, setColor] = useState(tag?.color ?? "");
-  const [icon, setIcon] = useState<MarkerIcon | "">(tag?.icon ?? "");
+  const collections = useCollections();
+  const invalidate = useInvalidateCollections();
+  const [name, setName] = useState(collection?.name ?? "");
+  const [description, setDescription] = useState(collection?.description ?? "");
+  const [folderId, setFolderId] = useState<string | null>(collection?.folderId ?? defaultFolderId ?? null);
+  const [color, setColor] = useState(collection?.color ?? "");
+  const [icon, setIcon] = useState<MarkerIcon | "">(collection?.icon ?? "");
   const save = useMutation({
     mutationFn: () => {
       const b = {
@@ -110,15 +97,15 @@ export function CollectionModal({
         color: color || null,
         icon: icon || null,
       };
-      return tag ? api.collections.update(tag.id, b) : api.collections.create(b);
+      return collection ? api.collections.update(collection.id, b) : api.collections.create(b);
     },
     onSuccess: async (t) => {
       await invalidate();
-      onClose(tag ? undefined : t);
+      onClose(collection ? undefined : t);
     },
   });
   return (
-    <Modal opened onClose={() => onClose()} title={tag ? "Edit collection" : "New collection"}>
+    <Modal opened onClose={() => onClose()} title={collection ? "Edit collection" : "New collection"}>
       <Stack>
         {save.error && <Alert color="red">{errorMessage(save.error)}</Alert>}
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} data-autofocus />
@@ -133,7 +120,7 @@ export function CollectionModal({
           label="Folder"
           placeholder="No folder"
           clearable
-          data={(maps.data?.folders ?? []).map((g) => ({ value: g.id, label: g.name }))}
+          data={(collections.data?.folders ?? []).map((g) => ({ value: g.id, label: g.name }))}
           value={folderId}
           onChange={setFolderId}
         />
@@ -153,7 +140,7 @@ export function CollectionModal({
           <IconPicker
             value={icon || null}
             onChange={(v) => setIcon(v === "dot" || v === null ? "" : v)}
-            color={color || "#868e96"}
+            color={color || NEUTRAL_GREY}
           />
           <Text size="xs" c="dimmed">
             Size, opacity and line width: Style… in the collection&apos;s menu.
@@ -164,7 +151,7 @@ export function CollectionModal({
             Cancel
           </Button>
           <Button loading={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>
-            {tag ? "Save" : "Create"}
+            {collection ? "Save" : "Create"}
           </Button>
         </Group>
       </Stack>
@@ -174,10 +161,10 @@ export function CollectionModal({
 
 /** The collections a new place or note goes in: My places unless you pick others. */
 function useNewCollectionIds(): [string[], (ids: string[]) => void, CollectionsResponse | undefined] {
-  const maps = useCollections();
+  const collections = useCollections();
   const [picked, setPicked] = useState<string[] | null>(null);
-  const mine = myPlacesOf(maps.data);
-  return [picked ?? (mine ? [mine.id] : []), setPicked, maps.data];
+  const mine = myPlacesOf(collections.data);
+  return [picked ?? (mine ? [mine.id] : []), setPicked, collections.data];
 }
 
 /** A dialog's title: an icon, what it is, and (for a new one) where. */
@@ -223,7 +210,7 @@ function CollectionSelect({
         const c = byId.get(option.value);
         return (
           <Group gap={8} wrap="nowrap">
-            <MarkerBadge icon={c?.icon ?? "dot"} color={c?.color ?? "#868e96"} size={16} />
+            <MarkerBadge icon={c?.icon ?? "dot"} color={c?.color ?? NEUTRAL_GREY} size={16} />
             <Text size="sm">{option.label}</Text>
           </Group>
         );
@@ -242,10 +229,10 @@ export function PlaceModal({
   at?: { lat: number; lon: number };
   onClose: (saved?: PlaceRow) => void;
 }) {
-  const invalidate = useInvalidatePlaces();
+  const invalidate = useInvalidateCollections();
   const [name, setName] = useState(place?.name ?? "");
   const [notes, setNotes] = useState(place?.notes ?? "");
-  const [collectionIds, setCollectionIds, maps] = useNewCollectionIds();
+  const [collectionIds, setCollectionIds, collections] = useNewCollectionIds();
   const save = useMutation({
     mutationFn: () => {
       const b = { name: name.trim(), notes: notes.trim() || null };
@@ -282,7 +269,7 @@ export function PlaceModal({
             value={notes}
             onChange={(e) => setNotes(e.currentTarget.value)}
           />
-          {!place && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={maps} />}
+          {!place && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={collections} />}
           {place && place.updatedAt > 0 && (
             <PlaceDetails id={place.id} source={place.source} ts={place.ts} createdAt={place.createdAt} />
           )}
@@ -300,20 +287,6 @@ export function PlaceModal({
   );
 }
 
-/** "YYYY-MM-DDTHH:mm" in a timezone, for a datetime-local input. */
-export function toLocalInput(ms: number, tz: string): string {
-  return new Date(ms + tzOffsetMs(ms, tz)).toISOString().slice(0, 16);
-}
-
-/** The instant a datetime-local value means in a timezone. */
-export function fromLocalInput(v: string, tz: string): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(v);
-  if (!m) return null;
-  const wall = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!);
-  const guess = wall - tzOffsetMs(wall, tz);
-  return wall - tzOffsetMs(guess, tz);
-}
-
 /** Edit a note, or write one at a spot (from the map). Collections are set when creating. */
 export function NoteModal({
   note,
@@ -325,11 +298,11 @@ export function NoteModal({
   onClose: (saved?: NoteRow) => void;
 }) {
   const tz = useUser().timezone;
-  const invalidate = useInvalidatePlaces();
+  const invalidate = useInvalidateCollections();
   const [title, setTitle] = useState(note?.title ?? "");
   const [body, setBody] = useState(note?.body ?? "");
   const [when, setWhen] = useState(() => toLocalInput(note?.ts ?? Date.now(), tz));
-  const [collectionIds, setCollectionIds, maps] = useNewCollectionIds();
+  const [collectionIds, setCollectionIds, collections] = useNewCollectionIds();
   const ts = fromLocalInput(when, tz);
   const save = useMutation({
     mutationFn: () => {
@@ -369,7 +342,7 @@ export function NoteModal({
             onChange={(e) => setWhen(e.currentTarget.value)}
             error={ts === null ? "Pick a date and time" : undefined}
           />
-          {!note && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={maps} />}
+          {!note && <CollectionSelect value={collectionIds} onChange={setCollectionIds} data={collections} />}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => onClose()}>
               Cancel

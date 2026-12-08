@@ -9,12 +9,12 @@ Android only. See [ADR 0010](adr/0010-android-expo-native-tracker.md).
 
 ## App structure (Expo Router tabs)
 
-| Tab                | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Map** (default)  | MapLibre map whose theme follows the phone's light/dark mode (each mode's theme is set in Settings; [12 Maps & themes](12-maps-and-themes.md)), the time picker and playback ([10](10-timeline-and-playback.md)), your live position, processed tracks, places, notes and overlays. Long-press creates a note or place at that point. A floating button creates a note at your current location. Shows every track you can read for the day (your devices, imports and tracks shared with you), each in its own colour, with buttons that jump to the previous/next day with data. Unsent local fixes continue the phone's own line in the same colour, faded, so today's track looks complete even offline |
-| **Notes & Places** | Searchable list. Create, edit and delete offline. Each item shows its sync state (synced, pending, conflict)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Tracking**       | Big start/stop, mode selector, last fix (time, accuracy, source), queue (unsent count, oldest unsent), last upload result, server reachability, and the **health checklist**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| **Settings**       | Server and pairing (this device and its track are shown; re-pair from here or by scanning a new code), device name, mode parameters, upload policy, theme, debug log viewer, **Export queue** (writes unsent and dead-letter fixes as NDJSON through the share sheet), about                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Tab                | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Map** (default)  | MapLibre map whose theme follows the phone's light/dark mode (each mode's theme is set in Settings; [12 Maps & themes](12-maps-and-themes.md)), one day at a time: your processed tracks, places and notes (as plain dots for now). Long-press creates a note or place at that point. A floating button creates a note at your current location. Shows every track you can read for the day (your devices, imports and tracks shared with you), each in its own colour, with buttons that jump to the previous/next day with data. Unsent local fixes continue the phone's own line in the same colour, faded, so today's track looks complete even offline. Planned: collections with their styles, per-track show/hide and colouring like the web (the phone catch-up), and the time picker and playback (step 5, [10](10-timeline-and-playback.md)) |
+| **Notes & Places** | Searchable list. Create, edit and delete offline. Each item shows its sync state (synced, pending, conflict)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Tracking**       | Big start/stop, mode selector, last fix (time, accuracy, source), queue (unsent count, oldest unsent), last upload result, server reachability, and the **health checklist**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Settings**       | Server and device (the server, this device and its track; unpair, or re-pair here or by scanning a new code), upload policy, the map theme for light and dark mode, notes & places sync (last sync, sync now), troubleshooting: debug log viewer and **Export queue** (writes unsent and dead-letter fixes as NDJSON through the share sheet)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ### Health checklist (Tracking tab)
 
@@ -30,7 +30,7 @@ Each row shows ✅ or ⚠️ with a button that fixes it:
 - Server reachable / last successful upload
 - Auth status (⚠️ `auth_blocked` → Re-pair)
 
-The same data goes to the server in `POST /device/heartbeat`, so the web **Devices** page can warn about it too.
+The same data goes to the server in `POST /device/heartbeat` (stored as the device's `last_status`); the web **Devices** page shows battery, app version and the queue, and warning about the rest there is planned.
 
 ## `outside-tracker` native module
 
@@ -44,6 +44,8 @@ An Expo Module in `apps/mobile/modules/outside-tracker`, written in Kotlin with 
 | `BootReceiver.kt`                       | Restarts tracking after a reboot or app update                                                                                                     |
 | `TrackerPrefs.kt` + `KeystoreCrypto.kt` | Settings, plus the device token encrypted with AES-256-GCM using a non-exportable Android Keystore key                                             |
 | `Platform.kt`                           | `HttpURLConnection` client; battery, network and permission checks                                                                                 |
+| `TrackerConfig.kt`                      | The remote config's shape and defaults (modes, upload policy)                                                                                      |
+| `TrackerBus.kt`                         | In-process events from the service and uploader to the JS module                                                                                   |
 | `OutsideTrackerModule.kt`               | JS API and events                                                                                                                                  |
 
 Differences from the original design, to keep dependencies down:
@@ -161,7 +163,7 @@ Upload policies (`config.upload.policy`):
 
 ### Remote config
 
-`devices.config` (edited on the web Devices page) has this shape:
+`devices.config` (set through `PATCH /devices/:id`; an editor on the web Devices page is planned) has this shape:
 
 ```json
 {
@@ -238,11 +240,16 @@ Step-by-step instructions (setup, installing on a phone, dev client, checking a 
 
 ```json
 {
-  "cli": { "appVersionSource": "remote" },
+  "cli": { "version": ">= 16.0.0", "appVersionSource": "remote" },
   "build": {
-    "development": { "developmentClient": true, "distribution": "internal", "android": { "buildType": "apk" } },
-    "preview": { "distribution": "internal", "android": { "buildType": "apk" } },
-    "production": { "android": { "buildType": "apk" } }
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "autoIncrement": true,
+      "android": { "buildType": "apk" }
+    },
+    "preview": { "distribution": "internal", "autoIncrement": true, "android": { "buildType": "apk" } },
+    "production": { "autoIncrement": true, "android": { "buildType": "apk" } }
   }
 }
 ```

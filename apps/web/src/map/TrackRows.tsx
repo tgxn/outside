@@ -3,12 +3,8 @@
 import { ActionIcon, ColorSwatch, Menu, Stack, Text } from "@mantine/core";
 import type { Track } from "@outside/shared";
 import { Link } from "react-router";
-import { formatCount } from "../format";
+import { formatCount, formatMonthRange } from "../lib/format";
 import { PanelRow } from "../layout/SidePanel";
-
-export function monthYear(ms: number, tz: string): string {
-  return new Date(ms).toLocaleDateString(undefined, { timeZone: tz, year: "numeric", month: "short" });
-}
 
 /** Every track you can read, yours first, each with a toggle. */
 export function TrackRows(props: {
@@ -27,7 +23,7 @@ export function TrackRows(props: {
   const shared = tracks.filter((t) => t.ownerId !== userId);
   const row = (t: Track) => {
     const n = counts.get(t.id);
-    const span = t.firstTs && t.lastTs ? `${monthYear(t.firstTs, tz)}–${monthYear(t.lastTs, tz)}` : "no points yet";
+    const span = t.firstTs && t.lastTs ? formatMonthRange(t.firstTs, t.lastTs, tz) : "no points yet";
     return (
       <PanelRow
         key={t.id}

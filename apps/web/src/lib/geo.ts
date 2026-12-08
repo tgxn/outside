@@ -1,11 +1,14 @@
 import type { LivePosition, PointOut } from "@outside/shared";
 import type { Feature, FeatureCollection, LineString, Point } from "geojson";
-import { robustBounds } from "./overlays";
 
 /** Gaps longer than this split the line, so missing data isn't drawn as a straight jump. */
 export const LINE_GAP_MS = 15 * 60 * 1000;
 
-export function lineFeatures(points: PointOut[], gapMs = LINE_GAP_MS): FeatureCollection<LineString> {
+/** A track's points as lines, split where the time gap is longer than `gapMs`. */
+export function lineFeatures(
+  points: { ts: number; lon: number; lat: number }[],
+  gapMs = LINE_GAP_MS,
+): FeatureCollection<LineString> {
   const features: Feature<LineString>[] = [];
   let current: number[][] = [];
   let lastTs = -Infinity;
@@ -93,4 +96,53 @@ export function viewportTest(view: Viewport): (lon: number, lat: number) => bool
     for (let x = lon + 360 * Math.ceil((west - lon) / 360); x <= east; x += 360) if (inside(x, y)) return true;
     return false;
   };
+}
+
+/** [west, south, east, north] of every coordinate, or null when there are none. */
+export function extent(
+  coords: Iterable<readonly [number, number] | number[]>,
+): [number, number, number, number] | null {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const [lon, lat] of coords) {
+    if (lon === undefined || lat === undefined) continue;
+    w = Math.min(w, lon);
+    e = Math.max(e, lon);
+    s = Math.min(s, lat);
+    n = Math.max(n, lat);
+  }
+  return w === Infinity ? null : [w, s, e, n];
+}
+
+/**
+ * [west, south, east, north] of the coordinates, or null. With many coordinates the extreme 1% on
+ * each side is ignored, so one mislocated raw fix doesn't zoom the map out to the whole world.
+ */
+export function robustBounds(xs: number[], ys: number[]): [number, number, number, number] | null {
+  if (xs.length === 0) return null;
+  const sx = [...xs].sort((a, b) => a - b);
+  const sy = [...ys].sort((a, b) => a - b);
+  const trim = xs.length >= 100 ? Math.floor(xs.length * 0.01) : 0;
+  const lo = trim;
+  const hi = xs.length - 1 - trim;
+  return [sx[lo]!, sy[lo]!, sx[hi]!, sy[hi]!];
+}
+
+export function featureBounds(collections: FeatureCollection[]): [number, number, number, number] | null {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const visit = (c: unknown) => {
+    if (!Array.isArray(c)) return;
+    if (typeof c[0] === "number" && typeof c[1] === "number") {
+      xs.push(c[0]);
+      ys.push(c[1] as number);
+      return;
+    }
+    for (const sub of c) visit(sub);
+  };
+  for (const fc of collections)
+    for (const f of fc.features) if (f.geometry && "coordinates" in f.geometry) visit(f.geometry.coordinates);
+  return robustBounds(xs, ys);
 }

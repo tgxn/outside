@@ -150,7 +150,7 @@ Requests (`requestFullRun`) bump a counter, `proc:full:{trackId}`, and queue one
 
 ## Live filter
 
-The full pipeline needs points from both before and after, so it can't make a decision on the newest point. The **live filter** (`@outside/pipeline/live`) runs on ingest using only past points. Its output goes to the live map and Home Assistant.
+The full pipeline needs points from both before and after, so it can't make a decision on the newest point. The **live filter** (`liveStep` in `@outside/pipeline`, `src/live.ts`) runs on ingest using only past points. Its output goes to the live map and Home Assistant.
 
 - **State** (the `filter` field of `live:{trackId}`): the last accepted point, plus a pending "jump candidate".
 - **Accept** a new point if `acc ≤ live.maxAccuracyM` (default 50) and the implied speed ≤ the track's `maxSpeedMps`.

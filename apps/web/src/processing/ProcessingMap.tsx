@@ -3,9 +3,7 @@
 import { buildStyle, type ThemeId } from "@outside/map-styles";
 import type { ProcessedPoint, Segment } from "@outside/pipeline";
 import type { PointsResponse, RawPointOut } from "@outside/shared";
-import type { Feature, FeatureCollection, LineString, Point, Polygon } from "geojson";
-import { setWorkerUrl } from "maplibre-gl";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import type { FeatureCollection, Point, Polygon } from "geojson";
 import { useEffect, useMemo, useRef } from "react";
 import Map, {
   Layer,
@@ -17,11 +15,8 @@ import Map, {
 } from "react-map-gl/maplibre";
 import { useMapConfig } from "../map/useMapConfig";
 import { KIND_INFO, type PointKind } from "./flags";
-import { FLAT_MAP } from "../map/flat";
-
-setWorkerUrl(maplibreWorkerUrl);
-
-const GAP_MS = 15 * 60_000;
+import { extent, lineFeatures } from "../lib/geo";
+import { FLAT_MAP } from "../map/maplibre";
 
 interface Props {
   theme: ThemeId;
@@ -34,24 +29,6 @@ interface Props {
   highlightTs: number | null;
   fitKey: string;
   onPick: (ts: number) => void;
-}
-
-function lines(pts: { ts: number; lat: number; lon: number }[]): FeatureCollection<LineString> {
-  const features: Feature<LineString>[] = [];
-  let cur: [number, number][] = [];
-  let last = -Infinity;
-  const flush = () => {
-    if (cur.length > 1)
-      features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: cur } });
-    cur = [];
-  };
-  for (const p of pts) {
-    if (p.ts - last > GAP_MS) flush();
-    cur.push([p.lon, p.lat]);
-    last = p.ts;
-  }
-  flush();
-  return { type: "FeatureCollection", features };
 }
 
 function circle(lon: number, lat: number, radiusM: number): Polygon {
@@ -99,8 +76,8 @@ export function ProcessingMap({
     }),
     [raw, kinds],
   );
-  const previewFc = useMemo(() => lines(preview), [preview]);
-  const activeFc = useMemo(() => lines(active), [active]);
+  const previewFc = useMemo(() => lineFeatures(preview), [preview]);
+  const activeFc = useMemo(() => lineFeatures(active), [active]);
   const stayFc = useMemo<FeatureCollection<Polygon>>(
     () => ({
       type: "FeatureCollection",
@@ -129,16 +106,7 @@ export function ProcessingMap({
   useEffect(() => {
     const m = map.current;
     if (!m || raw.length === 0) return;
-    let w = 180,
-      s = 90,
-      e = -180,
-      n = -90;
-    for (const p of raw) {
-      w = Math.min(w, p.lon);
-      e = Math.max(e, p.lon);
-      s = Math.min(s, p.lat);
-      n = Math.max(n, p.lat);
-    }
+    const [w, s, e, n] = extent(raw.map((p) => [p.lon, p.lat]))!;
     m.fitBounds(
       [
         [w, s],

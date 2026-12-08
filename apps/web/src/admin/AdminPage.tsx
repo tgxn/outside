@@ -20,8 +20,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Navigate } from "react-router";
 import { api, errorMessage, notifyError, qk } from "../api";
-import { useUser } from "../auth";
-import { formatDateTime } from "../format";
+import { useUser } from "../auth/session";
+import { formatDateTime } from "../lib/format";
 
 export function AdminPage() {
   const me = useUser();

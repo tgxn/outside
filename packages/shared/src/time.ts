@@ -65,19 +65,33 @@ export function tzOffsetMs(ms: number, timeZone: string): number {
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - base;
 }
 
-/** UTC instant of local midnight on the given calendar date in `timeZone`. */
-export function zonedMidnight(year: number, month: number, day: number, timeZone: string): number {
-  const guess = Date.UTC(year, month - 1, day);
-  const first = guess - tzOffsetMs(guess, timeZone);
-  const second = guess - tzOffsetMs(first, timeZone);
-  return second;
+/** UTC instant of a wall-clock time on a calendar date in `timeZone` (month 1–12). */
+export function zonedTime(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): number {
+  const wall = Date.UTC(year, month - 1, day, hour, minute);
+  // The offset at the wall time read as UTC is close; the offset at that first guess is exact.
+  const first = wall - tzOffsetMs(wall, timeZone);
+  return wall - tzOffsetMs(first, timeZone);
 }
+
+/** UTC instant of local midnight on the given calendar date in `timeZone`. */
+export const zonedMidnight = (year: number, month: number, day: number, timeZone: string): number =>
+  zonedTime(year, month, day, 0, 0, timeZone);
 
 /** "YYYY-MM-DD" of the instant in `timeZone`. */
 export function dayKey(ms: number, timeZone: string): string {
   const p = zonedParts(ms, timeZone);
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
+
+/** Whether a string is a "YYYY-MM-DD" day key. */
+export const isDayKey = (s: string): boolean => DAY_RE.test(s);
 
 export function parseDayKey(day: string): { year: number; month: number; day: number } {
   const m = DAY_RE.exec(day);

@@ -7,9 +7,8 @@ import {
   trackLinePaint,
   trackPointPaint,
 } from "@outside/map-styles";
-import type { ItemStyle, LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
-import { type CircleLayerSpecification, type LineLayerSpecification, setWorkerUrl } from "maplibre-gl";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import type { LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
+import type { CircleLayerSpecification, LineLayerSpecification } from "maplibre-gl";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Map, {
   Layer,
@@ -20,11 +19,11 @@ import Map, {
   ScaleControl,
   Source,
 } from "react-map-gl/maplibre";
-import { boundsOf, liveFeatures, lineFeatures, pointFeatures, type Viewport } from "./geo";
-import { CopyIcon, NoteIcon, PinIcon } from "../icons";
+import { boundsOf, featureBounds, liveFeatures, lineFeatures, pointFeatures, type Viewport } from "../lib/geo";
+import { CopyIcon, NoteIcon, PinIcon } from "../components/icons";
 import { MARKER_PREFIX, NOTE_MARKER, registerMarkerImages } from "./markers";
-import { FLAT_MAP } from "./flat";
-import { featureBounds, type Overlay } from "./overlays";
+import { FLAT_MAP } from "./maplibre";
+import type { Overlay } from "./overlays";
 import { modeInfo, modeLookup } from "./activity";
 import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
 import {
@@ -42,28 +41,14 @@ import {
 } from "./trackColor";
 import type { FeatureCollection } from "geojson";
 import { useMapConfig } from "./useMapConfig";
-
-// maplibre-gl 6 locates its worker with a dynamic `new URL(…, import.meta.url)` that bundlers can't
-// follow (it breaks under Vite's dep pre-bundling and in builds). Hand it a Vite-managed URL instead.
-setWorkerUrl(maplibreWorkerUrl);
+import { DEFAULT_STYLE } from "../collections/style";
+import { NEUTRAL_GREY } from "../lib/colors";
 
 export interface TrackData {
   track: Track;
   points: PointOut[];
   /** Visits & trips (imported and found), for activity colouring. */
   segments?: SegmentOut[];
-  /** Line width / opacity overrides. */
-  style?: ItemStyle | null;
-}
-
-/** Track line paint with an item's width/opacity applied. */
-function styledLine(color: string, style?: ItemStyle | null): LinePaint {
-  const base = trackLinePaint(color) as unknown as LinePaint;
-  return {
-    ...base,
-    ...(style?.width ? { "line-width": style.width } : {}),
-    ...(style?.opacity !== undefined ? { "line-opacity": style.opacity } : {}),
-  };
 }
 
 interface Props {
@@ -78,7 +63,7 @@ interface Props {
   /** Collections and visits/trips, drawn beneath the tracks. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
-  lines?: { track: Track; data: FeatureCollection; style?: ItemStyle | null; segments?: SegmentOut[] }[];
+  lines?: { track: Track; data: FeatureCollection; segments?: SegmentOut[] }[];
   /** Fly to these bounds whenever `key` changes (e.g. a visit picked from the list). */
   focus?: { key: number; bounds: [number, number, number, number] } | null;
   /** Track colouring: each track's own colour, or a gradient by speed or elevation. */
@@ -101,7 +86,7 @@ interface Props {
 type LinePaint = NonNullable<LineLayerSpecification["paint"]>;
 type CirclePaint = NonNullable<CircleLayerSpecification["paint"]>;
 
-/** A non-track feature under the cursor: an overlay (place, visit, trip, layer) or a live dot. */
+/** A non-track feature under the cursor: an overlay (place, note, line, area, visit, trip) or a live dot. */
 type HoverFeature = {
   key: string;
   lon: number;
@@ -168,7 +153,7 @@ export function MapView({
   // Points (short ranges) or day lines (longer ones): a track is in one or the other.
   const trackById = (id: string) =>
     (data.find((d) => d.track.id === id) ?? lines.find((l) => l.track.id === id))?.track;
-  const colorOf = (id: string) => trackById(id)?.color ?? "#868e96";
+  const colorOf = (id: string) => trackById(id)?.color ?? NEUTRAL_GREY;
   const [hover, setHover] = useState<Snap | null>(null);
   const [hoverFeature, setHoverFeature] = useState<HoverFeature | null>(null);
 
@@ -424,10 +409,14 @@ export function MapView({
 
       {/* Collections and visits & trips: lines and areas beneath the tracks, markers above them. */}
       {(markersReady ? overlays : []).map((o) => {
-        const custom = o.kind === "custom";
+        const ofCollection = o.kind === "collection";
         // Collections: an item's own style wins, else its collection's. Trips coloured by mode carry `color`.
-        const color = custom ? ["coalesce", ["get", "styleColor"], o.color] : ["coalesce", ["get", "color"], o.color];
-        const opacity = custom ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? 1] : (o.opacity ?? 1);
+        const color = ofCollection
+          ? ["coalesce", ["get", "styleColor"], o.color]
+          : ["coalesce", ["get", "color"], o.color];
+        const opacity = ofCollection
+          ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_STYLE.opacity]
+          : (o.opacity ?? DEFAULT_STYLE.opacity);
         const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
         // Notes are a speech bubble unless they or their collection pick a marker.
         const icon = [
@@ -453,12 +442,14 @@ export function MapView({
               paint={{
                 "line-color": color as never,
                 // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
-                "line-width": (custom ? ["coalesce", ["get", "styleWidth"], o.width ?? 3] : 2) as never,
-                "line-opacity": times(custom ? 0.85 : 0.95) as never,
-                ...(custom ? {} : { "line-dasharray": [0, 2] }),
+                "line-width": (ofCollection
+                  ? ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_STYLE.width]
+                  : 2) as never,
+                "line-opacity": times(ofCollection ? 0.85 : 0.95) as never,
+                ...(ofCollection ? {} : { "line-dasharray": [0, 2] }),
               }}
             />
-            {!custom ? (
+            {!ofCollection ? (
               <Layer
                 id={`ov-pt-${o.id}`}
                 beforeId="slot-markers"
@@ -496,7 +487,10 @@ export function MapView({
                         "-",
                         ["downcase", ["slice", color, 1]],
                         "-",
-                        ["to-string", ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? 1]]]],
+                        [
+                          "to-string",
+                          ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_STYLE.size]]],
+                        ],
                       ],
                     ]),
                   ] as never,
@@ -528,7 +522,7 @@ export function MapView({
         );
       })}
 
-      {rangeSources.map(({ track, data: fc, style, grad }) => (
+      {rangeSources.map(({ track, data: fc, grad }) => (
         <Fragment key={track.id}>
           <Source id={`src-range-${track.id}`} type="geojson" data={fc}>
             {!grad && (
@@ -537,7 +531,7 @@ export function MapView({
                 beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={styledLine(track.color, style)}
+                paint={trackLinePaint(track.color) as unknown as LinePaint}
               />
             )}
             <Layer id={`range-hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
@@ -557,7 +551,7 @@ export function MapView({
       ))}
 
       {/* Tracks (bottom → top): range lines, then per track [points, line]; all in the tracks slot. */}
-      {trackSources.map(({ track, style, pts, line, grad }) => (
+      {trackSources.map(({ track, pts, line, grad }) => (
         <Fragment key={track.id}>
           <Source id={`src-pts-${track.id}`} type="geojson" data={pts}>
             <Layer
@@ -585,7 +579,7 @@ export function MapView({
                 beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={styledLine(track.color, style)}
+                paint={trackLinePaint(track.color) as unknown as LinePaint}
               />
             )}
             <Layer id={`hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
@@ -609,7 +603,7 @@ export function MapView({
             paint={{
               "circle-radius": 6,
               "circle-color": "#ffffff",
-              "circle-stroke-color": trackById(hover.trackId)?.color ?? "#868e96",
+              "circle-stroke-color": trackById(hover.trackId)?.color ?? NEUTRAL_GREY,
               "circle-stroke-width": 3,
             }}
           />

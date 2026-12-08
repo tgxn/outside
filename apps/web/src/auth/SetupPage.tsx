@@ -4,7 +4,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { api, errorMessage, qk } from "../api";
 import logo from "../assets/logo-256.png";
-import { useSetupStatus } from "../auth";
+import { useSetupStatus } from "./session";
 
 const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 

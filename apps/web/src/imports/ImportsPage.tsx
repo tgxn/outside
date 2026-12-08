@@ -44,13 +44,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, notifyError, qk } from "../api";
-import { useUser } from "../auth";
-import { formatAgo, formatCount, formatDateTime } from "../format";
-import { sampleColor } from "../map/sampleColor";
-import { GroupedSources, initialGrouping, OWN, SKIP, type GroupingState } from "../imports/GroupedSources";
-import { toTarget, TargetPicker, type TargetState } from "../imports/targets";
+import { useUser } from "../auth/session";
+import { formatAgo, formatBytes, formatCount, formatDateTime } from "../lib/format";
+import { sampleColor } from "../lib/colors";
+import { GroupedSources, initialGrouping, OWN, SKIP, type GroupingState } from "./GroupedSources";
+import { toTarget, TargetPicker, type TargetState } from "./targets";
+import { useTracks } from "../queries";
 
-const PreviewMap = lazy(() => import("../map/PreviewMap"));
+const PreviewMap = lazy(() => import("./PreviewMap"));
 
 const ACTIVE: ImportStatus[] = ["uploaded", "analysing", "ready", "running"];
 const STATUS_COLOR: Record<ImportStatus, string> = {
@@ -63,18 +64,6 @@ const STATUS_COLOR: Record<ImportStatus, string> = {
   cancelled: "gray",
   undone: "gray",
 };
-
-export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Upload
@@ -1015,7 +1004,7 @@ export function ImportsPage() {
     // SSE pushes changes; polling is only a fallback while something is in progress.
     refetchInterval: (q) => (q.state.data?.items.some((i) => ACTIVE.includes(i.status)) ? 3000 : false),
   });
-  const tracks = useQuery({ queryKey: qk.tracks, queryFn: () => api.tracks.list() });
+  const tracks = useTracks();
 
   const { active, past } = useMemo(() => {
     const items = imports.data?.items ?? [];

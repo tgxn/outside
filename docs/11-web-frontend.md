@@ -2,99 +2,65 @@
 
 React + Vite + React Router + TanStack Query + Mantine, with MapLibre through `react-map-gl`. In production, Express serves the built app from the same origin, so there are no CORS issues and the session cookie just works.
 
+## Code layout (`apps/web/src`)
+
+Folders follow what the app shows, like its menu:
+
+| Folder                            | Holds                                                                                                                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `map/`                            | The map page and everything it draws: `MapPage`, `MapView` (MapLibre), `useMapContent` (what a selection loads), the timeline bar, the side panels' rows and lists, popups, track colouring, marker images |
+| `tracks/`                         | The Tracks page and a track's contents                                                                                                                                                                     |
+| `collections/`                    | The Collections page and the collection UI the map shares: places, notes, lines and areas live in collections, so their dialogs, pickers, style editor and marker icons are here                           |
+| `devices/`, `admin/`              | The Devices and Admin pages                                                                                                                                                                                |
+| `imports/`                        | The Imports page, its source timeline and preview map                                                                                                                                                      |
+| `processing/`                     | The processing editor and its Web Worker                                                                                                                                                                   |
+| `auth/`                           | Login, setup, and the session provider (`session.tsx`: `useUser`, `RequireAuth`)                                                                                                                           |
+| `layout/`                         | The app shell, side panels, the loading screen                                                                                                                                                             |
+| `lib/`                            | Pure helpers, no React: `format.ts` (dates, durations, distances, speeds, areas, sizes), `days.ts` (day numbers, ranges, datetime-local values), `geo.ts` (bounds, lines, the viewport test), `colors.ts`  |
+| `components/`                     | Small shared UI (`icons.tsx`)                                                                                                                                                                              |
+| `api.ts`, `queries.ts`, `live.ts` | The API client and **every query key** (`qk`); queries several pages share (`useTracks`, `useDevices`, `useCollections` and their refreshes); the live SSE subscription                                    |
+
+Pure helpers belong in `lib/` (with tests in `apps/web/test/`), not inside a component file.
+
 ## Pages
 
-| Route             | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/setup`          | First-run admin creation (only while no users exist)                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `/login`          |                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `/map` (home)     | Main map. See below                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `/timeline/:date` | Day timeline ([10](10-timeline-and-playback.md#day-timeline-view-timelinedate-and-the-mobile-day-sheet))                                                                                                                                                                                                                                                                                                                                                                  |
-| `/tracks`         | Your tracks and shared tracks: colour, source (owning device, or import/manual), stats, access, HA publish toggle. **Edit & share**: rename (renames the device too), recolour, and share with other users (`read` or `write`). **Export** (owner) downloads the track as one file for another server's Imports page ([ADR 0020](adr/0020-track-export-format.md)). Delete warns that the track's device goes too. Tracks are created by devices and imports, not by hand |
-| `/tracks/:id`     | Tabs: **Overview** (stats, calendar) · **Processing** (editor, [09](09-processing.md#processing-editor-web-track-detail--processing)) · **Versions** (list, activate, re-run) · **Overrides** · **Sharing** · **Danger zone** (delete range, delete track)                                                                                                                                                                                                                |
-| `/activities`     | Recorded activities: filter by sport, track and date. Opening one shows it on the map, in playback and with a stats card. Metric charts come later                                                                                                                                                                                                                                                                                                                        |
-| `/collections`    | **Collections** (built in step 3f, [ADR 0018](adr/0018-tracks-and-collections.md)): folders and collections on the left (new, edit, style, merge, delete); the chosen one's places, notes, and lines & areas on the right, each with when it's from, metadata, bulk add/remove/move, styling and "show on map". `/places` and `/library` redirect here. Planned: suggestions (frequent unmatched stays) → "Create place"                                                  |
-| `/imports`        | Import flow and history ([08](08-importers.md#imports-ui-web-imports))                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `/devices`        | Your devices: state (waiting for phone / active / revoked), its track, last seen, battery, queue (unsent, oldest), health checklist state, config editor (modes, upload policy). **Add device**: creates the device and its track, then shows the pairing QR. **Pair phone / Re-pair**: fresh code for the same device and track. Rename, revoke, delete (keeps the track)                                                                                                |
-| `/admin`          | Users: create, role, `can_upload`, disable, reset password. All devices (read-only overview)                                                                                                                                                                                                                                                                                                                                                                              |
-| `/settings`       | Profile, password, timezone, integrations (admin: Home Assistant, MQTT)                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Route                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/setup`                 | First-run admin creation (only while no users exist)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `/login`                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `/map` (home)            | Main map. See below                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `/tracks`                | Your tracks and shared tracks: colour, source (owning device, or import/manual), date range, processing preset, access. Click a name for **what's in the track** (points raw and cleaned, visits and trips, places, workouts, days per year, the imports that wrote to it). **Edit & share**: rename (renames the device too), recolour, share with other users (`read` or `write`). **Export** (owner) downloads the track as one file for another server's Imports page ([ADR 0020](adr/0020-track-export-format.md)). Delete warns that the track's device goes too. Tracks are created by devices and imports, not by hand |
+| `/tracks/:id/processing` | The processing editor ([09](09-processing.md#processing-editor-web-track-detail--processing)), with the track's versions and overrides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `/collections`           | **Collections** ([ADR 0018](adr/0018-tracks-and-collections.md)): folders and collections on the left (new, edit, style, merge, delete); the chosen one's places, notes, and lines & areas on the right, each with when it's from, metadata, bulk add/remove/move, styling and "show on map". `/places` and `/library` redirect here                                                                                                                                                                                                                                                                                           |
+| `/imports`               | Import flow and history ([08](08-importers.md#imports-ui-web-imports))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `/devices`               | Your devices: state (waiting for phone / active / revoked), its track, last seen, battery, app version and the unsent queue. **Add device**: creates the device and its track, then shows the pairing QR. **Pair phone / Re-pair**: fresh code for the same device and track. Rename, revoke, delete (keeps the track)                                                                                                                                                                                                                                                                                                         |
+| `/admin`                 | Users: create, role, `can_upload`, disable, reset password                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
-## `/map` layout
+**Planned:** `/timeline/:date`, the day timeline ([10](10-timeline-and-playback.md#day-timeline-view-planned-timelinedate-and-the-mobile-day-sheet), step 5); `/activities`, recorded workouts with a stats card and playback (step 5); `/settings`, your own profile, password and timezone, plus integrations for admins (Home Assistant, MQTT; step 6); on `/tracks`, the Home Assistant publish toggle (step 6) and deleting a time range of a track's raw points (step 4 leftovers); on `/devices`, the phone's health warnings and a config editor; on `/collections`, suggestions (frequent unmatched stays → "Create place", step 7).
 
-```
-┌──────────────────────────────────────────────────────────────────────┐
-│ [time picker: mode ▾ | range | calendar strip ................... ]  │
-├──────────────┬───────────────────────────────────────┬───────────────┤
-│ Layers panel │                                       │ Inspector     │
-│ ▸ Tracks     │                 MAP                   │ (selected     │
-│   ☑ Pixel 8  │                                       │  point/stay/  │
-│     ◦ line ◦ raw ◦ flags ◦ stays                     │  place/note/  │
-│   ☑ Google   │                                       │  feature)     │
-│ ▸ Places     │                                       │               │
-│ ▸ Notes      │                                       │               │
-│ ▸ Overlays   │                                       │               │
-│ ▸ Heatmap    │                                       │               │
-│ ▸ Fog of war │                                       │               │
-│ Theme: Dark ▾│                                       │               │
-├──────────────┴───────────────────────────────────────┴───────────────┤
-│ [▶︎ playback: speed | scrubber | skip gaps | follow ]  histogram     │
-└──────────────────────────────────────────────────────────────────────┘
-```
+## `/map`
 
-- **Per-track toggles:**
-  - **line** (processed, default on);
-  - **raw** (raw points for short spans; debug);
-  - **flags** (raw points coloured by flag; ≤ 3 days);
-  - **stays** (stay circles).
-- Right-click on the map gives: **Add place here**, **Add note here**, **What was here?** (finds days that passed within 100 m of the point using `/days?bbox`).
+[ADR 0018](adr/0018-tracks-and-collections.md) set its shape:
 
-## Map layer registry
+- **Left panel** (docked, minimisable): **Tracks** (colour by track, speed, elevation or activity; every track you can read with a toggle, your own on and shared ones off by default; the visits & trips switch) and **Collections** (a picker grouped by folder, then the collections you've added, by folder, each with a show/hide tick and a menu: zoom to, show only this, style, edit, take off the map).
+- **Right panel**: **Places & notes** of the collections that are on, **those in view** ("N of M in view"; search, sort by name or newest, each with when it's from and its source; click one to fly to it), and **Visits & trips** of the shown tracks.
+- **Timeline bar** along the bottom: the histogram of days with data across the shown tracks, a range brush, presets, and steps that keep the selection's unit ([10](10-timeline-and-playback.md)). Up to a few days, tracks are drawn from their points; longer ranges from day lines, one request per calendar year.
+- **Tracks** are a thin long-dash line; hovering snaps a marker to the nearest point with a quick card, clicking pins a full popup (`GET /points/detail`). Colouring by speed, elevation or activity has a legend; stretches with no value are grey.
+- **Popups** of places, notes, lines and areas show all their metadata, with "Add to" / "Move to", Style…, Edit and Delete. Right-click the map to add a place or a note (into My places unless you pick others), or copy the coordinates.
+- What's on is this browser's (`localStorage`: `outside.map.tracks`, `outside.map.collections`, plus colour mode, visits switch and the right panel's tab). With nothing chosen yet, My places and starred lists are on.
+- URLs: `?day=` or `?from=&to=`, `?collections=<id,…>` (adds and shows collections and fits to them), `?place=` and `?note=` (draws it on top and flies to it).
+- **Planned:** playback along the bottom (step 5), raw points and processing flags per track for short spans, and **What was here?** on right-click (days that passed within 100 m of the point).
 
-Every kind of thing on the map is a **layer descriptor**. New geo data types plug in by adding a descriptor kind and a renderer. Nothing else in the map code changes.
+### How layers are drawn
 
-```ts
-// apps/web/src/map/layers/types.ts
-type MapLayerKind =
-  | "track-lines"
-  | "track-points"
-  | "track-flags"
-  | "stays"
-  | "playback"
-  | "places"
-  | "notes"
-  | "activities"
-  | "heatmap"
-  | "fog"
-  | "geojson"
-  | "raster";
+`MapView` mounts its sources and layers with `react-map-gl`, which appends layers in mount order. So the `live` layer mounts first, then three invisible **slot layers** beneath it (`slot-lines`, `slot-tracks`, `slot-markers`); collections' lines and areas go before `slot-lines`, tracks before `slot-tracks`, markers and labels before `slot-markers`. Markers draw above tracks whatever mounts later. Marker images (a disc with a symbol, a pin or a dot, in each collection's colour) are drawn by the app at the screen's pixel density and loaded through MapLibre's missing-image resolver (`map/markers.ts`, `collections/markerIcons.tsx`). Every map is flat (`FLAT_MAP` in `map/maplibre.ts`, which also gives MapLibre its worker URL once).
 
-interface MapLayerDescriptor {
-  id: string;
-  kind: MapLayerKind;
-  label: string;
-  visible: boolean;
-  opacity: number;
-  order: number; // z-order within the overlay stack
-  params: Record<string, unknown>; // e.g. { trackId, colorBy: 'track'|'time'|'mode' }
-}
-
-interface LayerRenderer<K extends MapLayerKind> {
-  kind: K;
-  useData(desc: MapLayerDescriptor, view: { range; bbox; zoom }): QueryResult; // TanStack Query hook
-  toMapLibre(desc, data, theme): { sources: Record<string, SourceSpecification>; layers: LayerSpecification[] };
-}
-```
-
-- Renderers are registered in `src/map/layers/index.ts`.
-- Paint styles come from `@outside/map-styles/overlays` so web and mobile match ([12](12-maps-and-themes.md#overlay-styles)).
-- The layers panel state (visibility, order, opacity) is saved per user in `localStorage`.
-
-## Heatmap
+## Heatmap (planned, step 7)
 
 - **Long ranges or zoomed out:** `GET /cells?res=7` (or `9` above zoom 11), drawn as H3 hexagons (`cellToBoundary` → fill layer) and coloured by `log(hits)` on a sequential palette.
 - **Zoomed in (≥ 13) and short ranges:** a MapLibre `heatmap` layer over the vertices of the `mid` or `hi` lines already loaded.
 
-## Fog of war
+## Fog of war (planned, step 7)
 
 1. `GET /cells?res=9&bbox=…` over the selected range (default: all time).
 2. `cellsToMultiPolygon(cells)` (h3-js) merges the visited cells into polygons.
@@ -110,18 +76,7 @@ If performance suffers on huge areas, a server-rendered fog mask raster is a fal
 - Every place, note, line and area can have its own style (colour, marker, size, opacity, line width) or follow its collection's.
 - All edits bump `seq` like mobile sync, so last-write-wins stays consistent ([06](06-api.md#sync)).
 
-## `/map` as built (step 3f)
-
-The plan above was the starting point; this is what the map page is now ([ADR 0018](adr/0018-tracks-and-collections.md)):
-
-- **Left panel** (docked, minimisable): **Tracks** (colour by track, speed, elevation or activity; every track you can read with a toggle, your own on and shared ones off by default; the visits & trips switch) and **Collections** (a picker grouped by folder, then the collections you've added, by folder, each with a show/hide tick and a menu: zoom to, show only this, style, edit, take off the map).
-- **Right panel**: **Places & notes** of the collections that are on (search, sort by name or newest, each with when it's from and its source; click one to fly to it) and **Visits & trips** of the shown tracks.
-- What's on is this browser's (`localStorage`: `outside.map.timelines`, `outside.map.customMaps`). With nothing chosen yet, My places and starred lists are on.
-- Popups of places, notes, lines and areas show all their metadata, with "Add to" / "Move to", Style…, Edit and Delete. Right-click the map to add a place or a note (into My places unless you pick others).
-- URLs: `?day=` or `?from=&to=`, `?collections=<id,…>` (adds and shows collections and fits to them), `?place=` and `?note=` (draws it on top and flies to it).
-
 ## Data fetching
 
-- TanStack Query keys include the range, track IDs and **active version IDs**. A `version` SSE event invalidates the matching `/lines`, `/days`, `/segments` and `/cells` queries.
-- `position` SSE events update the live markers directly without refetching.
-- `import` SSE events drive the import progress UI.
+- **Query keys** all live in `qk` (`src/api.ts`) and nest, so invalidating a prefix refreshes everything under it: `["tracks"]` covers each track's settings, contents, versions and overrides; `["collections"]` covers the list, each collection's GeoJSON and the places, notes and lines lists. A track's data over a range (points, lines, visits and trips, the editor's range) has its own keys, so refreshing the track list doesn't refetch it all.
+- **Live (SSE):** a `position` event updates the live dots at once; batched over 1.5 s, it then refreshes that track's points and the track list. `import` events refresh the imports list and drive the progress UI. The server also sends `version` when a track's active version changes; the web doesn't listen for it yet, so a re-processed track shows on the next refetch.

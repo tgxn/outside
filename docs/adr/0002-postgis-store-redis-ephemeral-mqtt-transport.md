@@ -9,8 +9,8 @@ The original idea was Redis-backed everything, including users. Location history
 
 ## Decision
 
-- **Postgres + PostGIS is the system of record** for all durable data: users, tracks, devices, points, processed versions, day summaries, places, notes, layers, imports. Users moved here from Redis so they can have foreign keys to tracks and devices.
-- **Redis holds only temporary or rebuildable data:** web sessions, pairing codes, Bee-Queue jobs, live positions and pub/sub, processing debounce, query cache. Losing Redis loses no history.
+- **Postgres + PostGIS is the system of record** for all durable data: users, tracks, devices, points, processed versions, day summaries, collections, places, notes, imports. Users moved here from Redis so they can have foreign keys to tracks and devices.
+- **Redis holds only temporary or rebuildable data:** web sessions, pairing codes, Bee-Queue jobs, live positions and pub/sub, tracks waiting for processing, login throttling (a query cache is planned). Losing Redis loses no history.
 - **MQTT is a transport only.** It's used to push positions to Home Assistant through MQTT discovery. A broker keeps at most the last retained message per topic, so it isn't a history store. OwnTracks Recorder itself persists to files and LMDB, not to MQTT.
 
 ## Alternatives considered

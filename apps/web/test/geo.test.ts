@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Viewport, viewportTest } from "../src/map/geo";
+import { extent, featureBounds, lineFeatures, robustBounds, type Viewport, viewportTest } from "../src/lib/geo";
 
 /** A north-up view: corners clockwise from the top left. */
 const box = (w: number, s: number, e: number, n: number): Viewport => [
@@ -45,5 +45,38 @@ describe("viewportTest", () => {
     expect(on(0, 0)).toBe(true);
     expect(on(179, 10)).toBe(true);
     expect(on(-179, -10)).toBe(true);
+  });
+});
+
+describe("bounds and lines", () => {
+  it("extent is every coordinate; robust bounds ignore the extreme 1% of many", () => {
+    expect(extent([])).toBeNull();
+    expect(
+      extent([
+        [1, 2],
+        [3, -4],
+        [-5, 6],
+      ]),
+    ).toEqual([-5, -4, 3, 6]);
+    const xs = Array.from({ length: 200 }, (_, i) => i / 100);
+    const ys = xs.map(() => 0);
+    xs[0] = -170; // one mislocated fix
+    expect(robustBounds(xs, ys)![0]).toBeGreaterThan(0);
+    expect(featureBounds([{ type: "FeatureCollection", features: [] }])).toBeNull();
+  });
+
+  it("splits lines at long gaps and drops single points", () => {
+    const p = (ts: number, lon: number) => ({ ts, lon, lat: 0 });
+    const fc = lineFeatures([
+      p(0, 0),
+      p(60_000, 1),
+      p(60_000 + 16 * 60_000, 2),
+      p(60_000 + 17 * 60_000, 3),
+      p(99 * 3_600_000, 4),
+    ]);
+    expect(fc.features.map((f) => f.geometry.coordinates.map((c) => c[0]))).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
   });
 });

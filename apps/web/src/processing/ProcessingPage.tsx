@@ -34,20 +34,28 @@ import {
   type Segment,
   toStored,
 } from "@outside/pipeline";
-import { addDays, dayKey, dayRange, type RawPointOut, type SegmentOut, type TrackVersion } from "@outside/shared";
+import {
+  addDays,
+  dayKey,
+  dayRange,
+  isDayKey,
+  type RawPointOut,
+  type SegmentOut,
+  type TrackVersion,
+} from "@outside/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, errorMessage, notifyError } from "../api";
-import { useUser } from "../auth";
-import { formatCount, formatDateTime, formatTime } from "../format";
+import { api, errorMessage, notifyError, qk } from "../api";
+import { useUser } from "../auth/session";
+import { formatCount, formatDateTime, formatDistance, formatDuration, formatTime } from "../lib/format";
 import { PageLoader } from "../layout/PageLoader";
 import { useMapTheme } from "../map/mapTheme";
-import { ProcessingCharts } from "../processing/Charts";
-import { countKinds, KIND_INFO, kindByTs, type PointKind } from "../processing/flags";
-import { ProcessingMap } from "../processing/ProcessingMap";
-import { StagePanel } from "../processing/StagePanel";
-import { usePipeline } from "../processing/usePipeline";
+import { ProcessingCharts } from "./Charts";
+import { countKinds, KIND_INFO, kindByTs, type PointKind } from "./flags";
+import { ProcessingMap } from "./ProcessingMap";
+import { StagePanel } from "./StagePanel";
+import { usePipeline } from "./usePipeline";
 
 const toRaw = (p: RawPointOut): RawPoint => ({
   ts: p.ts,
@@ -66,12 +74,6 @@ const toRaw = (p: RawPointOut): RawPoint => ({
 /** Context loaded on each side of the shown days, so the preview sees what the server's runs see. */
 const CONTEXT_MS = 6 * 3_600_000;
 
-const duration = (ms: number) => {
-  const m = Math.round(ms / 60_000);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-};
-const km = (m: number | null) => (m === null ? "" : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-
 export function ProcessingPage() {
   const { id = "" } = useParams();
   const user = useUser();
@@ -79,21 +81,21 @@ export function ProcessingPage() {
   const queryClient = useQueryClient();
   const theme = useMapTheme();
 
-  const track = useQuery({ queryKey: ["track", id], queryFn: () => api.tracks.get(id) });
-  const processing = useQuery({ queryKey: ["processing", id], queryFn: () => api.tracks.processing(id) });
+  const track = useQuery({ queryKey: qk.track(id), queryFn: () => api.tracks.get(id) });
+  const processing = useQuery({ queryKey: qk.processing(id), queryFn: () => api.tracks.processing(id) });
   const versions = useQuery({
-    queryKey: ["versions", id],
+    queryKey: qk.versions(id),
     queryFn: () => api.tracks.versions(id),
     refetchInterval: (q) => (q.state.data?.items.some((v) => v.status === "building") ? 3000 : false),
   });
-  const overrides = useQuery({ queryKey: ["overrides", id], queryFn: () => api.tracks.overrides(id) });
+  const overrides = useQuery({ queryKey: qk.overrides(id), queryFn: () => api.tracks.overrides(id) });
   const activeId = versions.data?.items.find((v) => v.active)?.id ?? null;
 
   // `?day=YYYY-MM-DD` opens a given day; otherwise the track's last day.
   const [params] = useSearchParams();
   const [day, setDay] = useState<string | null>(() => {
     const d = params.get("day");
-    return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
+    return d && isDayKey(d) ? d : null;
   });
   // The span is kept between visits and when stepping or jumping, so a 3-day view stays 3 days.
   const [span, setSpan] = useLocalStorage<string>({ key: "outside.processing.span", defaultValue: "1" });
@@ -124,17 +126,17 @@ export function ProcessingPage() {
   );
 
   const raw = useQuery({
-    queryKey: ["raw-detail", id, range?.from, range?.to, activeId],
+    queryKey: qk.editor(id, "raw", range?.from, range?.to, activeId),
     queryFn: () => api.rawPoints({ track: id, from: range!.from - CONTEXT_MS, to: range!.to + CONTEXT_MS }),
     enabled: range !== null,
   });
   const active = useQuery({
-    queryKey: ["points-active", id, range?.from, range?.to, activeId],
+    queryKey: qk.editor(id, "points", range?.from, range?.to, activeId),
     queryFn: () => api.points({ track: id, from: range!.from, to: range!.to }),
     enabled: range !== null,
   });
   const activeSegs = useQuery({
-    queryKey: ["segments-active", id, range?.from, range?.to, activeId],
+    queryKey: qk.editor(id, "segments", range?.from, range?.to, activeId),
     queryFn: () => api.segments({ track: id, from: range!.from, to: range!.to, source: "pipeline" }),
     enabled: range !== null,
   });
@@ -188,8 +190,8 @@ export function ProcessingPage() {
     mutationFn: () => api.tracks.setProcessing(id, toStored(config!)),
     onSuccess: () => {
       notifications.show({ message: "Saved. The track is being re-processed with this config." });
-      void queryClient.invalidateQueries({ queryKey: ["processing", id] });
-      void queryClient.invalidateQueries({ queryKey: ["versions", id] });
+      void queryClient.invalidateQueries({ queryKey: qk.processing(id) });
+      void queryClient.invalidateQueries({ queryKey: qk.versions(id) });
     },
     onError: (e) => notifyError(e, "Couldn't save"),
   });
@@ -469,8 +471,8 @@ function SegmentsDiff({ preview, active, tz }: { preview: Segment[]; active: Seg
       <Table.Td>
         {formatTime(s.startTs, tz)}–{formatTime(s.endTs, tz)}
       </Table.Td>
-      <Table.Td>{duration(s.endTs - s.startTs)}</Table.Td>
-      <Table.Td ta="right">{s.kind === "move" ? km(s.distanceM) : ""}</Table.Td>
+      <Table.Td>{formatDuration(s.endTs - s.startTs)}</Table.Td>
+      <Table.Td ta="right">{s.kind === "move" && s.distanceM !== null ? formatDistance(s.distanceM) : ""}</Table.Td>
     </Table.Tr>
   );
   return (
@@ -598,7 +600,7 @@ function SelectionBar({
       api.tracks.addOverride(trackId, { fromTs: selection![0], toTs: selection![1], action, note: note || null }),
     onSuccess: () => {
       notifications.show({ message: "Override added. The active version updates on the worker's next tick." });
-      void queryClient.invalidateQueries({ queryKey: ["overrides", trackId] });
+      void queryClient.invalidateQueries({ queryKey: qk.overrides(trackId) });
       setNote("");
       onDone();
     },
@@ -649,7 +651,7 @@ function OverridesList({
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: (oid: string) => api.tracks.removeOverride(trackId, oid),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["overrides", trackId] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.overrides(trackId) }),
     onError: (e) => notifyError(e),
   });
   if (items.length === 0)
@@ -688,14 +690,14 @@ function Versions({ trackId, versions, tz }: { trackId: string; versions: TrackV
   const queryClient = useQueryClient();
   const activate = useMutation({
     mutationFn: (vid: string) => api.tracks.activate(trackId, vid),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["versions", trackId] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.versions(trackId) }),
     onError: (e) => notifyError(e),
   });
   const reprocess = useMutation({
     mutationFn: () => api.tracks.process(trackId),
     onSuccess: () => {
       notifications.show({ message: "Queued a full re-run." });
-      setTimeout(() => void queryClient.invalidateQueries({ queryKey: ["versions", trackId] }), 1500);
+      setTimeout(() => void queryClient.invalidateQueries({ queryKey: qk.versions(trackId) }), 1500);
     },
     onError: (e) => notifyError(e),
   });
@@ -742,5 +744,3 @@ function Versions({ trackId, versions, tz }: { trackId: string; versions: TrackV
     </Paper>
   );
 }
-
-export default ProcessingPage;

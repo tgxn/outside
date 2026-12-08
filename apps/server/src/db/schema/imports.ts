@@ -1,4 +1,5 @@
-import { index, jsonb, pgTable, text, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, index, jsonb, pgTable, text, uuid } from "drizzle-orm/pg-core";
 import { tstz } from "./common";
 import { users } from "./users";
 
@@ -22,7 +23,13 @@ export const imports = pgTable(
     startedAt: tstz("started_at"),
     finishedAt: tstz("finished_at"),
   },
-  (t) => [index("imports_owner_idx").on(t.ownerId, t.createdAt)],
+  (t) => [
+    index("imports_owner_idx").on(t.ownerId, t.createdAt),
+    check(
+      "imports_status_check",
+      sql`${t.status} in ('uploaded', 'analysing', 'ready', 'running', 'done', 'failed', 'cancelled', 'undone')`,
+    ),
+  ],
 );
 
 export type ImportRow = typeof imports.$inferSelect;

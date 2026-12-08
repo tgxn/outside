@@ -1,15 +1,12 @@
 // Small read-only map for import previews: one coloured dot cloud per source sample.
 import { buildStyle } from "@outside/map-styles";
-import { setWorkerUrl } from "maplibre-gl";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useMemo } from "react";
 import Map, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
-import { useMapTheme } from "./mapTheme";
-import { sampleColor } from "./sampleColor";
-import { useMapConfig } from "./useMapConfig";
-import { FLAT_MAP } from "./flat";
-
-setWorkerUrl(maplibreWorkerUrl);
+import { useMapTheme } from "../map/mapTheme";
+import { sampleColor } from "../lib/colors";
+import { extent } from "../lib/geo";
+import { useMapConfig } from "../map/useMapConfig";
+import { FLAT_MAP } from "../map/maplibre";
 
 export interface PreviewSample {
   key: string;
@@ -33,20 +30,7 @@ export function PreviewMap({ samples, order }: { samples: PreviewSample[]; order
     }),
     [samples, order],
   );
-  const bounds = useMemo(() => {
-    let w = 180,
-      s = 90,
-      e = -180,
-      n = -90;
-    for (const f of data.features) {
-      const [lon, lat] = f.geometry.coordinates;
-      w = Math.min(w, lon);
-      e = Math.max(e, lon);
-      s = Math.min(s, lat);
-      n = Math.max(n, lat);
-    }
-    return data.features.length > 0 ? ([w, s, e, n] as [number, number, number, number]) : undefined;
-  }, [data]);
+  const bounds = useMemo(() => extent(samples.flatMap((s) => s.coords)) ?? undefined, [samples]);
 
   return (
     <Map

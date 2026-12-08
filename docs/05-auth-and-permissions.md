@@ -66,17 +66,17 @@ There are two ways to pair a phone.
 
 ## Roles and permissions
 
-| Action                                                | admin            | user (`can_upload`) | user (no upload)   |
-| ----------------------------------------------------- | ---------------- | ------------------- | ------------------ |
-| Manage users, toggle `can_upload`, disable            | ✅               | ❌                  | ❌                 |
-| Create or pair devices (each creates its track)       | ✅               | ✅                  | ❌                 |
-| Create devices **on behalf of** another user          | ✅               | ❌                  | ❌                 |
-| Ingest points (device token)                          | ✅               | ✅                  | ❌                 |
-| Create tracks, run imports                            | ✅               | ✅                  | ❌                 |
-| View and edit own tracks, places, notes, tags, layers | ✅               | ✅                  | ✅                 |
-| View tracks shared with them                          | ✅               | ✅                  | ✅                 |
-| Edit processing config of a track                     | owner or `write` | owner or `write`    | `write` share only |
-| Configure integrations (HA, MQTT)                     | ✅               | ❌                  | ❌                 |
+| Action                                               | admin            | user (`can_upload`) | user (no upload)   |
+| ---------------------------------------------------- | ---------------- | ------------------- | ------------------ |
+| Manage users, toggle `can_upload`, disable           | ✅               | ❌                  | ❌                 |
+| Create or pair devices (each creates its track)      | ✅               | ✅                  | ❌                 |
+| Create devices **on behalf of** another user         | ✅               | ❌                  | ❌                 |
+| Ingest points (device token)                         | ✅               | ✅                  | ❌                 |
+| Create tracks, run imports                           | ✅               | ✅                  | ❌                 |
+| View and edit own tracks, collections, places, notes | ✅               | ✅                  | ✅                 |
+| View tracks shared with them                         | ✅               | ✅                  | ✅                 |
+| Edit processing config of a track                    | owner or `write` | owner or `write`    | `write` share only |
+| Configure integrations (HA, MQTT)                    | ✅               | ❌                  | ❌                 |
 
 - Admins **don't** automatically see other users' tracks. Accounts and devices are managed separately from data access. Data access comes from ownership or `track_access`.
 - A device token acts **as its user**, with one restriction: it can only ingest into its own track (`devices.track_id`). The ingest batch doesn't name a track at all.

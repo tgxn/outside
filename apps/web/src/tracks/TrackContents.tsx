@@ -19,8 +19,8 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { api, errorMessage, qk } from "../api";
-import { useUser } from "../auth";
-import { formatCount, formatDate, formatDistance } from "../format";
+import { useUser } from "../auth/session";
+import { formatCount, formatDate, formatDistance } from "../lib/format";
 
 function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (

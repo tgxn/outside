@@ -1,5 +1,5 @@
 {
-  "id": "6e3fcae9-96ee-47b9-b720-4d780841433e",
+  "id": "26bbb29a-c996-4ba2-a82c-04733ac3a381",
   "prevId": "abf238a1-2fd4-456f-a81a-43c060c846f0",
   "version": "7",
   "dialect": "postgresql",
@@ -147,12 +147,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
-        },
-        "cert_pin": {
-          "name": "cert_pin",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "paired_at": {
           "name": "paired_at",
@@ -1119,7 +1113,12 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "processed_points_state_check": {
+          "name": "processed_points_state_check",
+          "value": "\"processed_points\".\"state\" in ('moving', 'stationary')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.segments": {
@@ -1350,7 +1349,16 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "segments_source_check": {
+          "name": "segments_source_check",
+          "value": "\"segments\".\"source\" in ('pipeline', 'import')"
+        },
+        "segments_kind_check": {
+          "name": "segments_kind_check",
+          "value": "\"segments\".\"kind\" in ('stay', 'move')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.track_days": {
@@ -2747,7 +2755,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "imports_status_check": {
+          "name": "imports_status_check",
+          "value": "\"imports\".\"status\" in ('uploaded', 'analysing', 'ready', 'running', 'done', 'failed', 'cancelled', 'undone')"
+        }
+      },
       "isRLSEnabled": false
     }
   },

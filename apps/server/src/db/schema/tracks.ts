@@ -106,7 +106,6 @@ export const devices = pgTable(
     tokenHash: text("token_hash").unique(),
     config: jsonb("config").$type<DeviceConfig>().notNull(),
     configRev: integer("config_rev").notNull().default(1),
-    certPin: text("cert_pin"),
     pairedAt: tstz("paired_at"),
     lastSeenAt: tstz("last_seen_at"),
     lastStatus: jsonb("last_status").$type<DeviceStatus>(),

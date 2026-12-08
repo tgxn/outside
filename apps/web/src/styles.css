@@ -5,7 +5,7 @@ body,
   margin: 0;
 }
 
-/* Anything clickable shows a hand. Mantine 7 leaves buttons (and so menu items, action icons and
+/* Anything clickable shows a hand. Mantine 9 leaves buttons (and so menu items, action icons and
    unstyled buttons) on the default arrow; this puts it back app-wide. Disabled things say so. */
 button:not(:disabled),
 [role="button"]:not([aria-disabled="true"]),
@@ -164,11 +164,12 @@ button:disabled,
   align-items: center;
 }
 
-.map-picker-row {
+/* A list row that highlights under the mouse (pickers, the map's side lists). */
+.hover-row {
   border-radius: var(--mantine-radius-sm);
 }
 
-.map-picker-row:hover {
+.hover-row:hover {
   background: var(--mantine-color-default-hover);
 }
 

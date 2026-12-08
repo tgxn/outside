@@ -59,7 +59,11 @@ export const processedPoints = pgTable(
     state: text("state", { enum: ["moving", "stationary"] }).notNull(),
     segmentId: uuid("segment_id"),
   },
-  (t) => [primaryKey({ columns: [t.versionId, t.ts] }), index("processed_points_geom_gist").using("gist", t.geom)],
+  (t) => [
+    primaryKey({ columns: [t.versionId, t.ts] }),
+    index("processed_points_geom_gist").using("gist", t.geom),
+    check("processed_points_state_check", sql`${t.state} in ('moving', 'stationary')`),
+  ],
 );
 
 export const pointFlags = pgTable(
@@ -126,6 +130,8 @@ export const segments = pgTable(
     uniqueIndex("segments_import_uq")
       .on(t.trackId, t.kind, t.startTs)
       .where(sql`${t.source} = 'import'`),
+    check("segments_source_check", sql`${t.source} in ('pipeline', 'import')`),
+    check("segments_kind_check", sql`${t.kind} in ('stay', 'move')`),
   ],
 );
 

@@ -1,6 +1,6 @@
 // What the map shows for a time selection (docs/adr/0018-tracks-and-collections.md): the tracks that are
-// switched on (with their visits & trips), and the collections that are on. A point in several custom
-// maps on the map is drawn once, by the first of them.
+// switched on (with their visits & trips), and the collections that are on. A point in several of the
+// collections that are on is drawn once, by the first of them.
 import {
   type Collection,
   dayRange,
@@ -25,7 +25,7 @@ const OVERLAY_COLORS = ["#e8590c", "#7048e8", "#0c8599", "#d6336c", "#2f9e44", "
 /** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
 export const POINTS_MAX_DAYS = 3;
 /** Visits and trips are shown for spans up to this many days. */
-export const SEGMENTS_MAX_DAYS = 31;
+const SEGMENTS_MAX_DAYS = 31;
 
 export interface TrackLines {
   track: Track;
@@ -36,7 +36,7 @@ export interface TrackLines {
 
 /** A collection that's on, its colour on the map, and its GeoJSON once loaded. */
 export interface ShownCollection {
-  map: Collection;
+  collection: Collection;
   color: string;
   data: GeoFeatureCollection | undefined;
 }
@@ -64,7 +64,7 @@ export function useMapContent(
   /** Collections that are on, in panel order. */
   collections: Collection[],
   /** Tracks that are switched on. */
-  timelineTracks: Track[],
+  tracks: Track[],
   /** Also load and draw the shown tracks' imported visits & trips (Google Timeline). */
   showVisits: boolean,
   /** "activity" also loads every visit & trip (imported and found) of the shown tracks. */
@@ -79,7 +79,7 @@ export function useMapContent(
   const rangeKey = `${sel.fromDay}_${sel.toDay}`;
   const usePoints = sel.days <= POINTS_MAX_DAYS;
 
-  const shownTracks = timelineTracks.map((track) => ({ track }));
+  const shownTracks = tracks.map((track) => ({ track }));
   const trackIds = shownTracks.map((x) => x.track.id);
 
   const points = useQueries({
@@ -108,7 +108,7 @@ export function useMapContent(
       trackIds.length === 0
         ? []
         : chunks.map((c) => ({
-            queryKey: ["lines", trackIds.join(","), c.from, c.to, lod, colorBy === "elevation"],
+            queryKey: qk.lines(trackIds, c.from, c.to, lod, colorBy === "elevation"),
             queryFn: () => api.lines({ tracks: trackIds, from: c.from, to: c.to, lod, alt: colorBy === "elevation" }),
             staleTime: 60_000,
           })),
@@ -124,7 +124,7 @@ export function useMapContent(
 
   // Visits & trips belong to the shown tracks.
   const visitsAvailable = sel.days <= SEGMENTS_MAX_DAYS;
-  const visitTracks = showVisits && visitsAvailable ? timelineTracks : [];
+  const visitTracks = showVisits && visitsAvailable ? tracks : [];
   const visitQueries = useQueries({
     queries: visitTracks.map((t) => ({
       queryKey: qk.segments(t.id, rangeKey),
@@ -132,10 +132,10 @@ export function useMapContent(
     })),
   });
   // Activity colouring: every visit & trip of the shown tracks, imported and found by processing.
-  const modeTracks = colorBy === "activity" && visitsAvailable ? timelineTracks : [];
+  const modeTracks = colorBy === "activity" && visitsAvailable ? tracks : [];
   const modeQueries = useQueries({
     queries: modeTracks.map((t) => ({
-      queryKey: ["segments-all", t.id, rangeKey],
+      queryKey: qk.segments(t.id, rangeKey, "all"),
       queryFn: () => api.segments({ track: t.id, from: range.from, to: range.to, source: "all" }),
     })),
   });
@@ -159,15 +159,15 @@ export function useMapContent(
         segments: segmentsOf(track.id),
       }));
 
-  const shownMaps: ShownCollection[] = collections.map((map, i) => ({
-    map,
-    color: collectionColor(map, i),
+  const shown: ShownCollection[] = collections.map((collection, i) => ({
+    collection,
+    color: collectionColor(collection, i),
     data: geojson[i]?.data,
   }));
   const overlays: Overlay[] = [];
   // A place or note in two collections that are both on is drawn once, by the first (its style wins).
   const drawnPoints = new Set<string>();
-  for (const { map, color, data } of shownMaps) {
+  for (const { collection, color, data } of shown) {
     if (!data) continue;
     const features = data.features.filter((f) => {
       if (f.properties.kind !== "place" && f.properties.kind !== "note") return true;
@@ -177,13 +177,13 @@ export function useMapContent(
       return true;
     });
     overlays.push({
-      id: map.id,
-      kind: "custom",
+      id: collection.id,
+      kind: "collection",
       color,
-      icon: map.icon,
-      size: map.style?.size,
-      opacity: map.style?.opacity,
-      width: map.style?.width,
+      icon: collection.icon,
+      size: collection.style?.size,
+      opacity: collection.style?.opacity,
+      width: collection.style?.width,
       data: asCollection({ ...data, features }),
     });
   }
@@ -209,7 +209,7 @@ export function useMapContent(
     lines,
     lod: usePoints ? null : lod,
     overlays,
-    collections: shownMaps,
+    collections: shown,
     trackIds,
     visits,
     visitsAvailable,

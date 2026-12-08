@@ -1,11 +1,13 @@
 # 13: Home Assistant
 
+**Status: planned (step 6).** Nothing here is built yet; `tracks.ha_publish` is the only part in the schema ([04](04-data-model.md#planned-tables)).
+
 There are two directions:
 
 - **Push:** Outside → HA. HA gets the **cleaned live position** of chosen tracks as a `device_tracker`. This replaces what the OwnTracks integration does today, once you switch over.
 - **Pull:** HA → Outside. HA entities with GPS (another phone through the HA companion app, a car integration) are imported as **their own tracks**, live and as backfill.
 
-Both are configured on the web: **Settings → Integrations** (admin). Secrets are encrypted at rest.
+Both will be configured on the web: **Settings → Integrations** (admin). Secrets are encrypted at rest.
 
 ## MQTT is a transport, not a store
 
@@ -15,7 +17,7 @@ MQTT brokers deliver messages. A broker keeps at most the _last retained_ messag
 
 **Integration config** (`integrations.kind = 'mqtt'`):
 
-- broker URL, e.g. `mqtt://mosquitto:1883`. If the broker runs in another compose project, join the `outside` container to its network ([14 Deployment](14-deployment.md#compose-files-docker)).
+- broker URL, e.g. `mqtt://mosquitto:1883`. If the broker runs in another compose project, join the `outside` container to its network ([14 Deployment](14-deployment.md#install-with-docker-compose)).
 - username and password (if mosquitto has auth)
 - discovery prefix (default `homeassistant`)
 - base topic (default `outside`)
@@ -116,7 +118,7 @@ The worker keeps one WebSocket open to `/api/websocket` (Node's built-in WebSock
 GET /api/history/period/<from ISO>?end_time=<to ISO>&filter_entity_id=<ids>&significant_changes_only=0
 ```
 
-The history is paged by day. Each state with coordinates becomes a point. It runs as an **import** (`importer_id = ha-history`), so it shows progress, has stats and can be undone ([08](08-importers.md#home-assistant-history-ha-history)). History only goes back as far as HA's recorder retention (10 days by default).
+The history is paged by day. Each state with coordinates becomes a point. It runs as an **import** (`importer_id = ha-history`), so it shows progress, has stats and can be undone ([08](08-importers.md#home-assistant-history-ha-history-planned-with-step-6)). History only goes back as far as HA's recorder retention (10 days by default).
 
 ### Zones → places
 

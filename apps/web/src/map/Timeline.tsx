@@ -6,23 +6,24 @@ import { ActionIcon, Box, Button, Group, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import type { DayCount } from "@outside/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { NEUTRAL_GREY } from "../lib/colors";
+import {
+  DAY_MS,
+  type DayRangeSel,
+  dayKeyOf,
+  dayNum,
+  dayOf,
+  formatDayNum,
+  presetRange,
+  type RangeUnit,
+  rangeUnit,
+  selectionLabel,
+  stepRange,
+} from "../lib/days";
 
-const DAY_MS = 86_400_000;
 const BAR_H = 64;
 const AXIS_H = 18;
 const MIN_BAR_PX = 3;
-
-/** "2024-03-01" ↔ day number (days since 1970-01-01, calendar dates without a timezone). */
-export const dayNum = (key: string): number => {
-  const [y, m, d] = key.split("-").map(Number);
-  return Math.round(Date.UTC(y!, m! - 1, d!) / DAY_MS);
-};
-export const dayKeyOf = (n: number): string => new Date(n * DAY_MS).toISOString().slice(0, 10);
-
-export interface DayRangeSel {
-  from: number;
-  to: number; // inclusive
-}
 
 interface Props {
   /** Days with data, with per-track counts. */
@@ -38,97 +39,7 @@ interface Props {
 }
 
 const BUCKETS = [1, 7, 30, 91, 365];
-const fmt = (n: number, opts: Intl.DateTimeFormatOptions) =>
-  new Date(n * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", ...opts });
-
-export function selectionLabel(s: DayRangeSel): string {
-  const full: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
-  if (s.from === s.to) return fmt(s.from, { weekday: "short", ...full });
-  const a = new Date(s.from * DAY_MS);
-  const b = new Date(s.to * DAY_MS);
-  const wholeMonth = a.getUTCDate() === 1 && new Date((s.to + 1) * DAY_MS).getUTCDate() === 1 && s.to - s.from < 31;
-  if (wholeMonth) return fmt(s.from, { month: "long", year: "numeric" });
-  const wholeYear = a.getUTCMonth() === 0 && a.getUTCDate() === 1 && b.getUTCMonth() === 11 && b.getUTCDate() === 31;
-  if (wholeYear && a.getUTCFullYear() === b.getUTCFullYear()) return String(a.getUTCFullYear());
-  return `${fmt(s.from, full)} – ${fmt(s.to, full)} · ${s.to - s.from + 1} days`;
-}
-
-/** What a selection is, so stepping keeps it: a calendar month steps a month, a year a year. */
-export type RangeUnit = "day" | "week" | "month" | "year" | "range";
-
-const utc = (n: number) => new Date(n * DAY_MS);
-const dayOf = (y: number, m: number, d = 1) => Math.round(Date.UTC(y, m, d) / DAY_MS);
-
-export function rangeUnit(s: DayRangeSel): RangeUnit {
-  const len = s.to - s.from + 1;
-  if (len === 1) return "day";
-  if (len === 7) return "week";
-  const a = utc(s.from);
-  if (a.getUTCDate() === 1 && utc(s.to + 1).getUTCDate() === 1) {
-    if (len <= 31) return "month";
-    if (a.getUTCMonth() === 0 && utc(s.to + 1).getUTCMonth() === 0 && len <= 366) return "year";
-  }
-  return "range";
-}
-
-/** The selection of the same unit (and length, for plain ranges) that contains `day`. */
-export function rangeAround(day: number, unit: RangeUnit, len: number, dir: "prev" | "next"): DayRangeSel {
-  const d = utc(day);
-  switch (unit) {
-    case "day":
-      return { from: day, to: day };
-    case "month":
-      return {
-        from: dayOf(d.getUTCFullYear(), d.getUTCMonth()),
-        to: dayOf(d.getUTCFullYear(), d.getUTCMonth() + 1) - 1,
-      };
-    case "year":
-      return { from: dayOf(d.getUTCFullYear(), 0), to: dayOf(d.getUTCFullYear() + 1, 0) - 1 };
-    default:
-      // Weeks and plain ranges: end on the day going back, start on it going forward.
-      return dir === "prev" ? { from: day - len + 1, to: day } : { from: day, to: day + len - 1 };
-  }
-}
-
-/** The previous or next selection of the same unit. */
-export function stepRange(s: DayRangeSel, dir: "prev" | "next"): DayRangeSel {
-  const unit = rangeUnit(s);
-  const sign = dir === "prev" ? -1 : 1;
-  const a = utc(s.from);
-  if (unit === "month") return rangeAround(dayOf(a.getUTCFullYear(), a.getUTCMonth() + sign), unit, 0, dir);
-  if (unit === "year") return rangeAround(dayOf(a.getUTCFullYear() + sign, 0), unit, 0, dir);
-  const len = s.to - s.from + 1;
-  return { from: s.from + sign * len, to: s.to + sign * len };
-}
-
 const UNIT_NAME: Record<RangeUnit, string> = { day: "day", week: "week", month: "month", year: "year", range: "range" };
-
-/** Presets anchored on the selection's end. */
-function preset(
-  kind: "day" | "week" | "month" | "year" | "all",
-  sel: DayRangeSel,
-  extent: DayRangeSel | null,
-): DayRangeSel {
-  const end = sel.to;
-  const d = new Date(end * DAY_MS);
-  switch (kind) {
-    case "day":
-      return { from: end, to: end };
-    case "week":
-      return { from: end - 6, to: end };
-    case "month": {
-      const from = Math.round(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / DAY_MS);
-      const to = Math.round(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / DAY_MS) - 1;
-      return { from, to };
-    }
-    case "year": {
-      const from = Math.round(Date.UTC(d.getUTCFullYear(), 0, 1) / DAY_MS);
-      return { from, to: Math.round(Date.UTC(d.getUTCFullYear() + 1, 0, 1) / DAY_MS) - 1 };
-    }
-    case "all":
-      return extent ?? sel;
-  }
-}
 
 type Drag =
   | { kind: "brush"; start: number; moved: boolean }
@@ -193,21 +104,20 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
     const endY = new Date(v.to * DAY_MS).getUTCFullYear();
     if (span > 900) {
       const every = span > 4000 ? 2 : 1;
-      for (let y = startY; y <= endY + 1; y += every)
-        out.push({ day: Math.round(Date.UTC(y, 0, 1) / DAY_MS), label: String(y), major: true });
+      for (let y = startY; y <= endY + 1; y += every) out.push({ day: dayOf(y, 0), label: String(y), major: true });
     } else if (span > 45) {
       const every = span > 400 ? 3 : 1;
       for (let y = startY; y <= endY; y++)
         for (let mo = 0; mo < 12; mo += every) {
-          const day = Math.round(Date.UTC(y, mo, 1) / DAY_MS);
-          out.push({ day, label: mo === 0 ? String(y) : fmt(day, { month: "short" }), major: mo === 0 });
+          const day = dayOf(y, mo);
+          out.push({ day, label: mo === 0 ? String(y) : formatDayNum(day, { month: "short" }), major: mo === 0 });
         }
     } else {
       const every = span > 20 ? 7 : span > 10 ? 2 : 1;
       for (let d = v.from; d <= v.to; d += every)
         out.push({
           day: d,
-          label: fmt(d, { day: "numeric", month: "short" }),
+          label: formatDayNum(d, { day: "numeric", month: "short" }),
           major: new Date(d * DAY_MS).getUTCDate() === 1,
         });
     }
@@ -301,7 +211,11 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
       <Group justify="space-between" gap="xs" mb={4} wrap="nowrap">
         <Group gap={4} wrap="nowrap">
           {(["day", "week", "month", "year", "all"] as const).map((k) => (
-            <Button key={k} size="compact-xs" variant="subtle" onClick={() => onSelect(preset(k, selection, extent))}>
+            <Button
+              key={k}
+              size="compact-xs"
+              variant="subtle"
+              onClick={() => onSelect(presetRange(k, selection, extent))}>
               {k === "all" ? "All" : k[0]!.toUpperCase() + k.slice(1)}
             </Button>
           ))}
@@ -359,7 +273,7 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
           {loading
             ? "Loading…"
             : hoverDay !== null
-              ? `${fmt(hoverDay, { day: "numeric", month: "short", year: "numeric" })} · ${hoverCount.toLocaleString()} pts`
+              ? `${formatDayNum(hoverDay, { day: "numeric", month: "short", year: "numeric" })} · ${hoverCount.toLocaleString()} pts`
               : `${bucket === 1 ? "per day" : bucket === 7 ? "per week" : bucket === 30 ? "per ~month" : bucket === 91 ? "per quarter" : "per year"} · scroll to zoom`}
         </Text>
       </Group>
@@ -392,7 +306,7 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
                   y={y}
                   width={bw}
                   height={bh}
-                  fill={colors[t] ?? "#868e96"}
+                  fill={colors[t] ?? NEUTRAL_GREY}
                   opacity={0.85}
                 />
               );

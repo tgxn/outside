@@ -23,25 +23,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage, notifyError, qk } from "../api";
-import { useUser } from "../auth";
-import { formatCount, formatMonthRange } from "../format";
+import { useUser } from "../auth/session";
+import { formatCount, formatMonthRange } from "../lib/format";
 import { TrackContentsDrawer } from "./TrackContents";
+import { useDevices, useInvalidateTracks, useTracks } from "../queries";
 
 const PRESET_LABEL = new Map(PRESETS_INFO.map((p) => [p.id as string, p.label]));
 
 export function TracksPage() {
   const user = useUser();
-  const queryClient = useQueryClient();
-  const tracks = useQuery({ queryKey: qk.tracks, queryFn: () => api.tracks.list() });
-  const devices = useQuery({ queryKey: qk.devices, queryFn: () => api.devices.list() });
+  const tracks = useTracks();
+  const devices = useDevices();
   const [editing, setEditing] = useState<Track | null>(null);
   const [deleting, setDeleting] = useState<Track | null>(null);
   const [viewing, setViewing] = useState<Track | null>(null);
   const deviceOf = (t: Track) => devices.data?.items.find((d) => d.id === t.deviceId);
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: qk.tracks });
-    void queryClient.invalidateQueries({ queryKey: qk.devices });
-  };
+  const invalidate = useInvalidateTracks();
 
   // Your tracks that share a colour with an older one get the next unused palette colour.
   const recolor = useMemo(() => {
@@ -250,9 +247,9 @@ function EditTrack({ track, onClose, onSaved }: { track: Track; onClose: () => v
 /** Share a track with other users (read: view only; write: can rename/recolour). Owner only. */
 function Sharing({ trackId }: { trackId: string }) {
   const queryClient = useQueryClient();
-  const accessKey = ["track-access", trackId];
+  const accessKey = qk.trackAccess(trackId);
   const access = useQuery({ queryKey: accessKey, queryFn: () => api.tracks.access(trackId) });
-  const directory = useQuery({ queryKey: ["user-directory"], queryFn: () => api.users.directory() });
+  const directory = useQuery({ queryKey: qk.userDirectory, queryFn: () => api.users.directory() });
   const [userId, setUserId] = useState<string | null>(null);
   const [level, setLevel] = useState<"read" | "write">("read");
 

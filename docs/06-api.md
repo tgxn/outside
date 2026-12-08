@@ -24,8 +24,9 @@
 | 429  | `rate_limited`      | Too many login, setup or pairing attempts from one client in a minute     |
 | 500  | `internal`          | Logged with a request ID, returned in `X-Request-Id`                      |
 
-- **Validation:** only edge endpoints (ingest, sync, uploads, integration config) use zod. Other bodies are typed in `@outside/shared` and checked by DB constraints ([ADR 0013](adr/0013-validation-at-edges.md)).
-- **Lists** accept `?limit=&cursor=` and return `{ items, nextCursor }`.
+- **Validation:** only edge endpoints (ingest, sync, uploads, and integration config once built) use zod. Other bodies are typed in `@outside/shared` and checked by DB constraints ([ADR 0013](adr/0013-validation-at-edges.md)).
+- **Lists** return `{ items }`. The long ones (places, notes, lines and areas) page with `?offset=&limit=` and add `total`. Cursor paging is planned for when a list needs it.
+- **Planned** marks endpoints designed but not built yet, with the step that brings them ([15](15-build-order.md)).
 
 ## Endpoint catalogue
 
@@ -73,7 +74,7 @@ A device owns exactly one track, created with it ([05](05-auth-and-permissions.m
 | `POST /tracks/:id/process`                                                    | Queue a full re-run now (`{ from?, to? }`)                                                                                                                                                                          |
 | `GET /tracks/:id/versions` / `POST /tracks/:id/versions/:vid/activate`        | List versions / roll back to a kept version                                                                                                                                                                         |
 | `GET/POST/DELETE /tracks/:id/overrides` (`DELETE /tracks/:id/overrides/:oid`) | Manual exclude or include ranges (queues an incremental re-run from the range's start)                                                                                                                              |
-| `DELETE /tracks/:id/points?from&to&confirm=1`                                 | **Explicit raw delete** for a range (re-processes afterwards)                                                                                                                                                       |
+| `DELETE /tracks/:id/points?from&to&confirm=1`                                 | **Planned (step 4 leftovers).** Explicit raw delete for a range on one track (re-processes afterwards)                                                                                                              |
 | `GET /tracks/:id/export`                                                      | Owner only. The whole track as one JSON file (`TrackExportFile`) to import on another server: track settings, overrides, workouts, imported visits and trips with their places, raw points ([below](#track-export)) |
 
 #### Track export
@@ -100,35 +101,27 @@ Points use the `IngestPoint` shape, without absent fields. Processed output isn'
 
 ### Time-range queries
 
-These read the **active version** of each track unless `version=` is given (single-track queries only). Ranges can be written three ways (at least one is required):
+These read the **active version** of each track. A range is `from` / `to` in epoch ms; days are the viewer's timezone's. (Planned with step 5: `months=2024-11,2024-12,2025-01`, non-contiguous allowed, and `year=2019`, resolved in the user's timezone.)
 
-| Form          | Example                                            |
-| ------------- | -------------------------------------------------- |
-| `from` / `to` | Epoch ms                                           |
-| `months`      | `2024-11,2024-12,2025-01` (non-contiguous allowed) |
-| `year`        | `2019`                                             |
+| Method & path                                                            | Returns                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /days?tracks=a,b&from&to&limit&order=asc\|desc&byTrack=1`           | `{ items: [{ day, count, distanceM?, byTrack? }] }` (`DayCount`): days with data, from the day summaries of tracks that have a processed version and from raw points for those that don't. `byTrack=1` adds points per track (the timeline's stacked histogram); `limit=1&order=desc` finds the nearest day with data                                                                                                     |
+| `GET /lines?tracks=a,b&from&to&lod=auto\|hi\|mid\|lo&bbox=w,s,e,n&alt=1` | `{ lod, tracks: { [trackId]: { days: [{ day, parts: [[[lon, lat, t], …], …] }] } } }`. `t` = epoch ms; `alt=1` adds the raw point's altitude as a 4th value (elevation colouring); `bbox` keeps only days whose line passes through it                                                                                                                                                                                    |
+| `GET /points?track=a&from&to&raw=0\|1&version=`                          | Full-resolution points for short spans (capped at 7 days): the active processed version by default (`{ trackId, raw: false, versionId, points }`, each with its `state`), raw with `raw=1` (or while the track has no processed version). `raw=1&detail=1` adds every raw field and the version's `flags` (the processing editor). Processed points take altitude, source and battery from the raw point at the same time |
+| `GET /points/detail?track=a&ts=`                                         | Everything about the raw point nearest `ts` (within an hour): every raw field, the processed position and how far cleaning moved it, flags, the gaps to the previous and next fix, the visit or trip it falls in, and the import it came from (the map's point popup)                                                                                                                                                     |
+| `GET /segments?track=a&from&to&source=imported\|pipeline\|all`           | Stays and trips (≤ 31 days): imported ones by default, the active processed version's with `source=pipeline`, both with `all` (`SegmentOut`)                                                                                                                                                                                                                                                                              |
+| `GET /activities?tracks&…range&sport=` / `GET /activities/:id`           | **Planned (step 5).** Activity list / one activity with its `metrics` series                                                                                                                                                                                                                                                                                                                                              |
+| `GET /cells?tracks=a,b&…range&res=7\|9&bbox=…`                           | **Planned (step 7).** `{ cells: [{ cell, hits, firstTs, lastTs }] }`, summed over `cell_months`. Partial months at the edges are computed from `track_days`                                                                                                                                                                                                                                                               |
 
-Months and years are resolved in the user's timezone.
+`lod=auto` resolves by span. Coordinates are rounded to 6 decimals (~0.1 m) at `hi` and 5 (~1 m) at `mid` and `lo`.
 
-| Method & path                                                     | Returns                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /days?tracks=a,b&…range`                                     | `{ days: [{ trackId, day, startTs, endTs, pointCount, distanceM, movingS, modes }] }`. Calendar and histogram data, no geometry                                                                                                                                                                                                                                                                                           |
-| `GET /lines?tracks=a,b&…range&lod=auto\|hi\|mid\|lo&bbox=w,s,e,n` | `{ lod, tracks: { [trackId]: { days: [{ day, parts: [[[lon, lat, t], …], …] }] } } }`. `t` = epoch ms                                                                                                                                                                                                                                                                                                                     |
-| `GET /points?track=a&from&to&raw=0\|1&version=`                   | Full-resolution points for short spans (capped at 7 days): the active processed version by default (`{ trackId, raw: false, versionId, points }`, each with its `state`), raw with `raw=1` (or while the track has no processed version). `raw=1&detail=1` adds every raw field and the version's `flags` (the processing editor). Processed points take altitude, source and battery from the raw point at the same time |
-| `GET /points/detail?track=a&ts=`                                  | Everything about the raw point nearest `ts` (within an hour): every raw field, the processed position and how far cleaning moved it, flags, the gaps to the previous and next fix, the visit or trip it falls in, and the import it came from (the map's point popup)                                                                                                                                                     |
-| `GET /segments?track=a&from&to&source=imported\|pipeline\|all`    | Stays and trips: imported (Google) and manual by default, the active processed version's with `source=pipeline`                                                                                                                                                                                                                                                                                                           |
-| `GET /activities?tracks&…range&sport=` / `GET /activities/:id`    | Activity list / one activity with its `metrics` series                                                                                                                                                                                                                                                                                                                                                                    |
-| `GET /cells?tracks=a,b&…range&res=7\|9&bbox=…`                    | `{ cells: [{ cell, hits, firstTs, lastTs }] }`, summed over `cell_months`. Partial months at the edges are computed from `track_days`                                                                                                                                                                                                                                                                                     |
+| Span       | LOD   |
+| ---------- | ----- |
+| ≤ 7 days   | `hi`  |
+| ≤ 120 days | `mid` |
+| longer     | `lo`  |
 
-`lod=auto` resolves as follows. A tight viewport `bbox` can raise the LOD one level.
-
-| Span      | LOD   |
-| --------- | ----- |
-| ≤ 7 days  | `hi`  |
-| ≤ 92 days | `mid` |
-| longer    | `lo`  |
-
-Responses are cached in Redis (`cache:q:*`), keyed by the version IDs used. Details in [10 Timeline & playback](10-timeline-and-playback.md).
+Planned with step 5: a tight viewport `bbox` raising the LOD one level, and responses cached in Redis keyed by the version IDs used. Details in [10 Timeline & playback](10-timeline-and-playback.md).
 
 ### Ingest
 
@@ -247,13 +240,11 @@ Uploaded files are deleted when an import finishes, fails, is undone or is delet
 
 See [08 Importers](08-importers.md).
 
-### Ranges (step 3b, kept)
-
-`GET /segments?track&from&to&source` (≤ 31 days) and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Shapes: `SegmentOut`, `DayCount` in `@outside/shared`. Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track.
+Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track ([08](08-importers.md#sources-that-hand-off)).
 
 ### Integrations
 
-`GET/POST/PATCH/DELETE /integrations`, `GET/PUT /integrations/:id/mappings`, `POST /integrations/:id/test`, and `POST /integrations/:id/backfill { from, to }`. Admin only. See [13 Home Assistant](13-home-assistant.md).
+**Planned (step 6).** `GET/POST/PATCH/DELETE /integrations`, `GET/PUT /integrations/:id/mappings`, `POST /integrations/:id/test`, and `POST /integrations/:id/backfill { from, to }`. Admin only. See [13 Home Assistant](13-home-assistant.md).
 
 ### Live (SSE)
 

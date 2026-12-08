@@ -14,17 +14,17 @@ import {
 } from "@mantine/core";
 import type { Collection } from "@outside/shared";
 import { useMemo, useState } from "react";
-import { formatCount } from "../format";
+import { formatCount } from "../lib/format";
 
 /** Everything in a collection: places, notes, lines and areas. */
 export const itemCount = (t: Collection) => t.placeCount + t.noteCount + t.lineCount + t.areaCount;
 
 export function CollectionPicker({
-  tags,
+  collections,
   value,
   onChange,
 }: {
-  tags: Collection[];
+  collections: Collection[];
   value: string[];
   onChange: (ids: string[]) => void;
 }) {
@@ -32,14 +32,16 @@ export function CollectionPicker({
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const hit = tags.filter((t) => !q || t.name.toLowerCase().includes(q) || t.folderName?.toLowerCase().includes(q));
+    const hit = collections.filter(
+      (t) => !q || t.name.toLowerCase().includes(q) || t.folderName?.toLowerCase().includes(q),
+    );
     const by = new Map<string, Collection[]>();
     for (const t of hit)
       (by.get(t.folderName ?? "") ?? by.set(t.folderName ?? "", []).get(t.folderName ?? "")!).push(t);
     return [...by.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-  }, [tags, query]);
+  }, [collections, query]);
 
-  const on = tags.filter((t) => value.includes(t.id));
+  const on = collections.filter((t) => value.includes(t.id));
   const summary =
     on.length === 0 ? "Add collections" : on.length === 1 ? on[0]!.name : `${on[0]!.name} + ${on.length - 1} more`;
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
@@ -75,7 +77,7 @@ export function CollectionPicker({
         <Stack gap="xs">
           <TextInput
             size="sm"
-            placeholder={`Search ${tags.length} collections`}
+            placeholder={`Search ${collections.length} collections`}
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             data-autofocus
@@ -111,7 +113,7 @@ export function CollectionPicker({
                     </Group>
                   )}
                   {items.map((t) => (
-                    <Group key={t.id} gap="sm" wrap="nowrap" className="map-picker-row" px={4} py={4}>
+                    <Group key={t.id} gap="sm" wrap="nowrap" className="hover-row" px={4} py={4}>
                       <Checkbox
                         size="sm"
                         color={t.color ?? undefined}

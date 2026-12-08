@@ -5,19 +5,15 @@ import { type Collection, type ItemStyle, type MarkerIcon, TRACK_COLORS } from "
 import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { api, notifyError } from "../api";
-import { useInvalidatePlaces } from "../places/common";
 import { IconPicker } from "./IconPicker";
-
-/** The colour pickers preview markers in when nothing is chosen yet. */
-const NEUTRAL = "#868e96";
-
-/** What a collection draws its things with when they don't say otherwise. */
-export const DEFAULT_STYLE = { size: 1, opacity: 1, width: 3 } as const;
+import { DEFAULT_STYLE } from "./style";
+import { NEUTRAL_GREY } from "../lib/colors";
+import { useInvalidateCollections } from "../queries";
 
 export type StyleTarget =
   | {
-      kind: "map";
-      map: Collection;
+      kind: "collection";
+      collection: Collection;
       /** The colour it's drawn in now (an automatic one when it has none), for previews. */
       color?: string;
     }
@@ -30,12 +26,12 @@ export type StyleTarget =
       /** The items' current own style (the first one's, for several). */
       style: ItemStyle | null;
       /** Their collection, for showing what "follow" means. */
-      map?: Collection | null;
+      collection?: Collection | null;
     };
 
 export function StyleModal({ target, onClose }: { target: StyleTarget; onClose: () => void }) {
-  return target.kind === "map" ? (
-    <MapStyleModal map={target.map} drawn={target.color} onClose={onClose} />
+  return target.kind === "collection" ? (
+    <CollectionStyleModal collection={target.collection} drawn={target.color} onClose={onClose} />
   ) : (
     <ItemStyleModal target={target} onClose={onClose} />
   );
@@ -56,13 +52,21 @@ const sizeLabel = (v: number) => `${v.toFixed(1)}×`;
 const pctLabel = (v: number) => `${Math.round(v * 100)}%`;
 
 /** A collection's defaults: colour and marker (shared with phones), size, opacity and line width. */
-function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: string; onClose: () => void }) {
-  const invalidate = useInvalidatePlaces();
-  const [color, setColor] = useState(map.color ?? "");
-  const [icon, setIcon] = useState<MarkerIcon>(map.icon ?? "dot");
-  const [size, setSize] = useState(map.style?.size ?? DEFAULT_STYLE.size);
-  const [opacity, setOpacity] = useState(map.style?.opacity ?? DEFAULT_STYLE.opacity);
-  const [width, setWidth] = useState(map.style?.width ?? DEFAULT_STYLE.width);
+function CollectionStyleModal({
+  collection,
+  drawn,
+  onClose,
+}: {
+  collection: Collection;
+  drawn?: string;
+  onClose: () => void;
+}) {
+  const invalidate = useInvalidateCollections();
+  const [color, setColor] = useState(collection.color ?? "");
+  const [icon, setIcon] = useState<MarkerIcon>(collection.icon ?? "dot");
+  const [size, setSize] = useState(collection.style?.size ?? DEFAULT_STYLE.size);
+  const [opacity, setOpacity] = useState(collection.style?.opacity ?? DEFAULT_STYLE.opacity);
+  const [width, setWidth] = useState(collection.style?.width ?? DEFAULT_STYLE.width);
   const save = useMutation({
     mutationFn: () => {
       const style: ItemStyle = {
@@ -70,7 +74,7 @@ function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: strin
         ...(opacity !== DEFAULT_STYLE.opacity ? { opacity } : {}),
         ...(width !== DEFAULT_STYLE.width ? { width } : {}),
       };
-      return api.collections.update(map.id, {
+      return api.collections.update(collection.id, {
         color: color || null,
         icon: icon === "dot" ? null : icon,
         style: Object.keys(style).length ? style : null,
@@ -83,7 +87,7 @@ function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: strin
     onError: (err) => notifyError(err),
   });
   return (
-    <Modal opened onClose={onClose} title={`Style “${map.name}”`}>
+    <Modal opened onClose={onClose} title={`Style “${collection.name}”`}>
       <Stack>
         <Text size="xs" c="dimmed">
           The default for everything in this collection. A place, note, line or area can still have its own.
@@ -97,7 +101,7 @@ function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: strin
           format="hex"
         />
         <SliderRow label="Marker">
-          <IconPicker value={icon} onChange={(v) => setIcon(v ?? "dot")} color={color || drawn || NEUTRAL} />
+          <IconPicker value={icon} onChange={(v) => setIcon(v ?? "dot")} color={color || drawn || NEUTRAL_GREY} />
         </SliderRow>
         <SliderRow label="Marker size">
           <Slider min={0.5} max={2.5} step={0.1} value={size} onChange={setSize} label={sizeLabel} />
@@ -155,9 +159,9 @@ function Own({
 }
 
 function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { kind: "items" }>; onClose: () => void }) {
-  const invalidate = useInvalidatePlaces();
+  const invalidate = useInvalidateCollections();
   const cur = target.style ?? {};
-  const def = target.map;
+  const def = target.collection;
   const hasPoints = (target.places?.length ?? 0) + (target.notes?.length ?? 0) > 0;
   const hasLines = (target.features?.length ?? 0) > 0;
   const count = (target.places?.length ?? 0) + (target.notes?.length ?? 0) + (target.features?.length ?? 0);
@@ -217,13 +221,17 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
             <IconPicker
               value={icon || null}
               onChange={(v) => setIcon(v ?? "")}
-              color={color || def?.color || NEUTRAL}
-              follow={{ icon: def?.icon ?? null, color: def?.color ?? NEUTRAL }}
+              color={color || def?.color || NEUTRAL_GREY}
+              follow={{ icon: def?.icon ?? null, color: def?.color ?? NEUTRAL_GREY }}
             />
           </SliderRow>
         )}
         {hasPoints && (
-          <Own label="Marker size" own={ownSize} onOwn={setOwnSize} follows={sizeLabel(def?.style?.size ?? 1)}>
+          <Own
+            label="Marker size"
+            own={ownSize}
+            onOwn={setOwnSize}
+            follows={sizeLabel(def?.style?.size ?? DEFAULT_STYLE.size)}>
             <Slider min={0.5} max={2.5} step={0.1} value={size} onChange={setSize} label={sizeLabel} />
           </Own>
         )}
@@ -236,7 +244,11 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
             <Slider min={1} max={10} step={0.5} value={width} onChange={setWidth} label={(v) => `${v}px`} />
           </Own>
         )}
-        <Own label="Opacity" own={ownOpacity} onOwn={setOwnOpacity} follows={pctLabel(def?.style?.opacity ?? 1)}>
+        <Own
+          label="Opacity"
+          own={ownOpacity}
+          onOwn={setOwnOpacity}
+          follows={pctLabel(def?.style?.opacity ?? DEFAULT_STYLE.opacity)}>
           <Slider min={0.1} max={1} step={0.05} value={opacity} onChange={setOpacity} label={pctLabel} />
         </Own>
         <Group justify="space-between">

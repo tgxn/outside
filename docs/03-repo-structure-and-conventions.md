@@ -3,7 +3,7 @@
 ## Layout
 
 ```
-outside-trackie/
+outside/
 ├─ package.json                 # private, "workspaces": ["apps/*", "packages/*"]
 ├─ .yarnrc.yml                  # nodeLinker: node-modules
 ├─ tsconfig.base.json           # strict, ES2023, moduleResolution bundler
@@ -11,37 +11,40 @@ outside-trackie/
 ├─ CLAUDE.md  README.md
 ├─ docker/
 │  ├─ compose.dev.yml           # postgis + redis for local dev
-│  └─ compose.example.yml       # production example (see 14-deployment)
+│  └─ compose.example.yml       # production example (see 14-deployment), + the Traefik override
 ├─ Dockerfile                   # multi-stage: build web + server → one image
 ├─ apps/
 │  ├─ server/
 │  │  ├─ drizzle.config.ts
 │  │  └─ src/
-│  │     ├─ index.ts            # entry: reads ROLE, starts api and/or worker
-│  │     ├─ config.ts           # zod-validated env
-│  │     ├─ db/  schema/*.ts  migrations/*.sql  client.ts  geo.ts (custom PostGIS types)
-│  │     ├─ redis.ts
-│  │     ├─ http/  app.ts  middleware/(auth, errors, upload)  sse.ts
-│  │     ├─ modules/<feature>/  routes.ts  service.ts  repo.ts
-│  │     │     auth, users, devices, tracks, ingest, query, ranges, sync, places (custom
-│  │     │     maps, places, notes, lines & areas), imports, processing, summaries, live
-│  │     ├─ jobs/  queues.ts  import.ts  process.ts  ha.ts  cron.ts
-│  │     └─ lib/  logger.ts  errors.ts  ids.ts  ewkb.ts  crypto.ts
-│  ├─ web/
-│  │  └─ src/  main.tsx  routes/  features/<feature>/  map/(layers registry, MapView)  api/
+│  │     ├─ index.ts            # entry: migrates, then starts the API and/or the worker (ROLE)
+│  │     ├─ worker.ts           # queue processors and the 30 s processing tick
+│  │     ├─ config.ts  context.ts  redis.ts
+│  │     ├─ db/  schema/*.ts  migrations/  client.ts  geo.ts (PostGIS types)  points.ts (the points insert)
+│  │     ├─ http/  app.ts  auth.ts (sessions, device tokens, CSRF guard)  errors.ts  rateLimit.ts
+│  │     ├─ modules/<area>/  routes.ts (+ service.ts where there's logic to share)
+│  │     │     auth, users, devices, tracks, ingest, live, sync, imports, processing, summaries,
+│  │     │     query (/points), ranges (/days, /lines, /segments),
+│  │     │     places (collections, folders, places, notes, lines & areas, styles), system
+│  │     ├─ jobs/queues.ts      # Bee-Queue queues: import, process
+│  │     ├─ live/               # SSE fan-out over Redis pub/sub
+│  │     └─ lib/  body.ts (request checks)  errors.ts  ids.ts  ewkb.ts  logger.ts  passwords.ts  tokens.ts
+│  ├─ web/src/                  # by what the app shows (11-web-frontend.md#code-layout-appswebsrc)
+│  │     map/  tracks/  collections/  devices/  imports/  processing/  admin/  auth/
+│  │     layout/  components/  lib/ (pure helpers)  api.ts (client, query keys)  queries.ts  live.ts
 │  └─ mobile/
 │     ├─ app.config.ts  eas.json
-│     ├─ app/                   # Expo Router: (tabs)/map, notes, tracking, settings
-│     ├─ src/  db/  sync/  map/  tracker/ (JS wrapper over native module)
-│     ├─ plugins/               # config plugins (network security config, permissions)
+│     ├─ app/                   # Expo Router: (tabs)/map, notes, tracking, settings; pair, edit, debug
+│     ├─ src/                   # db.ts, content.ts (local CRUD + outbox), sync.ts, session.tsx, …
+│     ├─ plugins/               # config plugin (network security config, permissions)
 │     └─ modules/outside-tracker/
 │        ├─ expo-module.config.json
 │        ├─ index.ts            # typed JS API
 │        └─ android/src/main/java/.../outsidetracker/
 └─ packages/
-   ├─ shared/     src/ types/ constants/ client/ validators/
-   ├─ pipeline/   src/ stages/ live/ lod/ h3/ playback/   test/fixtures/
-   ├─ importers/  src/ registry.ts  types.ts  <importer-id>/   test/fixtures/
+   ├─ shared/     src/ types.ts  constants.ts  time.ts  client.ts  validators.ts
+   ├─ pipeline/   src/ stages/  config.ts  run.ts  live.ts  geo.ts  fixture.ts   test/fixtures/
+   ├─ importers/  src/ registry.ts  types.ts  <importer>/  util/   test/fixtures/
    └─ map-styles/ src/ config.ts  palette.ts  vector.ts  overlays.ts  index.ts
 ```
 
@@ -60,7 +63,7 @@ outside-trackie/
 
   `pipeline` must never import `importers` or anything Node-only.
 
-## Root scripts (planned)
+## Root scripts
 
 | Script                                       | Does                                                                              |
 | -------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -73,31 +76,32 @@ outside-trackie/
 
 ## Code conventions
 
-- **Feature modules** on the server: `routes.ts` (Express router, auth guards, parsing), `service.ts` (business logic, transactions), `repo.ts` (Drizzle queries and raw SQL for PostGIS).
-- **Errors:** throw `AppError(code, message, status, details?)` from `lib/errors.ts`. The error middleware maps it to `{ error: { code, message, details } }`. Unknown errors become `500 internal` and are logged with the request ID.
+- **Server modules** by area: `routes.ts` (Express router, auth guards, request checks with `lib/body.ts`) and, where logic is shared or long, `service.ts` (business logic, transactions, SQL).
+- **Errors:** throw an `AppError(status, code, message, details?)` from `lib/errors.ts` (helpers: `badRequest`, `notFound`, `conflict`, …). The error middleware maps it to `{ error: { code, message, details } }`. Unknown errors become `500 internal` and are logged with the request ID.
 - **Logging:** pino, one child logger per request (`req.log`) and one per job (`{ job, trackId }`). Never log tokens, password hashes or HA tokens.
 - **Validation at the edges only** ([ADR 0013](adr/0013-validation-at-edges.md)):
-  - **validated with zod:** `config.ts`, `ingest`, `sync`, every importer's parser output, HA messages;
+  - **validated with zod:** `config.ts`, `ingest`, `sync`, the import run request, external file parsing (and HA messages, step 6);
   - **not validated:** ordinary CRUD bodies from our own web app. They're typed through `@outside/shared` and checked by DB constraints.
 - **SQL:** use Drizzle for CRUD. Use the `sql` template tag for PostGIS (`ST_*`), bulk operations and range queries. Never build SQL by string concatenation.
-- **Time:** convert at the boundary. API ms ↔ `Date` ↔ `timestamptz`. Helpers live in `@outside/shared` (`toMs`, `fromMs`, `dayKey(ts, tz)`).
+- **Time:** convert at the boundary. API ms ↔ `timestamptz` (SQL builds `timestamptz` from integer ms). Helpers live in `@outside/shared` (`dayKey(ts, tz)`, `dayRange`, `zonedTime`, `isDayKey`).
 - **Naming:**
   - DB: `snake_case` tables and columns.
   - TS: `camelCase` properties.
   - JSON API: `camelCase`.
   - Ingest points use short keys for payload size (`ts`, `lat`, `lon`, `acc`, …; see [06 API](06-api.md#ingest)).
-- **Web features** live in `src/features/<feature>/` (components, hooks, API calls). The map layer registry lives in `src/map/layers/` ([11 Web frontend](11-web-frontend.md#map-layer-registry)).
+- **Web:** a folder per part of the app, pure helpers in `src/lib/`, every query key in `qk` (`src/api.ts`), queries several pages share in `src/queries.ts` ([11 Web frontend](11-web-frontend.md#code-layout-appswebsrc)).
 
 ## Testing
 
 - **pipeline:** fixture-driven. `test/fixtures/<name>.json` holds raw points for a real (anonymised) day plus the expected flags and segments. Fixtures can be exported from the processing editor ([09 Processing](09-processing.md#fixtures)).
 - **importers:** small sample files per format in `test/fixtures/`, checking the parsed records.
 - **server:** integration tests against real Postgres + Redis from `docker/compose.dev.yml`, using a separate database (`outside_test`). Each test file truncates the tables it uses.
-- **mobile:** unit tests for JS sync and outbox logic. The Kotlin module gets JVM unit tests for the fix store and uploader state machine, plus the manual reliability test plan in [07 Mobile app](07-mobile-app.md#reliability-test-plan).
+- **web:** unit tests for the pure helpers in `src/lib/` and the map's colouring maths (`apps/web/test/`).
+- **mobile:** no automated tests yet (planned: the JS sync and outbox logic, and JVM tests for the fix store and uploader). The manual reliability test plan is in [07 Mobile app](07-mobile-app.md#reliability-test-plan).
 
 ## Git
 
-- `main` is always deployable. Short-lived feature branches. CI (checks and tests) and security scanning (CodeQL, OSV-Scanner, Trivy; `.github/workflows/security.yml`) run on pushes to `main` and on pull requests into it.
+- `main` is always deployable. Each change is a short-lived feature branch and one pull request, and the PR updates the docs it touches and its line in [15](15-build-order.md). CI (checks and tests) and security scanning (CodeQL, OSV-Scanner, Trivy; `.github/workflows/security.yml`) run on pushes to `main` and on pull requests into it.
 - Releases are `vX.Y.Z` tags; the tag sets the version, and committed versions stay `0.0.0-dev` ([14 Deployment](14-deployment.md#releases)).
 - Commit messages: imperative, scoped (`server: add ingest endpoint`).
 - Never commit: `.env*`, keystores, `DATA_DIR` contents, `apps/mobile/android/` (generated by prebuild).

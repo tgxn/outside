@@ -1,42 +1,19 @@
 // What the map shows about a point: a hover card (from the loaded data, instant) and, on click, the
-// full popup (GET /points/detail). Also the popup for overlays (visits & trips, layers, places).
+// full popup (GET /points/detail). Also the popup for overlays (visits & trips, and collections' places,
+// notes, lines and areas).
 import { Anchor, Box, Divider, Group, Loader, Stack, Text } from "@mantine/core";
 import { dayKey, type PointDetail, type Track } from "@outside/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { api, errorMessage } from "../api";
-import { formatDistance } from "../format";
+import { api, errorMessage, qk } from "../api";
+import { formatDistance, formatDuration, formatFullDateTime, formatHm, formatKmh, humanize } from "../lib/format";
 import { modeInfo } from "./activity";
 import type { ColorBy, Snap } from "./trackColor";
+import { NEUTRAL_GREY } from "../lib/colors";
 
-const dateTime = (ms: number, tz: string, seconds = true) =>
-  new Date(ms).toLocaleString(undefined, {
-    timeZone: tz,
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(seconds ? { second: "2-digit" } : {}),
-  });
-const hm = (ms: number, tz: string) =>
-  new Date(ms).toLocaleTimeString(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit" });
-
-function span(ms: number): string {
-  const s = Math.round(Math.abs(ms) / 1000);
-  if (s < 90) return `${s} s`;
-  const m = Math.round(s / 60);
-  if (m < 90) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return h < 48 ? `${h} h ${m % 60} min` : `${Math.round(h / 24)} days`;
-}
-
-const kmh = (mps: number) => `${(mps * 3.6).toFixed(1)} km/h`;
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compass = (deg: number) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
-const label = (s: string) => s.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return (
@@ -55,12 +32,12 @@ function Heading({ track, ts, tz }: { track: Track | undefined; ts: number; tz: 
   return (
     <Stack gap={0}>
       <Group gap={6} wrap="nowrap">
-        <Box w={10} h={10} style={{ borderRadius: "50%", background: track?.color ?? "#868e96", flexShrink: 0 }} />
+        <Box w={10} h={10} style={{ borderRadius: "50%", background: track?.color ?? NEUTRAL_GREY, flexShrink: 0 }} />
         <Text size="sm" fw={700} truncate>
           {track?.name ?? "Track"}
         </Text>
       </Group>
-      <Text size="xs">{dateTime(ts, tz)}</Text>
+      <Text size="xs">{formatFullDateTime(ts, tz)}</Text>
     </Stack>
   );
 }
@@ -71,7 +48,7 @@ function Headline({ snap, colorBy }: { snap: Snap; colorBy: ColorBy }) {
   const text =
     colorBy === "speed"
       ? snap.speed !== null
-        ? `${snap.speed.toFixed(1)} km/h`
+        ? formatKmh(snap.speed)
         : "No speed here"
       : colorBy === "elevation"
         ? snap.alt !== null
@@ -105,7 +82,7 @@ export function HoverCard({
       <Heading track={track} ts={snap.ts} tz={tz} />
       <Headline snap={snap} colorBy={colorBy} />
       {snap.mode && colorBy !== "activity" && <Row k="Activity">{modeInfo(snap.mode).label}</Row>}
-      {snap.speed !== null && colorBy !== "speed" && <Row k="Speed">{snap.speed.toFixed(1)} km/h</Row>}
+      {snap.speed !== null && colorBy !== "speed" && <Row k="Speed">{formatKmh(snap.speed)}</Row>}
       {snap.alt !== null && colorBy !== "elevation" && <Row k="Altitude">{Math.round(snap.alt)} m</Row>}
       {p?.acc !== null && p?.acc !== undefined && <Row k="Accuracy">± {Math.round(p.acc)} m</Row>}
       {p?.batt !== null && p?.batt !== undefined && <Row k="Battery">{p.batt}%</Row>}
@@ -120,7 +97,7 @@ export function HoverCard({
 /** The pinned popup: everything the server knows about the point. */
 export function PointPopup({ snap, track, tz }: { snap: Snap; track: Track | undefined; tz: string }) {
   const detail = useQuery({
-    queryKey: ["point-detail", snap.trackId, snap.ts],
+    queryKey: qk.pointDetail(snap.trackId, snap.ts),
     queryFn: () => api.pointDetail({ track: snap.trackId, ts: snap.ts }),
   });
   const d = detail.data;
@@ -148,7 +125,7 @@ export function PointPopup({ snap, track, tz }: { snap: Snap; track: Track | und
 
 function Details({ d, tz }: { d: PointDetail; tz: string }) {
   const r = d.raw;
-  const implied = d.prev && d.prev.dtMs > 0 ? `${((d.prev.distM / (d.prev.dtMs / 1000)) * 3.6).toFixed(1)} km/h` : null;
+  const implied = d.prev && d.prev.dtMs > 0 ? formatKmh((d.prev.distM / (d.prev.dtMs / 1000)) * 3.6) : null;
   const delay = d.import ? null : r.receivedAt - d.ts;
   const extra = { ...(r.extra ?? {}), ...(r.metrics ?? {}) };
   return (
@@ -167,7 +144,7 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
 
       <Divider />
       <Stack gap={1}>
-        {r.spd !== null && <Row k="Speed">{kmh(r.spd)} reported</Row>}
+        {r.spd !== null && <Row k="Speed">{formatKmh(r.spd * 3.6)} reported</Row>}
         {implied && <Row k={r.spd !== null ? "" : "Speed"}>{implied} from the previous fix</Row>}
         {r.brg !== null && (
           <Row k="Heading">
@@ -176,18 +153,18 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
         )}
         {r.act && (
           <Row k="Activity">
-            {label(r.act)}
+            {humanize(r.act)}
             {r.actConf !== null ? ` (${r.actConf}%)` : ""}
           </Row>
         )}
         {d.prev && (
           <Row k="Previous fix">
-            {span(d.prev.dtMs)} before · {formatDistance(d.prev.distM)} away
+            {formatDuration(d.prev.dtMs)} before · {formatDistance(d.prev.distM)} away
           </Row>
         )}
         {d.next && (
           <Row k="Next fix">
-            {span(d.next.dtMs)} after · {formatDistance(d.next.distM)} away
+            {formatDuration(d.next.dtMs)} after · {formatDistance(d.next.distM)} away
           </Row>
         )}
       </Stack>
@@ -198,10 +175,11 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
           <Row k={d.segment.kind === "stay" ? "Visit" : "Trip"}>
             {d.segment.kind === "stay"
               ? (d.segment.placeName ?? "Unnamed place")
-              : label(d.segment.mode ?? "moving") +
+              : humanize(d.segment.mode ?? "moving") +
                 (d.segment.distanceM ? ` · ${formatDistance(d.segment.distanceM)}` : "")}
             {" · "}
-            {hm(d.segment.startTs, tz)}–{hm(d.segment.endTs, tz)} ({span(d.segment.endTs - d.segment.startTs)})
+            {formatHm(d.segment.startTs, tz)}–{formatHm(d.segment.endTs, tz)} (
+            {formatDuration(d.segment.endTs - d.segment.startTs)})
             <Text span size="xs" c="dimmed">
               {d.segment.source === "pipeline" ? " · found by processing" : " · Google Timeline"}
             </Text>
@@ -221,7 +199,7 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
         )}
         {d.flags.map((f) => (
           <Row key={`${f.stage}:${f.flag}`} k="">
-            {label(f.flag)} ({f.stage})
+            {humanize(f.flag)} ({f.stage})
           </Row>
         ))}
       </Stack>
@@ -237,12 +215,12 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
         {r.net && <Row k="Network">{r.net}</Row>}
         {d.import ? (
           <Row k="Imported">
-            {d.import.label} · {dateTime(d.import.createdAt, tz, false)}
+            {d.import.label} · {formatFullDateTime(d.import.createdAt, tz, false)}
           </Row>
         ) : (
           <Row k="Uploaded">
-            {dateTime(r.receivedAt, tz, false)}
-            {delay !== null && delay > 60_000 ? ` (${span(delay)} later)` : ""}
+            {formatFullDateTime(r.receivedAt, tz, false)}
+            {delay !== null && delay > 60_000 ? ` (${formatDuration(delay)} later)` : ""}
           </Row>
         )}
         {Object.entries(extra).map(([k, v]) => (
@@ -255,7 +233,7 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
   );
 }
 
-/** Shown while hovering a place, visit, trip or map feature: the gist; a click opens OverlayDetails. */
+/** Shown while hovering a place, note, line, area, visit or trip: the gist; a click opens OverlayDetails. */
 export function OverlayHoverCard({
   props,
   tz,
@@ -274,7 +252,7 @@ export function OverlayHoverCard({
   return (
     <Stack gap={2} miw={160}>
       <Text size="sm" fw={700}>
-        {isSegment && kind === "move" ? label(str("name") ?? "Trip") : (str("name") ?? "Feature")}
+        {isSegment && kind === "move" ? humanize(str("name") ?? "Trip") : (str("name") ?? "Feature")}
       </Text>
       {sub && (
         <Text size="xs" c="dimmed">
@@ -283,7 +261,7 @@ export function OverlayHoverCard({
       )}
       {isSegment && (
         <Text size="xs">
-          {hm(start, tz)}–{hm(end, tz)} · {span(end - start)}
+          {formatHm(start, tz)}–{formatHm(end, tz)} · {formatDuration(end - start)}
         </Text>
       )}
       <Text size="xs" c="dimmed" mt={2}>
@@ -299,7 +277,7 @@ export function LiveHoverCard({ track, ts, tz }: { track: Track | undefined; ts:
     <Stack gap={2} miw={160}>
       <Heading track={track} ts={ts} tz={tz} />
       <Text size="xs" c="dimmed">
-        Live · {span(Date.now() - ts)} ago
+        Live · {formatDuration(Date.now() - ts)} ago
       </Text>
     </Stack>
   );
@@ -322,7 +300,7 @@ export function OverlayDetails({
   const kind = str("kind");
   const dist = num("distanceM");
   const isSegment = start !== null && end !== null && (kind === "stay" || kind === "move");
-  const custom = kind === "place" || kind === "note" || kind === "feature";
+  const ofCollection = kind === "place" || kind === "note" || kind === "feature";
   const hidden = new Set([
     "name",
     "kind",
@@ -340,7 +318,7 @@ export function OverlayDetails({
     "styleOpacity",
     "styleWidth",
     // A collection's places, notes, lines and areas show these in their own section (ItemActions).
-    ...(custom ? ["id", "collectionIds", "collectionId", "source", "ts", "createdAt", "title"] : []),
+    ...(ofCollection ? ["id", "collectionIds", "collectionId", "source", "ts", "createdAt", "title"] : []),
   ]);
   const others = Object.entries(props).filter(
     ([k, v]) => !hidden.has(k) && v !== null && v !== "" && (typeof v === "string" || typeof v === "number"),
@@ -348,7 +326,7 @@ export function OverlayDetails({
   return (
     <Stack gap={4} maw={300}>
       <Text size="sm" fw={700}>
-        {isSegment && kind === "move" ? label(str("name") ?? "Trip") : (str("name") ?? "Feature")}
+        {isSegment && kind === "move" ? humanize(str("name") ?? "Trip") : (str("name") ?? "Feature")}
       </Text>
       {isSegment && (
         <Text size="xs" c="dimmed">
@@ -357,7 +335,7 @@ export function OverlayDetails({
       )}
       {kind === "note" && num("ts") !== null && (
         <Text size="xs" c="dimmed">
-          Note · {dateTime(num("ts")!, tz, false)}
+          Note · {formatFullDateTime(num("ts")!, tz, false)}
         </Text>
       )}
       {str("folder") && (
@@ -367,13 +345,11 @@ export function OverlayDetails({
       )}
       {isSegment && (
         <Stack gap={1}>
-          <Row k="From">{dateTime(start, tz, false)}</Row>
-          <Row k="To">{dateTime(end, tz, false)}</Row>
-          <Row k="Duration">{span(end - start)}</Row>
+          <Row k="From">{formatFullDateTime(start, tz, false)}</Row>
+          <Row k="To">{formatFullDateTime(end, tz, false)}</Row>
+          <Row k="Duration">{formatDuration(end - start)}</Row>
           {dist !== null && <Row k="Distance">{formatDistance(dist)}</Row>}
-          {dist !== null && end > start && (
-            <Row k="Avg speed">{((dist / ((end - start) / 1000)) * 3.6).toFixed(1)} km/h</Row>
-          )}
+          {dist !== null && end > start && <Row k="Avg speed">{formatKmh((dist / ((end - start) / 1000)) * 3.6)}</Row>}
         </Stack>
       )}
       {!isSegment && dist !== null && <Row k="Distance">{formatDistance(dist)}</Row>}
@@ -385,7 +361,7 @@ export function OverlayDetails({
       {others.length > 0 && (
         <Stack gap={1}>
           {others.map(([k, v]) => (
-            <Row key={k} k={label(k)}>
+            <Row key={k} k={humanize(k)}>
               {String(v)}
             </Row>
           ))}

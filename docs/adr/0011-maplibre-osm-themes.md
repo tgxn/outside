@@ -9,11 +9,11 @@ You've mainly used OpenStreetMap and want OSM tiles plus a few custom themes tha
 
 ## Decision
 
-- **MapLibre** on both platforms (`maplibre-gl` + `react-map-gl`; `@maplibre/maplibre-react-native`). Both use the MapLibre style spec, so one style JSON works everywhere.
+- **MapLibre** on both platforms (`maplibre-gl` + `react-map-gl`; `@maplibre/maplibre-react-native`). Both use the MapLibre style spec, so one style works everywhere.
 - **Base themes:**
   - **OSM Standard:** raster `tile.openstreetmap.org`, used within the OSM tile usage policy.
   - **Light, Dark, Muted:** our own vector styles over OSM-derived OpenMapTiles-schema tiles, served by **OpenFreeMap** by default (free, no key). The URLs are configurable through `/api/v1/map-config`, so self-hosting later is a config change.
-- **`@outside/map-styles`** holds the theme JSON, the `buildStyle()` function, palette tokens and the overlay style helpers, all shared by web and mobile.
+- **`@outside/map-styles`** holds the `buildStyle()` function (one OpenMapTiles layer list plus a palette per theme, built in code), the palette tokens and the shared track paint, used by web and mobile.
 
 ## Alternatives considered
 

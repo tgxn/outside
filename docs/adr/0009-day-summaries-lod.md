@@ -11,7 +11,7 @@ We need to view a month, a year (2019), several separate months (Nov–Jan) or s
 
 - During processing, write **one `track_days` row per track per local day**, holding the processed line at three levels of detail: `line_hi`, `line_mid`, `line_lo` (~5 / 30 / 200 m Douglas–Peucker). Each is stored as `geometry(MultiLineStringM, 4326)` with **M = epoch ms**. Lines are split into parts at data gaps.
 - Store per-day stats (`point_count`, `distance_m`, `moving_s`, `modes`, `bbox`) on the same row for calendars and histograms.
-- `/lines` picks the LOD from the time span (with `bbox` refinement). It reads geometry as EWKB, which keeps M (GeoJSON output would drop it), decodes it in `lib/ewkb.ts` to `[lon, lat, t]` arrays, and caches the response in Redis keyed by version IDs.
+- `/lines` picks the LOD from the time span (with `bbox` refinement). It reads geometry as EWKB, which keeps M (GeoJSON output would drop it), decodes it in `lib/ewkb.ts` to `[lon, lat, t]` arrays. (Caching the response in Redis keyed by version IDs is planned with step 5.)
 - **Playback** interpolates positions client-side from the M values. There's no extra endpoint.
 - **Heatmap and fog** use `cell_months`, monthly H3 aggregates (res 7 and 9), rather than lines.
 
@@ -25,4 +25,4 @@ We need to view a month, a year (2019), several separate months (Nov–Jan) or s
 
 - Processing must keep `track_days` up to date. Incremental runs rebuild only the days they touch.
 - A year of one track at `lo` is roughly 1 MB, and loading is a primary-key range scan.
-- Changing the owner's timezone requires rebuilding `track_days` (queued automatically).
+- Changing the owner's timezone requires rebuilding `track_days`: changing it queues a full re-run of each of their tracks.
