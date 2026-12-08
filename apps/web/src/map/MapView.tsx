@@ -20,7 +20,7 @@ import Map, {
   ScaleControl,
   Source,
 } from "react-map-gl/maplibre";
-import { boundsOf, liveFeatures, lineFeatures, pointFeatures } from "./geo";
+import { boundsOf, liveFeatures, lineFeatures, pointFeatures, type Viewport } from "./geo";
 import { CopyIcon, NoteIcon, PinIcon } from "../icons";
 import { MARKER_PREFIX, NOTE_MARKER, registerMarkerImages } from "./markers";
 import { FLAT_MAP } from "./flat";
@@ -94,6 +94,8 @@ interface Props {
   onAddHere?: (at: { lat: number; lon: number }, what: "place" | "note") => void;
   /** Open a feature's popup (e.g. a place picked from a sidebar) whenever `key` changes. */
   open?: { key: number; lon: number; lat: number; props: Record<string, unknown> } | null;
+  /** What's on screen: once the map loads, then after each pan, zoom, rotation or resize. */
+  onViewChange?: (view: Viewport) => void;
 }
 
 type LinePaint = NonNullable<LineLayerSpecification["paint"]>;
@@ -151,6 +153,7 @@ export function MapView({
   itemActions,
   onAddHere,
   open,
+  onViewChange,
 }: Props) {
   const mapConfig = useMapConfig();
   const mapRef = useRef<MapRef>(null);
@@ -289,6 +292,27 @@ export function MapView({
       : null;
   }
 
+  /** The screen's corners (a resize ends with `moveend` too, so panels opening and closing count). */
+  function reportView(map: {
+    getContainer(): HTMLElement;
+    unproject(p: [number, number]): { lng: number; lat: number };
+  }) {
+    if (!onViewChange) return;
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const corners: [number, number][] = [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ];
+    onViewChange(
+      corners.map((p) => {
+        const { lng, lat } = map.unproject(p);
+        return [lng, lat];
+      }),
+    );
+  }
+
   /** Overlays the visits layer belongs to carry their track's name (`visits-<trackId>`). */
   const overlayTrackName = (layerId: string) => {
     const overlay = overlays.find((o) => layerId.endsWith(o.id));
@@ -358,6 +382,7 @@ export function MapView({
       interactiveLayerIds={interactiveIds}
       onClick={onClick}
       onMouseMove={onMouseMove}
+      onMoveEnd={(e) => reportView(e.target)}
       onMouseLeave={() => {
         setHover(null);
         setHoverFeature(null);
@@ -373,6 +398,7 @@ export function MapView({
         // Marker images are drawn as they're first needed, in each colour asked for.
         registerMarkerImages(e.target);
         setMarkersReady(true);
+        reportView(e.target);
         // Dev-only handle for debugging / headless checks (window.__outsideMap).
         if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__outsideMap = e.target;
       }}
