@@ -55,7 +55,7 @@ export class MemorySink implements ImportSink {
   segments_: { key: string | null; seg: NormalisedSegment }[] = [];
   activities: { key: string; a: NormalisedActivity }[] = [];
   places_: NormalisedPlace[] = [];
-  /** By collection name (the target's `tag`). */
+  /** By collection name (the target's `collection`). */
   features_ = new Map<string, GeoFeature[]>();
   targets_ = new Map<string, CollectionTarget>();
   unresolved_: { label: string; reason: string }[] = [];
@@ -82,8 +82,8 @@ export class MemorySink implements ImportSink {
     this.places_.push(...batch);
   }
   async features(target: CollectionTarget, batch: GeoFeature[]) {
-    this.targets_.set(target.tag, target);
-    this.features_.set(target.tag, [...(this.features_.get(target.tag) ?? []), ...batch]);
+    this.targets_.set(target.collection, target);
+    this.features_.set(target.collection, [...(this.features_.get(target.collection) ?? []), ...batch]);
   }
   unresolved(label: string, reason: string) {
     this.unresolved_.push({ label, reason });

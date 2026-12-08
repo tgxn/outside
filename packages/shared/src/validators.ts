@@ -61,7 +61,7 @@ const lonLat = z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(9
 const geoPoint = z.object({ type: z.literal("Point"), coordinates: lonLat });
 const geoPolygon = z.object({ type: z.literal("Polygon"), coordinates: z.array(z.array(lonLat).min(4)).min(1) });
 const optText = (max: number) => z.string().max(max).nullable().optional();
-const tagIds = z.array(z.uuid()).max(100).optional();
+const collectionIds = z.array(z.uuid()).max(100).optional();
 
 export const syncDataSchemas = {
   place: z.object({
@@ -71,7 +71,7 @@ export const syncDataSchemas = {
     radiusM: z.number().positive().max(100_000).nullable().optional(),
     source: z.string().max(40).optional(),
     externalIds: z.record(z.string(), z.string()).nullable().optional(),
-    tagIds,
+    collectionIds,
   }),
   note: z.object({
     ts: z.number().int(),
@@ -79,22 +79,22 @@ export const syncDataSchemas = {
     title: optText(200),
     body: optText(50_000),
     placeId: z.uuid().nullable().optional(),
-    tagIds,
+    collectionIds,
   }),
-  tag: z.object({
+  collection: z.object({
     name: z.string().min(1).max(100),
     color: optText(16),
     icon: z.enum(MARKER_ICONS).nullable().optional(),
-    groupId: z.uuid().nullable().optional(),
+    folderId: z.uuid().nullable().optional(),
   }),
-  tag_group: z.object({ name: z.string().min(1).max(100), color: optText(16) }),
+  folder: z.object({ name: z.string().min(1).max(100), color: optText(16) }),
 } as const;
 
 export const syncPushShape = z.object({
   changes: z
     .array(
       z.object({
-        entity: z.enum(["place", "note", "tag", "tag_group"]),
+        entity: z.enum(["place", "note", "collection", "folder"]),
         id: z.uuid(),
         op: z.enum(["upsert", "delete"]),
         updatedAt: z.number().int(),

@@ -1,7 +1,6 @@
 import type { ProcessingConfig } from "@outside/shared";
 import { sql } from "drizzle-orm";
 import {
-  bigint,
   check,
   date,
   index,
@@ -10,7 +9,6 @@ import {
   pgTable,
   primaryKey,
   real,
-  smallint,
   text,
   uniqueIndex,
   uuid,
@@ -106,7 +104,7 @@ export const segments = pgTable(
       .notNull()
       .references(() => tracks.id, { onDelete: "cascade" }),
     versionId: uuid("version_id").references(() => trackVersions.id, { onDelete: "cascade" }),
-    source: text("source", { enum: ["pipeline", "google", "manual"] }).notNull(),
+    source: text("source", { enum: ["pipeline", "import"] }).notNull(),
     kind: text("kind", { enum: ["stay", "move"] }).notNull(),
     startTs: tstz("start_ts").notNull(),
     endTs: tstz("end_ts").notNull(),
@@ -124,10 +122,10 @@ export const segments = pgTable(
     index("segments_import_idx")
       .on(t.importId)
       .where(sql`${t.importId} is not null`),
-    // Imported (Google) segments are de-duplicated by when they start, so a re-import is a no-op.
-    uniqueIndex("segments_google_uq")
+    // Imported segments are de-duplicated by when they start, so a re-import is a no-op.
+    uniqueIndex("segments_import_uq")
       .on(t.trackId, t.kind, t.startTs)
-      .where(sql`${t.source} = 'google'`),
+      .where(sql`${t.source} = 'import'`),
   ],
 );
 
@@ -156,29 +154,5 @@ export const trackDays = pgTable(
   (t) => [
     primaryKey({ columns: [t.trackId, t.versionId, t.day] }),
     index("track_days_bbox_gist").using("gist", t.bbox),
-  ],
-);
-
-/** Monthly H3 aggregates for heatmap (res 7) and fog of war (res 9). */
-export const cellMonths = pgTable(
-  "cell_months",
-  {
-    trackId: uuid("track_id")
-      .notNull()
-      .references(() => tracks.id, { onDelete: "cascade" }),
-    versionId: uuid("version_id")
-      .notNull()
-      .references(() => trackVersions.id, { onDelete: "cascade" }),
-    month: date("month", { mode: "string" }).notNull(),
-    res: smallint("res").notNull(),
-    cell: bigint("cell", { mode: "bigint" }).notNull(),
-    center: pointGeom("center").notNull(),
-    hits: integer("hits").notNull(),
-    firstTs: tstz("first_ts").notNull(),
-    lastTs: tstz("last_ts").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.trackId, t.versionId, t.month, t.res, t.cell] }),
-    index("cell_months_center_gist").using("gist", t.center),
   ],
 );

@@ -142,9 +142,9 @@ beforeAll(async () => {
   );
   await q(
     `INSERT INTO segments (id, track_id, source, kind, start_ts, end_ts, geom, place_id, stats) VALUES
-       ('01930000-0000-7000-8000-0000000000b1', $1, 'google', 'stay', to_timestamp($2 / 1000.0), to_timestamp($3 / 1000.0),
+       ('01930000-0000-7000-8000-0000000000b1', $1, 'import', 'stay', to_timestamp($2 / 1000.0), to_timestamp($3 / 1000.0),
         ST_SetSRID(ST_MakePoint(151.2093, -33.8688), 4326), '01930000-0000-7000-8000-0000000000a1', '{"visitConfidence":90}'),
-       ('01930000-0000-7000-8000-0000000000b2', $1, 'google', 'move', to_timestamp($3 / 1000.0), to_timestamp($4 / 1000.0),
+       ('01930000-0000-7000-8000-0000000000b2', $1, 'import', 'move', to_timestamp($3 / 1000.0), to_timestamp($4 / 1000.0),
         ST_GeomFromText('LINESTRING(151.2093 -33.8688, 151.2123 -33.8658)', 4326), NULL, NULL)`,
     [trackId, T0, T0 + 300_000, T0 + 660_000],
   );
@@ -196,7 +196,7 @@ describe("track export", () => {
     ]);
     expect(exported.segments).toEqual([
       {
-        source: "google",
+        source: "import",
         kind: "stay",
         startTs: T0,
         endTs: T0 + 300_000,

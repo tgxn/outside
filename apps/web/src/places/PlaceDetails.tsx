@@ -79,7 +79,7 @@ export function PlaceDetails({
 }) {
   const tz = useUser().timezone;
   const [open, setOpen] = useState(defaultOpen);
-  const detail = useQuery({ queryKey: ["place-detail", id], queryFn: () => api.managePlaces.get(id), enabled: open });
+  const detail = useQuery({ queryKey: ["place-detail", id], queryFn: () => api.places.get(id), enabled: open });
   const rows = detail.data
     ? [
         ...flatten(detail.data.details),

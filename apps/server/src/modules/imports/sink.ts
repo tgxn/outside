@@ -79,12 +79,12 @@ export function emptyStats(): ImportStats {
   };
 }
 
-/** State shared by every section of one run: stats and the owner's places/tags (for de-duplication). */
+/** State shared by every section of one run: stats and the owner's places, folders and collections (for de-duplication). */
 export class RunState {
   readonly stats = emptyStats();
   private placeKeys: Map<string, string> | null = null;
-  private tagGroups = new Map<string, string>();
-  private tags = new Map<string, string>();
+  private folders = new Map<string, string>();
+  private collections = new Map<string, string>();
   /** Group id → its track, shared by every section of the run (docs/adr/0015). */
   private groupTracks = new Map<string, Promise<string>>();
 
@@ -199,38 +199,38 @@ export class RunState {
     return this.placeKeys;
   }
 
-  /** Find or create a folder / collection (tag group / tag) by name, owner-wide; created rows carry the import_id. */
-  async tagId(group: string, tag: string): Promise<string> {
-    const tKey = `${group}\u0000${tag}`;
-    const cached = this.tags.get(tKey);
+  /** Find or create a folder and a collection in it by name, owner-wide; created rows carry the import_id. */
+  async collectionId(folder: string, name: string): Promise<string> {
+    const key = `${folder}\u0000${name}`;
+    const cached = this.collections.get(key);
     if (cached) return cached;
-    let groupId = this.tagGroups.get(group);
-    if (!groupId) {
+    let folderId = this.folders.get(folder);
+    if (!folderId) {
       const found = await this.ctx.pool.query<{ id: string }>(
-        "SELECT id FROM tag_groups WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL LIMIT 1",
-        [this.owner.id, group],
+        "SELECT id FROM folders WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL LIMIT 1",
+        [this.owner.id, folder],
       );
-      groupId = found.rows[0]?.id ?? newId();
+      folderId = found.rows[0]?.id ?? newId();
       if (!found.rows[0]) {
         await this.ctx.pool.query(
-          "INSERT INTO tag_groups (id, owner_id, updated_at, name, import_id) VALUES ($1, $2, now(), $3, $4)",
-          [groupId, this.owner.id, group, this.importId],
+          "INSERT INTO folders (id, owner_id, updated_at, name, import_id) VALUES ($1, $2, now(), $3, $4)",
+          [folderId, this.owner.id, folder, this.importId],
         );
       }
-      this.tagGroups.set(group, groupId);
+      this.folders.set(folder, folderId);
     }
     const found = await this.ctx.pool.query<{ id: string }>(
-      "SELECT id FROM tags WHERE owner_id = $1 AND group_id = $2 AND name = $3 AND deleted_at IS NULL LIMIT 1",
-      [this.owner.id, groupId, tag],
+      "SELECT id FROM collections WHERE owner_id = $1 AND folder_id = $2 AND name = $3 AND deleted_at IS NULL LIMIT 1",
+      [this.owner.id, folderId, name],
     );
     const id = found.rows[0]?.id ?? newId();
     if (!found.rows[0]) {
       await this.ctx.pool.query(
-        "INSERT INTO tags (id, owner_id, updated_at, name, group_id, import_id, icon) VALUES ($1, $2, now(), $3, $4, $5, $6)",
-        [id, this.owner.id, tag, groupId, this.importId, STARRED_RE.test(tag) ? "star" : null],
+        "INSERT INTO collections (id, owner_id, updated_at, name, folder_id, import_id, icon) VALUES ($1, $2, now(), $3, $4, $5, $6)",
+        [id, this.owner.id, name, folderId, this.importId, STARRED_RE.test(name) ? "star" : null],
       );
     }
-    this.tags.set(tKey, id);
+    this.collections.set(key, id);
     return id;
   }
 
@@ -238,32 +238,32 @@ export class RunState {
   async place(p: NormalisedPlace): Promise<string> {
     const ids = await this.placeIds();
     const key = RunState.placeKey({ ...p, googlePlaceId: p.externalIds?.googlePlaceId });
-    const tagIds: string[] = [];
-    for (const t of p.tags ?? []) tagIds.push(await this.tagId(t.group, t.tag));
+    const collectionIds: string[] = [];
+    for (const c of p.collections ?? []) collectionIds.push(await this.collectionId(c.folder, c.collection));
     const existing = ids.get(key);
     if (existing) {
-      // Same place again (re-import, or saved in several lists): add any new tags, and keep what this
+      // Same place again (re-import, or saved in several lists): add any new collections, and keep what this
       // source says about it too (its fields win where both have one; the earliest source time stays).
       // A style from the source only fills what the place's own style doesn't set (yours wins), so
       // re-importing a My Maps file brings its icons to pins imported before icons were kept.
       await this.ctx.pool.query(
-        `UPDATE places SET tag_ids = ARRAY(SELECT DISTINCT unnest(tag_ids || $2::uuid[])),
+        `UPDATE places SET collection_ids = ARRAY(SELECT DISTINCT unnest(collection_ids || $2::uuid[])),
                            details = CASE WHEN $3::jsonb IS NULL THEN details ELSE COALESCE(details, '{}') || $3::jsonb END,
                            source_ts = LEAST(source_ts, ${TS("$4")}),
                            style = CASE WHEN $5::jsonb IS NULL THEN style ELSE $5::jsonb || COALESCE(style, '{}') END,
                            updated_at = now(), seq = nextval('sync_seq')
-          WHERE id = $1 AND (NOT (tag_ids @> $2::uuid[])
+          WHERE id = $1 AND (NOT (collection_ids @> $2::uuid[])
                  OR ($3::jsonb IS NOT NULL AND NOT COALESCE(details, '{}') @> $3::jsonb)
                  OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")}))
                  OR ($5::jsonb IS NOT NULL AND NOT COALESCE(style, '{}') ?& ARRAY(SELECT jsonb_object_keys($5::jsonb))))`,
-        [existing, tagIds, json(p.details), p.ts ?? null, json(p.style)],
+        [existing, collectionIds, json(p.details), p.ts ?? null, json(p.style)],
       );
       this.add("places", 0, 1);
       return existing;
     }
     const id = newId();
     await this.ctx.pool.query(
-      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, tag_ids, import_id,
+      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, collection_ids, import_id,
                            details, source_ts, style)
        VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), $7, $8, $9::jsonb, $10::uuid[], $11,
                $12::jsonb, ${TS("$13")}, $14::jsonb)`,
@@ -277,7 +277,7 @@ export class RunState {
         p.radiusM ?? 75,
         p.source,
         json(p.externalIds),
-        tagIds,
+        collectionIds,
         this.importId,
         json(p.details),
         p.ts ?? null,
@@ -509,10 +509,10 @@ export class ServerSink implements ImportSink {
       const res = await this.run.ctx.pool.query(
         `INSERT INTO segments (id, track_id, source, kind, start_ts, end_ts, geom, mode, mode_confidence, distance_m,
                                place_id, import_id, stats)
-         VALUES ($1, $2, 'google', $3, ${TS("$4")}, ${TS("$5")},
+         VALUES ($1, $2, 'import', $3, ${TS("$4")}, ${TS("$5")},
                  CASE WHEN $6::text IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($6), 4326) END,
                  $7, $8, $9, $10, $11, $12::jsonb)
-         ON CONFLICT (track_id, kind, start_ts) WHERE source = 'google' DO NOTHING`,
+         ON CONFLICT (track_id, kind, start_ts) WHERE source = 'import' DO NOTHING`,
         [
           newId(),
           trackId,
@@ -570,7 +570,7 @@ export class ServerSink implements ImportSink {
 
   /** An untimed file's collection: points become its places, lines and areas belong to it. */
   async features(target: CollectionTarget, batch: GeoFeature[]): Promise<void> {
-    const tagId = await this.run.tagId(target.group, target.tag);
+    const collectionId = await this.run.collectionId(target.folder, target.collection);
     for (const f of batch) {
       const props = f.properties ?? {};
       // The importer's style hint (a My Maps colour and icon), else a colour property of the source's.
@@ -586,14 +586,13 @@ export class ServerSink implements ImportSink {
           this.run.reject("invalid_geometry", "point without valid coordinates");
           continue;
         }
-        // Built as the migration from layers built them (0009_custom_maps_data), so re-imports match.
         await this.run.place({
           name: typeof props.name === "string" && props.name ? props.name : "Pin",
           notes: typeof props.description === "string" && props.description ? props.description : null,
           lat,
           lon,
           source: target.placeSource,
-          tags: [{ group: target.group, tag: target.tag }],
+          collections: [{ folder: target.folder, collection: target.collection }],
           details: { ...props },
           style:
             color || f.style?.icon
@@ -607,13 +606,13 @@ export class ServerSink implements ImportSink {
         // the source says about it now (e.g. a field an older import didn't keep) joins its properties.
         const geom = JSON.stringify(f.geometry);
         const found = await this.run.ctx.pool.query<{ id: string }>(
-          `SELECT id FROM layer_features
-            WHERE tag_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
-          [tagId, geom],
+          `SELECT id FROM collection_features
+            WHERE collection_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
+          [collectionId, geom],
         );
         if (found.rows[0]) {
           await this.run.ctx.pool.query(
-            `UPDATE layer_features SET properties = COALESCE(properties, '{}') || $2::jsonb
+            `UPDATE collection_features SET properties = COALESCE(properties, '{}') || $2::jsonb
               WHERE id = $1 AND NOT COALESCE(properties, '{}') @> $2::jsonb`,
             [found.rows[0].id, JSON.stringify(props)],
           );
@@ -621,12 +620,12 @@ export class ServerSink implements ImportSink {
           continue;
         }
         await this.run.ctx.pool.query(
-          `INSERT INTO layer_features (id, owner_id, tag_id, geom, properties, style, import_id)
+          `INSERT INTO collection_features (id, owner_id, collection_id, geom, properties, style, import_id)
            VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), $5::jsonb, $6::jsonb, $7)`,
           [
             newId(),
             this.run.owner.id,
-            tagId,
+            collectionId,
             geom,
             JSON.stringify(props),
             color ? JSON.stringify({ color }) : null,

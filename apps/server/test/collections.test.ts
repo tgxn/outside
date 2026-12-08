@@ -73,9 +73,11 @@ afterAll(async () => {
   await rm(dataDir, { recursive: true, force: true });
 });
 
-const collections = async (agent = alice) => ((await agent.get(`${API}/tags`)).body as CollectionsResponse).collections;
+const collections = async (agent = alice) =>
+  ((await agent.get(`${API}/collections`)).body as CollectionsResponse).collections;
 const collection = async (name: string) => (await collections()).find((m) => m.name === name);
-const geojson = async (id: string) => (await alice.get(`${API}/tags/${id}/geojson`)).body as GeoFeatureCollection;
+const geojson = async (id: string) =>
+  (await alice.get(`${API}/collections/${id}/geojson`)).body as GeoFeatureCollection;
 
 async function undo(id: string): Promise<void> {
   await alice.del(`${API}/imports/${id}/data`);
@@ -90,12 +92,12 @@ describe("My places", () => {
   it("everyone has one, and new places and notes that name no collection go there", async () => {
     const mine = (await collections()).filter((m) => m.system === "my-places");
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatchObject({ name: "My places", groupId: null, placeCount: 0, noteCount: 0 });
+    expect(mine[0]).toMatchObject({ name: "My places", folderId: null, placeCount: 0, noteCount: 0 });
     expect((await collections(bob)).map((m) => [m.name, m.system])).toEqual([["My places", "my-places"]]);
 
     const note = (await alice.post(`${API}/notes`, { title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 }))
       .body as NoteRow;
-    expect(note).toMatchObject({ title: "Coffee", tagIds: [mine[0]!.id] });
+    expect(note).toMatchObject({ title: "Coffee", collectionIds: [mine[0]!.id] });
     expect((await alice.post(`${API}/notes`, { lat: 0, lon: 0 })).status).toBe(400);
     expect((await collection("My places"))!.noteCount).toBe(1);
   });
@@ -103,7 +105,7 @@ describe("My places", () => {
 
 describe("notes", () => {
   it("lists, edits, styles, moves between collections and deletes notes; only their owner sees them", async () => {
-    const trip = (await alice.post(`${API}/tags`, { name: "Trip notes" })).body as Collection;
+    const trip = (await alice.post(`${API}/collections`, { name: "Trip notes" })).body as Collection;
     const [note] = ((await alice.get(`${API}/notes/list`)).body as { items: NoteRow[] }).items;
     expect(note).toMatchObject({ title: "Coffee", body: "Flat white", lat: -31.95, lon: 115.86 });
     const ts = Date.parse("2026-11-01T01:00:00Z");
@@ -111,8 +113,8 @@ describe("notes", () => {
       await alice.patch(`${API}/notes/${note!.id}`, { title: "Coffee stop", ts, style: { color: "#ff00ff" } })
     ).body as NoteRow;
     expect(edited).toMatchObject({ title: "Coffee stop", ts, style: { color: "#ff00ff" } });
-    await alice.post(`${API}/notes/tags`, { noteIds: [note!.id], add: [trip.id] });
-    expect(((await alice.get(`${API}/notes/list?tag=${trip.id}`)).body as { total: number }).total).toBe(1);
+    await alice.post(`${API}/notes/collections`, { noteIds: [note!.id], add: [trip.id] });
+    expect(((await alice.get(`${API}/notes/list?collection=${trip.id}`)).body as { total: number }).total).toBe(1);
     expect(((await alice.get(`${API}/notes/list?q=STOP`)).body as { total: number }).total).toBe(1);
     const fc = await geojson(trip.id);
     expect(fc.features.map((f) => f.properties)).toEqual([
@@ -122,7 +124,7 @@ describe("notes", () => {
     expect((await bob.patch(`${API}/notes/${note!.id}`, { title: "Mine" })).status).toBe(404);
     expect((await alice.del(`${API}/notes/${note!.id}`)).status).toBe(204);
     expect((await collection("Trip notes"))!.noteCount).toBe(0);
-    await alice.del(`${API}/tags/${trip.id}`);
+    await alice.del(`${API}/collections/${trip.id}`);
   });
 });
 
@@ -135,7 +137,7 @@ describe("imports make collections", () => {
     expect(first.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
     trip = (await collection("Test Trip"))!;
     expect(trip).toMatchObject({
-      groupName: "My Maps",
+      folderName: "My Maps",
       importId: first.id,
       placeCount: 1,
       lineCount: 1,
@@ -168,7 +170,7 @@ describe("imports make collections", () => {
   });
 
   it("lists, moves, styles and deletes lines and areas", async () => {
-    const list = (await alice.get(`${API}/features/list?tag=${trip.id}`)).body as FeatureListResponse;
+    const list = (await alice.get(`${API}/features/list?collection=${trip.id}`)).body as FeatureListResponse;
     expect(list.items.map((f) => [f.kind, f.name, f.geometryType])).toEqual([
       ["line", "Path", "LineString"],
       ["area", "Park", "Polygon"],
@@ -182,22 +184,24 @@ describe("imports make collections", () => {
     const bulk = await alice.post(`${API}/styles`, { features: [line.id], style: { opacity: 0.5, icon: "star" } });
     expect(bulk.body).toEqual({ updated: 1 });
     // Lines have no marker.
-    const relisted = (await alice.get(`${API}/features/list?tag=${trip.id}`)).body as FeatureListResponse;
+    const relisted = (await alice.get(`${API}/features/list?collection=${trip.id}`)).body as FeatureListResponse;
     expect(relisted.items[0]!.style).toEqual({ opacity: 0.5 });
-    const other = (await alice.post(`${API}/tags`, { name: "Walks" })).body as Collection;
-    await alice.patch(`${API}/features/${line.id}`, { tagId: other.id });
+    const other = (await alice.post(`${API}/collections`, { name: "Walks" })).body as Collection;
+    await alice.patch(`${API}/features/${line.id}`, { collectionId: other.id });
     expect(await collection("Walks")).toMatchObject({ lineCount: 1 });
-    expect((await bob.patch(`${API}/features/${line.id}`, { tagId: other.id })).status).toBe(404);
-    expect((await bob.get(`${API}/features/list?tag=${trip.id}`)).status).toBe(404);
+    expect((await bob.patch(`${API}/features/${line.id}`, { collectionId: other.id })).status).toBe(404);
+    expect((await bob.get(`${API}/features/list?collection=${trip.id}`)).status).toBe(404);
     // Deleting a collection deletes its lines and areas.
-    await alice.del(`${API}/tags/${other.id}`);
-    expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE id = $1", [line.id])).rowCount).toBe(0);
+    await alice.del(`${API}/collections/${other.id}`);
+    expect((await env.ctx.pool.query("SELECT 1 FROM collection_features WHERE id = $1", [line.id])).rowCount).toBe(0);
   });
 
   it("undoing the import removes its collection with its places, lines and areas", async () => {
     await undo(first.id);
     expect(await collection("Test Trip")).toBeUndefined();
-    expect((await env.ctx.pool.query("SELECT 1 FROM layer_features WHERE tag_id = $1", [trip.id])).rowCount).toBe(0);
+    expect(
+      (await env.ctx.pool.query("SELECT 1 FROM collection_features WHERE collection_id = $1", [trip.id])).rowCount,
+    ).toBe(0);
     const left = (await alice.get(`${API}/places/list?source=kml`)).body as PlaceListResponse;
     expect(left.items).toEqual([]);
   });
@@ -206,8 +210,9 @@ describe("imports make collections", () => {
     const imp = await runImport(["kml/Test Trip.kmz"], [{ importerId: "kml", mapping: {}, options: {} }]);
     expect(imp.stats).toMatchObject({ inserted: { places: 1, features: 2 } });
     const from = (await collection("Test Trip"))!;
-    const into = (await alice.post(`${API}/tags`, { name: "Holidays", description: "Every trip" })).body as Collection;
-    const merged = (await alice.post(`${API}/tags/${from.id}/merge`, { into: into.id })).body as Collection;
+    const into = (await alice.post(`${API}/collections`, { name: "Holidays", description: "Every trip" }))
+      .body as Collection;
+    const merged = (await alice.post(`${API}/collections/${from.id}/merge`, { into: into.id })).body as Collection;
     expect(merged).toMatchObject({ name: "Holidays", placeCount: 1, lineCount: 1, areaCount: 1 });
     expect(await collection("Test Trip")).toBeUndefined();
   });
@@ -271,7 +276,7 @@ describe("tracks and content", () => {
     const c = (await alice.get(`${API}/tracks/${phone.track.id}/contents`)).body as TrackContents;
     expect(c.points).toMatchObject({ raw: 3, processed: 3 });
     expect(c.livePoints).toBe(3);
-    expect(c.segments.filter((s) => s.source === "google").map((s) => [s.kind, s.count])).toEqual([
+    expect(c.segments.filter((s) => s.source === "import").map((s) => [s.kind, s.count])).toEqual([
       ["move", 1],
       ["stay", 1],
     ]);
@@ -323,7 +328,7 @@ describe("tracks and content", () => {
       [{ importerId: "google-maps-places", mapping: {}, options: {} }],
     );
     const saved = (await collection("Saved places"))!;
-    expect(saved).toMatchObject({ groupName: "Google Maps", icon: "star" });
+    expect(saved).toMatchObject({ folderName: "Google Maps", icon: "star" });
     const fc = await geojson(saved.id);
     const old = fc.features.find((f) => f.properties.name === "Old Format Place")!;
     expect(old.properties.ts).toBe(Date.parse("2019-01-01T00:00:00Z"));

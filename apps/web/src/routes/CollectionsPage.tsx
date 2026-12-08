@@ -74,7 +74,7 @@ export function CollectionsPage() {
   const all = maps.data?.collections ?? [];
   const tag = filter.kind === "tag" ? all.find((t) => t.id === filter.id) : undefined;
   const folder = filter.kind === "group" ? maps.data?.folders.find((g) => g.id === filter.id) : undefined;
-  const inFolder = (groupId: string) => all.filter((t) => t.groupId === groupId);
+  const inFolder = (folderId: string) => all.filter((t) => t.folderId === folderId);
   const title = tag?.name ?? folder?.name ?? (filter.kind === "none" ? "In no collection" : "All places & notes");
   const mapLink = tag
     ? `/map?collections=${tag.id}`
@@ -106,7 +106,7 @@ export function CollectionsPage() {
             <Title order={2}>{title}</Title>
             {tag && (
               <Text size="sm" c="dimmed">
-                {tag.groupName ? `${tag.groupName} · ` : ""}
+                {tag.folderName ? `${tag.folderName} · ` : ""}
                 {contentsOf(tag)}
               </Text>
             )}
@@ -321,25 +321,25 @@ function PlacesTab({
   const [open, setOpen] = useState<string | null>(null);
   const query: PlaceListQuery = {
     q: q || undefined,
-    tag: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
-    tagGroup: filter.kind === "group" ? filter.id : undefined,
+    collection: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
+    folder: filter.kind === "group" ? filter.id : undefined,
     source: source === "all" ? undefined : source,
     offset: (page - 1) * PAGE,
     limit: PAGE,
   };
   const places = useQuery({
     queryKey: ["place-list", query],
-    queryFn: () => api.managePlaces.list(query),
+    queryFn: () => api.places.list(query),
     placeholderData: keepPreviousData,
   });
   const rows = places.data?.items ?? [];
   const sel = useSelection(rows);
   const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
-  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
+  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.collectionIds));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
-      api.managePlaces.setTags({ placeIds: [...sel.selected], keepInOne: true, ...b }),
+      api.places.setCollections({ placeIds: [...sel.selected], keepInOne: true, ...b }),
     onSuccess: async (r) => {
       await invalidate();
       notifications.show({ message: changedMessage(r, "place") });
@@ -348,7 +348,7 @@ function PlacesTab({
   });
   const remove = useMutation({
     mutationFn: async (ids: string[]) => {
-      for (const id of ids) await api.managePlaces.remove(id);
+      for (const id of ids) await api.places.remove(id);
     },
     onSuccess: async () => {
       sel.setSelected(new Set());
@@ -484,7 +484,7 @@ function PlacesTab({
                 </Table.Td>
                 <Table.Td>
                   <Group gap={4}>
-                    {p.tagIds.map((id) => {
+                    {p.collectionIds.map((id) => {
                       const t = tagById.get(id);
                       return t ? <CollectionChip key={id} tag={t} /> : null;
                     })}
@@ -559,8 +559,8 @@ function NotesTab({
   const [open, setOpen] = useState<string | null>(null);
   const query: NoteListQuery = {
     q: q || undefined,
-    tag: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
-    tagGroup: filter.kind === "group" ? filter.id : undefined,
+    collection: filter.kind === "tag" ? filter.id : filter.kind === "none" ? "none" : undefined,
+    folder: filter.kind === "group" ? filter.id : undefined,
     offset: (page - 1) * PAGE,
     limit: PAGE,
   };
@@ -572,11 +572,11 @@ function NotesTab({
   const rows = notes.data?.items ?? [];
   const sel = useSelection(rows);
   const tagById = useMemo(() => new Map((maps.data?.collections ?? []).map((t) => [t.id, t])), [maps.data]);
-  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.tagIds));
+  const selectedTags = new Set(rows.filter((r) => sel.selected.has(r.id)).flatMap((r) => r.collectionIds));
 
   const setTags = useMutation({
     mutationFn: (b: { add?: string[]; remove?: string[] }) =>
-      api.notes.setTags({ noteIds: [...sel.selected], keepInOne: true, ...b }),
+      api.notes.setCollections({ noteIds: [...sel.selected], keepInOne: true, ...b }),
     onSuccess: async (r) => {
       await invalidate();
       notifications.show({ message: changedMessage(r, "note") });
@@ -695,7 +695,7 @@ function NotesTab({
                 </Table.Td>
                 <Table.Td>
                   <Group gap={4}>
-                    {n.tagIds.map((id) => {
+                    {n.collectionIds.map((id) => {
                       const t = tagById.get(id);
                       return t ? <CollectionChip key={id} tag={t} /> : null;
                     })}
@@ -777,7 +777,7 @@ function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget)
   const invalidate = useInvalidatePlaces();
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<string | null>(null);
-  const query = { tag: map.id, offset: (page - 1) * PAGE, limit: PAGE };
+  const query = { collection: map.id, offset: (page - 1) * PAGE, limit: PAGE };
   const features = useQuery({
     queryKey: ["feature-list", query],
     queryFn: () => api.features.list(query),
@@ -788,7 +788,7 @@ function LinesTab({ map, onStyle }: { map: Collection; onStyle: (t: StyleTarget)
   const others = (maps.data?.collections ?? []).filter((t) => t.id !== map.id);
   const move = useMutation({
     mutationFn: async ({ ids, to }: { ids: string[]; to: string }) => {
-      for (const id of ids) await api.features.update(id, { tagId: to });
+      for (const id of ids) await api.features.update(id, { collectionId: to });
     },
     onSuccess: async () => {
       sel.setSelected(new Set());
@@ -950,11 +950,11 @@ function FoldersPanel({
 }) {
   const maps = useCollections();
   const navigate = useNavigate();
-  const [newMap, setNewMap] = useState<{ groupId?: string | null } | null>(null);
+  const [newMap, setNewMap] = useState<{ folderId?: string | null } | null>(null);
   const [folderModal, setFolderModal] = useState<{ group?: Folder } | null>(null);
   const tags = maps.data?.collections ?? [];
   const folders = maps.data?.folders ?? [];
-  const loose = tags.filter((t) => !t.groupId);
+  const loose = tags.filter((t) => !t.folderId);
   const active = (f: Filter) => f.kind === filter.kind && ("id" in f ? "id" in filter && f.id === filter.id : true);
 
   const row = (f: Filter, name: ReactNode, count: number | null, menu?: ReactNode, indent = false) => (
@@ -1042,7 +1042,7 @@ function FoldersPanel({
             {row(
               { kind: "group", id: g.id },
               <b>{g.name}</b>,
-              g.mapCount,
+              g.collectionCount,
               <Menu position="bottom-end">
                 <Menu.Target>
                   <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`${g.name} actions`}>
@@ -1051,18 +1051,18 @@ function FoldersPanel({
                 </Menu.Target>
                 <Menu.Dropdown>
                   <Menu.Item
-                    disabled={!tags.some((t) => t.groupId === g.id)}
+                    disabled={!tags.some((t) => t.folderId === g.id)}
                     onClick={() =>
                       navigate(
                         `/map?collections=${tags
-                          .filter((t) => t.groupId === g.id)
+                          .filter((t) => t.folderId === g.id)
                           .map((t) => t.id)
                           .join(",")}`,
                       )
                     }>
                     Show all on map
                   </Menu.Item>
-                  <Menu.Item onClick={() => setNewMap({ groupId: g.id })}>New collection in {g.name}…</Menu.Item>
+                  <Menu.Item onClick={() => setNewMap({ folderId: g.id })}>New collection in {g.name}…</Menu.Item>
                   <Menu.Item onClick={() => setFolderModal({ group: g })}>Rename…</Menu.Item>
                   <Menu.Divider />
                   <Menu.Item color="red" onClick={() => onDelete({ group: g })}>
@@ -1072,7 +1072,7 @@ function FoldersPanel({
               </Menu>,
             )}
             {tags
-              .filter((t) => t.groupId === g.id)
+              .filter((t) => t.folderId === g.id)
               .map((t) => row({ kind: "tag", id: t.id }, <MapName tag={t} />, itemCount(t), tagMenu(t), true))}
           </Stack>
         ))}
@@ -1080,7 +1080,7 @@ function FoldersPanel({
 
       {newMap && (
         <CollectionModal
-          defaultGroupId={newMap.groupId}
+          defaultFolderId={newMap.folderId}
           onClose={(created) => {
             setNewMap(null);
             if (created) onFilter({ kind: "tag", id: created.id });
@@ -1105,7 +1105,7 @@ function FolderModal({ group, onClose }: { group?: Folder; onClose: () => void }
   const [name, setName] = useState(group?.name ?? "");
   const save = useMutation({
     mutationFn: () =>
-      group ? api.tagGroups.update(group.id, { name: name.trim() }) : api.tagGroups.create({ name: name.trim() }),
+      group ? api.folders.update(group.id, { name: name.trim() }) : api.folders.create({ name: name.trim() }),
     onSuccess: async () => {
       await invalidate();
       onClose();
@@ -1143,7 +1143,7 @@ function MergeModal({
   const invalidate = useInvalidatePlaces();
   const [into, setInto] = useState<string | null>(null);
   const merge = useMutation({
-    mutationFn: () => api.tags.merge(tag.id, into!),
+    mutationFn: () => api.collections.merge(tag.id, into!),
     onSuccess: async (t) => {
       await invalidate();
       notifications.show({ message: `Merged “${tag.name}” into “${t.name}”` });
@@ -1191,7 +1191,7 @@ function DeleteModal({
 }) {
   const invalidate = useInvalidatePlaces();
   const remove = useMutation({
-    mutationFn: () => (tag ? api.tags.remove(tag.id) : api.tagGroups.remove(group!.id)),
+    mutationFn: () => (tag ? api.collections.remove(tag.id) : api.folders.remove(group!.id)),
     onSuccess: async () => {
       await invalidate();
       onDeleted(tag?.id ?? group!.id);

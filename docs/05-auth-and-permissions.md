@@ -115,6 +115,7 @@ Phones connect over the internal network or VPN to an HTTPS endpoint whose certi
 ## Threat notes
 
 - **Device tokens are the most valuable secret.** They're stored encrypted on the phone, only their hashes are stored server-side, they're never logged, and they can be revoked from the web.
-- **Login brute force:** argon2 is slow by design. Failed logins are counted per username in Redis (`authfail:{username}`, 15-minute window) with an increasing delay after 5 failures. There's no other rate limiting: it's an internal service.
+- **Login brute force:** argon2 is slow by design. Failed logins are counted per username in Redis (`authfail:{username}`, 15-minute window) with an increasing delay after 5 failures.
+- **Routes that need no sign-in** (`POST /auth/login`, `/auth/device-login`, `/auth/setup`, `/devices/pair`) share a per-client limit, `AUTH_RATE_LIMIT` attempts a minute (default 10), then answer 429 `rate_limited`. Behind a proxy, `TRUST_PROXY` should list it: Express then takes the client's address from `X-Forwarded-For` only past those proxies, so a client can't forge it. With `TRUST_PROXY=true` (every hop trusted) the limit counts the rightmost entry, the address our own proxy saw. Everything else needs a session or device token first, and isn't rate limited.
 - **Integration secrets** (HA long-lived token, MQTT password) are encrypted at rest with `APP_SECRET`.
 - **Location data is sensitive.** No public endpoints except `/health`. All other endpoints require a session or a device token.

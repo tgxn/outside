@@ -27,6 +27,23 @@ export function setSyncApi(api: ApiClient | null): void {
   apiRef = api;
 }
 
+/**
+ * Called on pairing. A different device than last time (another server, a server that was reset, or a new
+ * device) starts the synced copy afresh, so the next sync pulls everything from it instead of resuming an old
+ * cursor. Unsent local edits stay and are pushed. Re-pairing the same device (after a revoke) keeps it all.
+ */
+export function startSyncFor(deviceId: string): void {
+  if (getMeta("sync_device") === deviceId) return;
+  db.withTransactionSync(() => {
+    db.runSync("DELETE FROM notes WHERE id NOT IN (SELECT entity_id FROM outbox)");
+    db.runSync("DELETE FROM places WHERE id NOT IN (SELECT entity_id FROM outbox)");
+    db.runSync("DELETE FROM synced_misc");
+    db.runSync("DELETE FROM meta WHERE key IN ('sync_cursor', 'last_sync_at')");
+    setMeta("sync_device", deviceId);
+  });
+  notifyDataChanged();
+}
+
 /** Debounced sync after a local edit. */
 export function scheduleSync(delayMs = 2000): void {
   clearTimeout(timer);
@@ -54,7 +71,7 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as NoteData;
     db.runSync(
-      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, tag_ids, updated_at, deleted_at, sync_state, sync_error)
+      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, collection_ids, updated_at, deleted_at, sync_state, sync_error)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
@@ -64,7 +81,7 @@ function applyServerRow(r: SyncRow): void {
         d.title ?? null,
         d.body ?? null,
         d.placeId ?? null,
-        JSON.stringify(d.tagIds ?? []),
+        JSON.stringify(d.collectionIds ?? []),
         r.updatedAt,
       ],
     );
@@ -79,7 +96,7 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as PlaceData;
     db.runSync(
-      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, tag_ids, updated_at, deleted_at, sync_state, sync_error)
+      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, collection_ids, updated_at, deleted_at, sync_state, sync_error)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
@@ -88,12 +105,12 @@ function applyServerRow(r: SyncRow): void {
         JSON.stringify(d.geom),
         d.radiusM ?? null,
         d.source ?? null,
-        JSON.stringify(d.tagIds ?? []),
+        JSON.stringify(d.collectionIds ?? []),
         r.updatedAt,
       ],
     );
   } else {
-    // Tags and tag groups: kept for when the app grows UI for them.
+    // Collections and folders: kept for when the app grows UI for them.
     db.runSync("INSERT OR REPLACE INTO synced_misc (entity, id, data, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?)", [
       r.entity,
       r.id,

@@ -70,7 +70,7 @@ function MapStyleModal({ map, drawn, onClose }: { map: Collection; drawn?: strin
         ...(opacity !== DEFAULT_STYLE.opacity ? { opacity } : {}),
         ...(width !== DEFAULT_STYLE.width ? { width } : {}),
       };
-      return api.tags.update(map.id, {
+      return api.collections.update(map.id, {
         color: color || null,
         icon: icon === "dot" ? null : icon,
         style: Object.keys(style).length ? style : null,

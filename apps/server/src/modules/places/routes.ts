@@ -1,5 +1,5 @@
 // Places in collections, for the web (docs/adr/0018-tracks-and-collections.md). A place is a collection's
-// point; it can be in several collections (tag_ids). Phones edit the same rows through /sync, so every
+// point; it can be in several collections (collection_ids). Phones edit the same rows through /sync, so every
 // write here sets updated_at = now() and a new seq: phones pull it, and the last write wins
 // (docs/adr/0012-offline-sync-lww.md). Collections themselves: ./collections.ts.
 import type { ItemStyle, PlaceDetail, PlaceListResponse, PlaceRow } from "@outside/shared";
@@ -10,13 +10,13 @@ import { bodyOf, idParam, optNullableStr, optStr, queryInt, queryStr, str } from
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
 import {
-  checkTags,
+  checkCollections,
   coord,
   idList,
   like,
-  LIVE_TAG_IDS,
+  LIVE_COLLECTION_IDS,
   MAX_BULK,
-  myPlacesTagId,
+  myPlacesId,
   parseStyle,
   setTags,
   TOUCH,
@@ -28,7 +28,7 @@ const VISITED = "google-visit";
 const PLACE_COLS = `p.id, p.name, p.notes, p.source, p.style, p.source_ts AS ts,
   p.created_at AS "createdAt", p.updated_at AS "updatedAt",
   ST_Y(ST_PointOnSurface(p.geom)) AS lat, ST_X(ST_PointOnSurface(p.geom)) AS lon,
-  ${LIVE_TAG_IDS("p.tag_ids")} AS "tagIds"`;
+  ${LIVE_COLLECTION_IDS("p.collection_ids")} AS "collectionIds"`;
 
 type PlaceDbRow = Omit<PlaceRow, "updatedAt" | "createdAt" | "ts"> & {
   updatedAt: Date;
@@ -64,19 +64,24 @@ export function placesRoutes(ctx: AppContext): Router {
       where.push(sql.replaceAll("?", `$${params.length}`));
     };
     const q = queryStr(req, "q")?.trim();
-    const tag = queryStr(req, "tag");
-    const group = queryStr(req, "tagGroup");
+    const collection = queryStr(req, "collection");
+    const folder = queryStr(req, "folder");
     const source = queryStr(req, "source");
     if (q) add("(p.name ILIKE ? OR p.notes ILIKE ?)", like(q));
-    if (tag === "none")
-      where.push("NOT EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(p.tag_ids) AND t.deleted_at IS NULL)");
-    else if (tag) {
-      if (!isUuid(tag)) throw badRequest("Invalid collection");
-      add("p.tag_ids @> ARRAY[?::uuid]", tag);
+    if (collection === "none")
+      where.push(
+        "NOT EXISTS (SELECT 1 FROM collections t WHERE t.id = ANY(p.collection_ids) AND t.deleted_at IS NULL)",
+      );
+    else if (collection) {
+      if (!isUuid(collection)) throw badRequest("Invalid collection");
+      add("p.collection_ids @> ARRAY[?::uuid]", collection);
     }
-    if (group) {
-      if (!isUuid(group)) throw badRequest("Invalid folder");
-      add("p.tag_ids && ARRAY(SELECT id FROM tags WHERE group_id = ?::uuid AND deleted_at IS NULL)", group);
+    if (folder) {
+      if (!isUuid(folder)) throw badRequest("Invalid folder");
+      add(
+        "p.collection_ids && ARRAY(SELECT id FROM collections WHERE folder_id = ?::uuid AND deleted_at IS NULL)",
+        folder,
+      );
     }
     if (source) add("p.source = ?", source);
     else where.push(`p.source <> '${VISITED}'`);
@@ -120,14 +125,14 @@ export function placesRoutes(ctx: AppContext): Router {
     const notes = optNullableStr(b, "notes", { max: 10_000 }) ?? null;
     const lat = coord(b, "lat");
     const lon = coord(b, "lon");
-    let tagIds = idList(b, "tagIds", 100) ?? [];
-    await checkTags(ctx, user.id, tagIds);
-    if (tagIds.length === 0) tagIds = [await myPlacesTagId(ctx.pool, user.id)];
+    let collectionIds = idList(b, "collectionIds", 100) ?? [];
+    await checkCollections(ctx, user.id, collectionIds);
+    if (collectionIds.length === 0) collectionIds = [await myPlacesId(ctx.pool, user.id)];
     const id = newId();
     await ctx.pool.query(
-      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, tag_ids)
+      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, collection_ids)
        VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), 75, 'manual', $7::uuid[])`,
-      [id, user.id, name, notes, lon, lat, tagIds],
+      [id, user.id, name, notes, lon, lat, collectionIds],
     );
     res.status(201).json(await getPlace(user.id, id));
   });
@@ -172,7 +177,7 @@ export function placesRoutes(ctx: AppContext): Router {
   });
 
   /** Bulk collection membership. Only places that actually change are touched (and re-sent to phones). */
-  r.post("/places/tags", requireUser, async (req, res) => {
+  r.post("/places/collections", requireUser, async (req, res) => {
     const user = userOf(req);
     const b = bodyOf(req);
     const placeIds = idList(b, "placeIds", MAX_BULK);
@@ -216,7 +221,7 @@ export function placesRoutes(ctx: AppContext): Router {
     const features = idList(b, "features", MAX_BULK) ?? [];
     if (features.length) {
       const r2 = await ctx.pool.query(
-        "UPDATE layer_features SET style = $3::jsonb WHERE owner_id = $1 AND id = ANY($2::uuid[])",
+        "UPDATE collection_features SET style = $3::jsonb WHERE owner_id = $1 AND id = ANY($2::uuid[])",
         [user.id, features, json(clean(lineStyle))],
       );
       updated += r2.rowCount ?? 0;

@@ -202,11 +202,11 @@ addListener("onFix" | "onStatus" | "onUpload", cb);
 
 ## JS app data (expo-sqlite)
 
-A separate database from FixStore:
+A separate database from FixStore, in `outside.db` (0.3 and earlier used `outside-app.db`, with older column names; 0.4 doesn't read it, [ADR 0021](adr/0021-fresh-start.md)):
 
-- **Mirror tables** `notes` and `places`. Same fields as the server, plus `sync_state` (`synced` \| `pending` \| `conflict`) and `sync_error`. Tags and tag groups are stored as they arrive in `synced_misc` until the app has UI for them.
+- **Mirror tables** `notes` and `places`. Same fields as the server, plus `sync_state` (`synced` \| `pending` \| `conflict`) and `sync_error`. Collections and folders are stored as they arrive in `synced_misc` until the app has UI for them.
 - **`outbox`** (`seq`, `entity`, `entity_id`, `op`, `updated_at`, `payload`). Only the newest change per entity is kept, since each change is a full row and the last write wins.
-- **`meta`** (`sync_cursor`, `last_sync_at`, `map_theme_light`, `map_theme_dark`).
+- **`meta`** (`sync_cursor`, `last_sync_at`, `sync_device`, `map_theme_light`, `map_theme_dark`).
 - **`lines_cache`** (later, with step 5): cached `/lines` and `/days` responses so playback and history work offline.
 
 Code: `src/db.ts` (schema), `src/content.ts` (local CRUD + outbox), `src/sync.ts` (engine).
@@ -215,6 +215,8 @@ The sync engine runs on app foreground, NetInfo reconnect, after a local edit (d
 
 1. Push the outbox (`POST /sync`). `applied` deletes the outbox row. `stale` overwrites the local row with the server's copy and shows a short "updated elsewhere" toast. `rejected` marks the item `conflict` for the user to fix.
 2. Pull (`GET /sync?since=cursor`) until `hasMore` is false.
+
+Pairing a different device than `sync_device` (another server, one that was reset, or a new device) clears the mirror and the cursor first, so the next sync pulls everything. Unsent edits in the outbox stay and are pushed. Re-pairing the same device keeps everything.
 
 ## Permissions (module manifest + config plugin `plugins/withOutsideAndroid.js`)
 

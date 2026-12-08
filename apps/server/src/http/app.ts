@@ -25,6 +25,7 @@ import { trackRoutes } from "../modules/tracks/routes";
 import { userRoutes } from "../modules/users/routes";
 import { csrfGuard, resolveAuth } from "./auth";
 import { errorHandler } from "./errors";
+import { OPEN_ROUTES, openRouteLimiter } from "./rateLimit";
 import "./types";
 
 export function createApp(ctx: AppContext): Express {
@@ -48,6 +49,8 @@ export function createApp(ctx: AppContext): Express {
   const api = express.Router();
   api.use(express.json({ limit: "5mb" }));
   api.use(cookieParser());
+  // Routes that need no sign-in are limited per client; the rest need an account first.
+  api.post(OPEN_ROUTES, openRouteLimiter(ctx.config));
   api.use(resolveAuth(ctx));
   api.use(csrfGuard);
   api.use(systemRoutes(ctx));

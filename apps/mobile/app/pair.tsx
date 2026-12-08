@@ -10,6 +10,7 @@ import { Banner, Button, HelperText, SegmentedButtons, Text, TextInput } from "r
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Tracker } from "../modules/outside-tracker";
 import { normaliseServer, useSession } from "../src/session";
+import { startSyncFor } from "../src/sync";
 
 type Mode = "qr" | "code" | "login";
 
@@ -55,6 +56,7 @@ export default function PairScreen() {
   async function finish(serverUrl: string, r: PairResult) {
     await Tracker.setCredentials(serverUrl, r.token, r.deviceId, r.trackId);
     await Tracker.setConfig(JSON.stringify(r.config), r.configRev);
+    startSyncFor(r.deviceId);
     await refresh();
     router.replace("/(tabs)/tracking");
   }

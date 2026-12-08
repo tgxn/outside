@@ -1,6 +1,6 @@
 # 08: Importers
 
-Importers turn external files into Outside data: points, segments, activities, places, notes and layer features. They're pluggable modules in `@outside/importers`, run as worker jobs, and driven from the web **Imports** page.
+Importers turn external files into Outside data: points, segments, activities, places, notes, and collections' lines and areas. They're pluggable modules in `@outside/importers`, run as worker jobs, and driven from the web **Imports** page.
 
 ## Interface
 
@@ -23,8 +23,8 @@ export interface ImportSink {
   points(sourceKey: string, batch: IngestPoint[]): Promise<void>;
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>; // null → the run's default track
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
-  places(batch: NormalisedPlace[]): Promise<void>; // de-duplicated; `tags` create tag groups/tags on demand
-  features(target: CustomMapTarget, batch: GeoFeature[]): Promise<void>; // an untimed file's collection (below)
+  places(batch: NormalisedPlace[]): Promise<void>; // de-duplicated; `collections` ({ folder, collection }) are created on demand
+  features(target: CollectionTarget, batch: GeoFeature[]): Promise<void>; // an untimed file's collection (below)
   unresolved(label: string, reason: string): void; // e.g. a saved place without coordinates
   rejected(reason: string, detail?: string): void; // malformed record
 }
@@ -38,7 +38,7 @@ The contract types the web sees (`ImporterInfo`, `ImportAnalysis`, `RunImportReq
 
 ## Grouping sources into tracks
 
-Importers can ask the analysis to **suggest groups** of sources that hand off (Google Records.json does): see [16 Maps, library & import grouping](16-maps-and-library.md#import-grouping) and [ADR 0015](adr/0015-import-source-grouping.md). Each source in the analysis carries `dayRuns` (its days with points) and `group`; the Imports page shows them as a source timeline. Importers can also ask the sink to create **maps** (`sink.map(name, items)`; the KML importer does, one per My Maps file).
+Importers can ask the analysis to **suggest groups** of sources that hand off (Google Records.json does): see [16 Maps, library & import grouping](16-maps-and-library.md#import-grouping) and [ADR 0015](adr/0015-import-source-grouping.md). Each source in the analysis carries `dayRuns` (its days with points) and `group`; the Imports page shows them as a source timeline. Untimed files go into a **collection** through `sink.features(...)` (below; the KML importer makes one per My Maps file).
 
 ## Registry and zip dispatch
 
@@ -72,7 +72,7 @@ stateDiagram-v2
 - **Run.** Records stream into the sink (`apps/server/src/modules/imports/sink.ts`), which:
   1. resolves each source to a track: an existing one you picked, the track with that `origin_key`, or a new one (named and typed as the analysis suggested, unless the run says otherwise);
   2. writes points in batches of up to 5,000 with one `INSERT … SELECT FROM unnest(…) ON CONFLICT (track_id, ts) DO NOTHING`, the same statement shape as live ingest (simpler than `COPY` into a temp table, and fast enough: 2.5 M points in about 2.5 minutes);
-  3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for Google segments), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains collections) and lines/areas (the same geometry and properties already in that collection);
+  3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for imported ones), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains collections) and lines/areas (the same geometry and properties already in that collection);
   4. stamps `import_id` on every row it creates, and gives places, collections and folders a fresh sync `seq` so phones pull them;
   5. applies the run's `from`/`to` filter, counting what it drops.
 
@@ -195,14 +195,14 @@ The plan: take a full, point-in-time copy of the recorder's `store/` directory w
   - `duration` (`startTimestamp`, `endTimestamp`)
   - `placeConfidence`, `visitConfidence`, `otherCandidateLocations`, `childVisits`
 
-  → `segments(kind=stay, source=google)` plus a **place** (source `google-visit`, `externalIds.googlePlaceId`), de-duplicated by place ID.
+  → `segments(kind=stay, source=import)` plus a **place** (source `google-visit`, `externalIds.googlePlaceId`), de-duplicated by place ID.
 
 - **`activitySegment`:**
   - `startLocation`, `endLocation`, `duration`, `distance`
   - `activityType` (`WALKING`, `CYCLING`, `IN_PASSENGER_VEHICLE`, `IN_BUS`, `IN_TRAIN`, `FLYING`, …), `confidence`, `activities[]`
   - `waypointPath.waypoints[]`, `simplifiedRawPath.points[]` (with timestamps), `transitPath`
 
-  → `segments(kind=move, source=google, mode=…)`, with the waypoint path as geometry. Raw path points with timestamps can optionally become points.
+  → `segments(kind=move, source=import, mode=…)`, with the waypoint path as geometry. Raw path points with timestamps can optionally become points.
 
 - **Attribution (checked):** most visits and trips carry `location.sourceInfo.deviceTag` / `startLocation.sourceInfo.deviceTag`, so they attach to that phone's Records.json track automatically. In the reference export 15,167 of 32,631 had no tag; those go to one track the user picks on the Imports page.
 - **Checked against a real export** (135 monthly files): 25 `activityType` values (from `WALKING` and `IN_TRAIN` to `SKIING` and `IN_GONDOLA_LIFT`); about a third of trips have no top-level `activityType`, so the most probable entry in `activities[]` is used; `UNKNOWN_ACTIVITY_TYPE` becomes `unknown`. About 40% of visits have no `name`: places are named by semantic type (“Home”, “Work”) or the first line of the address. `childVisits`, transit line and stops, and parking location are kept in `segments.stats`. Trip geometry prefers the timed `simplifiedRawPath`, then `waypointPath`, then start → end.
@@ -228,17 +228,17 @@ Since 2024 Timeline lives on the device and is exported from Android (Settings �
 
 ### Google Maps: places (`google-maps-places`, `google-saved-lists`)
 
-| File (Takeout)                                         | Becomes                                                                                                                                                                                                                                   |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Maps (your places)/Saved Places.json` (GeoJSON)       | Places, source `google-saved`, tag “Saved places” in group “Google Maps”                                                                                                                                                                  |
-| `Maps/My labeled places/Labeled places.json` (GeoJSON) | Places, source `google-labeled`, tag “Labeled places”                                                                                                                                                                                     |
-| `Saved/<List name>.csv` (`Title, Note, URL, …`)        | `google-saved-lists`: tag group “Google lists” with a tag per list; a place saved in several lists gets several tags. Coordinates come from the URL when it has them; otherwise the row is reported as `unresolved` in the import's stats |
-| `Maps (your places)/Reviews.json` (GeoJSON)            | Places, source `google-review`, tag “Reviews”, review text in `notes`, rating in `external_ids`                                                                                                                                           |
+| File (Takeout)                                         | Becomes                                                                                                                                                                                                                                |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Maps (your places)/Saved Places.json` (GeoJSON)       | Places, source `google-saved`, collection “Saved places” in folder “Google Maps”                                                                                                                                                       |
+| `Maps/My labeled places/Labeled places.json` (GeoJSON) | Places, source `google-labeled`, collection “Labeled places”                                                                                                                                                                           |
+| `Saved/<List name>.csv` (`Title, Note, URL, …`)        | `google-saved-lists`: folder “Google lists” with a collection per list; a place saved in several lists is in each. Coordinates come from the URL when it has them; otherwise the row is reported as `unresolved` in the import's stats |
+| `Maps (your places)/Reviews.json` (GeoJSON)            | Places, source `google-review`, collection “Reviews”, review text in `notes`, rating in `external_ids`                                                                                                                                 |
 
 - **Saved Places property names have changed between exports.** Older exports use `Title`, `Location.{Business Name, Address, Geo Coordinates}`. Newer ones use `location.{name, address}` and `google_maps_url`. Both are handled; not yet checked against a real file.
 - Features with `[0, 0]` coordinates are unresolved and reported.
 - **Saved-list CSVs (checked):** an optional list-name line comes before the `Title,Note,URL,Tags,Comment` header, followed by an empty row. `/maps/search/<lat>,<lon>` links carry coordinates; `/maps/place/<name>/data=…` links usually carry only a hex feature ID (no `!3d…!4d…`). `0,0` pins are skipped.
-- **Lists and Saved Places.json are joined.** The second half of a feature ID (`0x…:0x<cid>`) is the place's CID, which `Saved Places.json` has too (`?cid=`), along with coordinates but no list names. When both are in one import, the list CSVs go to `google-maps-places` with the JSON, and each list row is matched to its saved place by CID (dropped pins, which have no CID, by their spot to ~10 m). A matched saved place gets its lists' tags **instead of** “Saved places”, and the list's note. Rows without coordinates take them from the saved place, or from a review with the same CID. Only saved places that are in no list keep “Saved places” (and its star). Imported alone, the CSVs still go to `google-saved-lists`, and rows without coordinates are reported as unresolved.
+- **Lists and Saved Places.json are joined.** The second half of a feature ID (`0x…:0x<cid>`) is the place's CID, which `Saved Places.json` has too (`?cid=`), along with coordinates but no list names. When both are in one import, the list CSVs go to `google-maps-places` with the JSON, and each list row is matched to its saved place by CID (dropped pins, which have no CID, by their spot to ~10 m). A matched saved place goes into its lists' collections **instead of** “Saved places”, and the list's note. Rows without coordinates take them from the saved place, or from a review with the same CID. Only saved places that are in no list keep “Saved places” (and its star). Imported alone, the CSVs still go to `google-saved-lists`, and rows without coordinates are reported as unresolved.
 
 ### Watches and fitness trackers
 
@@ -264,7 +264,7 @@ Polar, Suunto, Coros and Wahoo exports generally provide FIT or GPX, so they're 
 
 **KML / My Maps (checked):** one collection per file, named after the map's `Document/name`, in the "My Maps" folder (no options). Properties keep `name`, `description` (HTML stripped), `folder` and `color` (My Maps puts the colour in style IDs like `icon-503-DB4436-nodesc`; other files use `Style` colours, converted from KML's `aabbggrr`). Pins become places (source `kml`, the placemark's whole record in `details`, including its `styleUrl`), and lines and areas belong to the collection. The colour, and the icon where we have the same one, become the item's own style: My Maps icon codes (the number in `icon-1603-880E4F`) map to our markers in `MY_MAPS_ICONS` (`503`/`1899` pin, `1502` star, `1577` food, `1594` question, `1596` walk, `1602` bed, `1603` home; checked against real exports). Re-importing a file fills in what a place's own style doesn't already set, so pins imported before icons were kept get them; a line or area already in the collection (the same geometry) only gains new properties. The three reference My Maps files imported as 119 features.
 
-**Untimed files become collections** ([ADR 0018](adr/0018-tracks-and-collections.md)): the sink's `features({ group, tag, placeSource }, batch)` finds or creates the folder and collection, turns Point features into places in it (`source = placeSource`, name from `properties.name` or "Pin", notes from `description`, the whole record in `details`, `color` as the place's style), and stores other geometries as its lines and areas.
+**Untimed files become collections** ([ADR 0018](adr/0018-tracks-and-collections.md)): the sink's `features({ folder, collection, placeSource }, batch)` finds or creates the folder and collection, turns Point features into places in it (`source = placeSource`, name from `properties.name` or "Pin", notes from `description`, the whole record in `details`, `color` as the place's style), and stores other geometries as its lines and areas.
 | `geojson` | Point features with a time property (`time`, `timestamp`, `ts`; chosen in options) → points | Any other features → a collection named after the file, in the "GeoJSON" folder |
 | `csv` | Column mapping in options (`ts`, `lat`, `lon`, `acc`, …) → points | n/a |
 

@@ -92,7 +92,7 @@ function listPlace(r: ListRow, list: string): NormalisedPlace | { unresolved: st
     lon: c[1],
     source: "google-saved",
     externalIds: compact({ googleMapsUrl: url, googleCid: cidFromMapsUrl(url) ?? undefined }) as Record<string, string>,
-    tags: [{ group: LISTS_GROUP, tag: list }],
+    collections: [{ folder: LISTS_GROUP, collection: list }],
     // The whole row (every column, Tags included) and which list it came from. The CSVs carry no dates.
     details: listRowDetails(r, list),
   };
@@ -109,7 +109,7 @@ export const googleSavedLists: Importer = {
     source: "Google Takeout → Saved (“Collections of saved links … from Google Search and Maps”)",
     files: "One CSV per list, e.g. “Want to go.csv”, “Default list.csv”",
     notes: [
-      "Each list becomes a tag under “Google lists”; a place saved in several lists gets several tags.",
+      "Each list becomes a collection in the “Google lists” folder; a place saved in several lists is in each of them.",
       "Rows whose link has no coordinates (e.g. a link to a business page) can't be placed and are listed after the import.",
     ],
     verified: true,
@@ -192,7 +192,7 @@ export function mapsPlace(f: PlaceFeature, kind: Kind): NormalisedPlace | { unre
   const review = str(p["Review Comment"]) ?? str(p.review_text_published);
   const rating = p["Star Rating"] ?? p.five_star_rating_published;
   const notes = [address !== name ? address : undefined, str(p.Comment), review].filter(Boolean).join("\n\n");
-  const tag = kind === "labeled" ? "Labeled places" : kind === "review" ? "Reviews" : "Saved places";
+  const collection = kind === "labeled" ? "Labeled places" : kind === "review" ? "Reviews" : "Saved places";
   return {
     // Every property as Google wrote it, and the date it gives (saved / reviewed / labelled).
     details: p,
@@ -207,7 +207,7 @@ export function mapsPlace(f: PlaceFeature, kind: Kind): NormalisedPlace | { unre
       googleCid: url ? (cidFromMapsUrl(url) ?? undefined) : undefined,
       rating: rating !== undefined ? String(rating) : undefined,
     }) as Record<string, string>,
-    tags: [{ group: "Google Maps", tag }],
+    collections: [{ folder: "Google Maps", collection }],
   };
 }
 
@@ -237,7 +237,7 @@ interface PlacesResult {
 
 /**
  * Read "Your places" GeoJSON and any saved-list CSVs together (see the top of this file). Saved places
- * that are in a list get that list's tag (several lists, several tags) in place of "Saved places", and
+ * that are in a list go into that list's collection (several lists, several collections) instead of "Saved places", and
  * list rows without coordinates take them from the saved place with the same CID.
  */
 export async function readGooglePlaces(files: ImportFile[], signal?: AbortSignal): Promise<PlacesResult> {
@@ -327,7 +327,9 @@ export async function readGooglePlaces(files: ImportFile[], signal?: AbortSignal
       ...(s.place ?? { source: "google-saved", externalIds: key.startsWith("pt:") ? {} : { googleCid: key } }),
       ...base,
       notes: notes || null,
-      tags: e ? e.lists.map((tag) => ({ group: LISTS_GROUP, tag })) : [{ group: "Google Maps", tag: "Saved places" }],
+      collections: e
+        ? e.lists.map((collection) => ({ folder: LISTS_GROUP, collection }))
+        : [{ folder: "Google Maps", collection: "Saved places" }],
       // Saved Places.json's properties, plus each list row that matched it.
       details: { ...s.props, ...(e ? { lists: e.rows } : {}) },
       ts: placeTime(s.props),
@@ -345,8 +347,8 @@ export const googleMapsPlaces: Importer = {
     source: "Google Takeout → Maps (your places), plus Saved (your lists) in the same import",
     files: "Saved Places.json, Labeled places.json, Reviews.json, and the lists' CSVs",
     notes: [
-      "Reviews and labeled places are tagged “Reviews” or “Labeled places” under “Google Maps”.",
-      "Import Saved Places.json together with your Saved lists: list rows for named places have no coordinates of their own and take them from it, and each saved place is tagged with its lists. Saved places in no list are tagged “Saved places”.",
+      "Reviews and labeled places go into the “Reviews” and “Labeled places” collections in the “Google Maps” folder.",
+      "Import Saved Places.json together with your Saved lists: list rows for named places have no coordinates of their own and take them from it, and each saved place goes into its lists' collections. Saved places in no list go into “Saved places”.",
     ],
     verified: false,
   },

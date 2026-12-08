@@ -165,14 +165,15 @@ export function MapView({
   const [markersReady, setMarkersReady] = useState(false);
   const style = useMemo(() => buildStyle(theme, mapConfig), [theme, mapConfig]);
   const palette = themeInfo(theme).palette;
-  const colorOf = (id: string) => data.find((d) => d.track.id === id)?.track.color ?? "#868e96";
+  // Points (short ranges) or day lines (longer ones): a track is in one or the other.
   const trackById = (id: string) =>
     (data.find((d) => d.track.id === id) ?? lines.find((l) => l.track.id === id))?.track;
+  const colorOf = (id: string) => trackById(id)?.color ?? "#868e96";
   const [hover, setHover] = useState<Snap | null>(null);
   const [hoverFeature, setHoverFeature] = useState<HoverFeature | null>(null);
 
   // GeoJSON is rebuilt only when the data changes, not on every hover re-render.
-  const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data, lines]); // eslint-disable-line react-hooks/exhaustive-deps
   const modeColor = (m: string) => modeInfo(m).color;
   const trackSources = useMemo(
     () =>

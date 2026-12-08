@@ -70,6 +70,9 @@ Planned scope:
 
 ## What's left
 
+- **Cleanup before new features** (agreed 2026-12-08, one PR each): `sync_fixes` → `fresh_schema` (v0.4.0, a fresh database) → `docs_alignment` → `server_cleanup` → `server_modules` → `web_cleanup` → `web_split_pages`; then the phone catches up with the web.
+  - **`sync_fixes`** (built 2026-12-08): editing a place or note on the phone no longer takes it out of its collections or drops its import ids and place; `KEEP_VERSIONS` is read (it was fixed at 2); changing a user's timezone re-processes their tracks; live dots keep their track colour on ranges over 3 days; the processing page shows an error instead of loading forever; pairing a different device pulls everything afresh.
+  - **`fresh_schema`** (built 2026-12-08, releases as v0.4.0): a fresh database from two migrations, and collections named as collections in the tables, API, phone sync and importers ([ADR 0021](adr/0021-fresh-start.md)); the unbuilt `cell_months` and integrations tables wait for steps 6 and 7. Upgrading from 0.3 means a new database and a reinstalled phone app ([14](14-deployment.md#upgrading-from-03)).
 - **Step 2:** install build 5 and run the reliability tests on the phone; start the week-long OwnTracks comparison.
 - **Step 3:** import a real OwnTracks store copy (add it to `example-data/`), and check the unverified importers (on-device Timeline, Saved Places JSON, GPX/TCX/FIT, Strava) when real files turn up.
 - **Step 3c:** built; check in the browser and on the phone. Left over: the profile panel and the phone map catching up with the web.

@@ -19,8 +19,6 @@ import { newId } from "../../lib/ids";
 import { keys } from "../../redis";
 import { buildTrackDays } from "../summaries/service";
 
-/** Versions kept besides the active one, for instant rollback. */
-export const KEEP_VERSIONS = 2;
 const DAY_MS = 86_400_000;
 /** Full runs work through the track in chunks this long… */
 const CHUNK_MS = 30 * DAY_MS;
@@ -373,7 +371,7 @@ async function fullPass(ctx: AppContext, trackId: string): Promise<PassResult> {
   return { versionId };
 }
 
-/** Keep the active version plus the newest KEEP_VERSIONS others; drop the rest (and failures). */
+/** Keep the active version plus the newest `KEEP_VERSIONS` others (for rollback); drop the rest and failures. */
 export async function pruneVersions(ctx: AppContext, trackId: string): Promise<void> {
   await ctx.pool.query(
     `DELETE FROM track_versions v
@@ -382,7 +380,7 @@ export async function pruneVersions(ctx: AppContext, trackId: string): Promise<v
         AND v.id NOT IN (SELECT id FROM track_versions
                           WHERE track_id = $1 AND status = 'superseded'
                           ORDER BY created_at DESC LIMIT $2)`,
-    [trackId, KEEP_VERSIONS],
+    [trackId, ctx.config.keepVersions],
   );
 }
 
@@ -487,6 +485,16 @@ export async function processDirty(ctx: AppContext): Promise<void> {
       ctx.log.warn({ err, trackId }, "incremental processing failed");
     }
   }
+}
+
+/** Day boundaries follow the owner's timezone, so changing it re-runs every track of theirs that has points. */
+export async function requestOwnerRuns(ctx: AppContext, ownerId: string): Promise<number> {
+  const { rows } = await ctx.pool.query<{ id: string }>(
+    "SELECT id FROM tracks WHERE owner_id = $1 AND point_count > 0",
+    [ownerId],
+  );
+  for (const r of rows) await requestFullRun(ctx, r.id);
+  return rows.length;
 }
 
 /** Worker start: tracks never processed, or processed by an older pipeline, get a full run. */

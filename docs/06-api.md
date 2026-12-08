@@ -21,6 +21,7 @@
 | 404  | `not_found`         |                                                                           |
 | 409  | `conflict`          | Setup already done, duplicate username, import not in a runnable state    |
 | 413  | `payload_too_large` | Ingest batch > 1000 points or body > 5 MB                                 |
+| 429  | `rate_limited`      | Too many login, setup or pairing attempts from one client in a minute     |
 | 500  | `internal`          | Logged with a request ID, returned in `X-Request-Id`                      |
 
 - **Validation:** only edge endpoints (ingest, sync, uploads, integration config) use zod. Other bodies are typed in `@outside/shared` and checked by DB constraints ([ADR 0013](adr/0013-validation-at-edges.md)).
@@ -90,7 +91,7 @@ A device owns exactly one track, created with it ([05](05-auth-and-permissions.m
              "haPublish": false, "pointCount": 12, "firstTs": 0, "lastTs": 0, "createdAt": 0 },
   "overrides": [{ "fromTs": 0, "toTs": 0, "action": "exclude", "note": "tunnel" }],
   "activities": [{ "externalId": "strava:42", "sport": "walk", "startTs": 0, "endTs": 0, … }],
-  "segments": [{ "source": "google", "kind": "stay", "startTs": 0, "endTs": 0, "geom": { "type": "Point", … }, "place": { … } }],
+  "segments": [{ "source": "import", "kind": "stay", "startTs": 0, "endTs": 0, "geom": { "type": "Point", … }, "place": { … } }],
   "points": [{ "ts": 0, "lat": -33.86, "lon": 151.2, "acc": 5, "src": "gps", "extra": { … } }]
 }
 ```
@@ -178,14 +179,14 @@ interface IngestResult {
 
 ### Sync
 
-Offline-first sync for user content: `place`, `note`, `tag`, `tag_group` ([ADR 0012](adr/0012-offline-sync-lww.md)).
+Offline-first sync for user content: `place`, `note`, `collection`, `folder` ([ADR 0012](adr/0012-offline-sync-lww.md)).
 
 **Push:** `POST /sync`
 
 ```ts
 interface SyncPush {
   changes: {
-    entity: "place" | "note" | "tag" | "tag_group";
+    entity: "place" | "note" | "collection" | "folder";
     id: string; // client UUIDv7
     op: "upsert" | "delete";
     updatedAt: number; // client edit time (ms)
@@ -199,30 +200,32 @@ interface SyncPushResult {
 
 An incoming change is applied when its `updatedAt` is newer than the stored `updated_at`, or the row doesn't exist yet. A delete sets `deleted_at`. Otherwise the result is `stale`, and the current server row comes back in `server`. Every applied write sets `seq = nextval('sync_seq')`.
 
+An update leaves alone the fields its payload leaves out (`externalIds`, `collectionIds`, a note's `placeId`), so a client that only edits a place's name and notes can't take it out of its collections. A place's `source` is set when it's created and never changed by sync.
+
 **Pull:** `GET /sync?since=<seq>&limit=1000` → `{ changes: [{ entity, id, seq, updatedAt, deletedAt, data }], cursor, hasMore }`. Covers rows owned by the user. The client stores `cursor`.
 
-The web app uses ordinary CRUD (`/places`, `/notes`, `/tags`, `/tag-groups`) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way. A **new** place or note pushed with no collections goes into My places.
+The web app uses ordinary CRUD (`/places`, `/notes`, `/collections`, `/folders`) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way. A **new** place or note pushed with no collections goes into My places.
 
 ### Collections, places, notes, lines & areas (step 3f)
 
-A collection is a tag, a folder a tag group ([ADR 0018](adr/0018-tracks-and-collections.md)). Types: `Collection`, `Folder`, `PlaceRow`, `NoteRow`, `FeatureRow`, `ItemStyle` in `@outside/shared`.
+Collections hold places and notes (shared between collections) and their own lines and areas; folders hold collections ([ADR 0018](adr/0018-tracks-and-collections.md)). Types: `Collection`, `Folder`, `PlaceRow`, `NoteRow`, `FeatureRow`, `ItemStyle` in `@outside/shared`.
 
-| Method & path                                                                | Purpose                                                                                                                                         |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /tags`                                                                  | `{ folders, collections, placeSources }`: every collection with its counts of places, notes, lines and areas                                    |
-| `GET /tags/:id/geojson`                                                      | One collection as GeoJSON: places, notes and features (`kind`), with times, and each item's own style as `styleColor`/`styleIcon`/`styleSize`/… |
-| `POST /tags` / `PATCH` / `DELETE /tags/:id`, `POST /tags/:id/merge { into }` | Name, folder, description, colour, marker, default `style`; delete keeps the points and deletes the lines and areas; merge moves everything     |
-| `POST /tag-groups` / `PATCH` / `DELETE /tag-groups/:id`                      | Folders; delete keeps the collections, outside any folder                                                                                       |
-| `GET /places?place=` / `?note=`                                              | One place or note as GeoJSON (the map's "show on map")                                                                                          |
-| `GET /places/list?q&tag&tagGroup&source&offset&limit`                        | Places: search and filters, paged (`tag=none`: in no collection; visited only via `source`)                                                     |
-| `GET /places/:id`                                                            | One place with its source record (`details`), external ids, style and dates                                                                     |
-| `POST /places` / `PATCH` / `DELETE /places/:id`                              | Create (source `manual`; no `tagIds` → My places), edit (name, notes, position, `style`), delete (soft)                                         |
-| `POST /places/tags { placeIds, add?, remove?, keepInOne? }`                  | Add places to, or remove them from, collections in bulk; with `keepInOne`, nothing leaves its only collection (`{ updated, kept }`)             |
-| `GET /notes/list?q&tag&tagGroup&offset&limit`, `GET /notes/:id`              | Notes, newest first                                                                                                                             |
-| `POST /notes` / `PATCH` / `DELETE /notes/:id`, `POST /notes/tags`            | Write (no `tagIds` → My places), edit (title, body, time, position, `style`), delete (soft), bulk collection membership                         |
-| `GET /features/list?tag&offset&limit`, `PATCH` / `DELETE /features/:id`      | A collection's lines and areas (with length, area and bbox); move (`tagId`), style, delete                                                      |
-| `POST /styles { places?, notes?, features?, style }`                         | Set (or with `null`, clear) the own style of many items at once                                                                                 |
-| `GET /places/suggestions?…range`                                             | Planned (step 7): frequently visited stays not linked to any place                                                                              |
+| Method & path                                                                                     | Purpose                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /collections`                                                                                | `{ folders, collections, placeSources }`: every collection with its counts of places, notes, lines and areas                                    |
+| `GET /collections/:id/geojson`                                                                    | One collection as GeoJSON: places, notes and features (`kind`), with times, and each item's own style as `styleColor`/`styleIcon`/`styleSize`/… |
+| `POST /collections` / `PATCH` / `DELETE /collections/:id`, `POST /collections/:id/merge { into }` | Name, folder, description, colour, marker, default `style`; delete keeps the points and deletes the lines and areas; merge moves everything     |
+| `POST /folders` / `PATCH` / `DELETE /folders/:id`                                                 | Folders; delete keeps the collections, outside any folder                                                                                       |
+| `GET /places?place=` / `?note=`                                                                   | One place or note as GeoJSON (the map's "show on map")                                                                                          |
+| `GET /places/list?q&collection&folder&source&offset&limit`                                        | Places: search and filters, paged (`collection=none`: in no collection; visited only via `source`)                                              |
+| `GET /places/:id`                                                                                 | One place with its source record (`details`), external ids, style and dates                                                                     |
+| `POST /places` / `PATCH` / `DELETE /places/:id`                                                   | Create (source `manual`; no `collectionIds` → My places), edit (name, notes, position, `style`), delete (soft)                                  |
+| `POST /places/collections { placeIds, add?, remove?, keepInOne? }`                                | Add places to, or remove them from, collections in bulk; with `keepInOne`, nothing leaves its only collection (`{ updated, kept }`)             |
+| `GET /notes/list?q&collection&folder&offset&limit`, `GET /notes/:id`                              | Notes, newest first                                                                                                                             |
+| `POST /notes` / `PATCH` / `DELETE /notes/:id`, `POST /notes/collections`                          | Write (no `collectionIds` → My places), edit (title, body, time, position, `style`), delete (soft), bulk collection membership                  |
+| `GET /features/list?collection&offset&limit`, `PATCH` / `DELETE /features/:id`                    | A collection's lines and areas (with length, area and bbox); move (`collectionId`), style, delete                                               |
+| `POST /styles { places?, notes?, features?, style }`                                              | Set (or with `null`, clear) the own style of many items at once                                                                                 |
+| `GET /places/suggestions?…range`                                                                  | Planned (step 7): frequently visited stays not linked to any place                                                                              |
 
 ### Imports
 
@@ -246,7 +249,7 @@ See [08 Importers](08-importers.md).
 
 ### Ranges (step 3b, kept)
 
-`GET /segments?track&from&to&source` (≤ 31 days) and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Shapes: `SegmentOut`, `DayCount` in `@outside/shared`. Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track. The step 3b maps API (`/maps`, `/library`, `/layers/:id/features`) went with step 3f.
+`GET /segments?track&from&to&source` (≤ 31 days) and `GET /days?tracks&from&to&limit&order` (days with raw points in the viewer's timezone; step 5 serves it from `track_days`). Shapes: `SegmentOut`, `DayCount` in `@outside/shared`. Run requests accept `{ kind: "new", …, group }` targets: sources with the same group id share one track.
 
 ### Integrations
 

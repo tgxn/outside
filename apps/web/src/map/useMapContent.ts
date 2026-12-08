@@ -117,7 +117,7 @@ export function useMapContent(
   const geojson = useQueries({
     queries: collections.map((m) => ({
       queryKey: qk.collection(m.id),
-      queryFn: () => api.collectionGeojson(m.id),
+      queryFn: () => api.collections.geojson(m.id),
       staleTime: 60_000,
     })),
   });

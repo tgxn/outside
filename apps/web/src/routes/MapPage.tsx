@@ -129,7 +129,7 @@ export function MapPage() {
     try {
       const data = await queryClient.fetchQuery({
         queryKey: qk.collection(m.id),
-        queryFn: () => api.collectionGeojson(m.id),
+        queryFn: () => api.collections.geojson(m.id),
         staleTime: 60_000,
       });
       const b = featureBounds([asCollection(data)]);
@@ -173,7 +173,7 @@ export function MapPage() {
   const single = placeParam ? { place: placeParam } : noteParam ? { note: noteParam } : null;
   const shownItem = useQuery({
     queryKey: qk.places(single ?? {}),
-    queryFn: () => api.places(single!),
+    queryFn: () => api.places.geojson(single!),
     enabled: single !== null,
   });
   const singleOverlay: Overlay | null =
@@ -321,12 +321,12 @@ export function MapPage() {
   const myPlaces = myPlacesOf(maps.data);
 
   /** After adding a place or note: say where it went, and make sure that collection is on. */
-  function announceAdded(tagIds: string[], name: string) {
-    const where = allMaps.filter((m) => tagIds.includes(m.id));
+  function announceAdded(collectionIds: string[], name: string) {
+    const where = allMaps.filter((m) => collectionIds.includes(m.id));
     notifications.show({ message: `Added “${name}” to ${where.map((m) => m.name).join(", ") || "My places"}` });
-    const hidden = tagIds.filter((id) => !vis[id]);
+    const hidden = collectionIds.filter((id) => !vis[id]);
     if (hidden.length) showMaps(hidden, true);
-    else if (myPlaces && tagIds.length === 0) showMaps([myPlaces.id], true);
+    else if (myPlaces && collectionIds.length === 0) showMaps([myPlaces.id], true);
   }
 
   return (
@@ -545,7 +545,7 @@ export function MapPage() {
           at={addAt.at}
           onClose={(p) => {
             setAddAt(null);
-            if (p) announceAdded(p.tagIds, p.name);
+            if (p) announceAdded(p.collectionIds, p.name);
           }}
         />
       )}
@@ -554,7 +554,7 @@ export function MapPage() {
           at={addAt.at}
           onClose={(n) => {
             setAddAt(null);
-            if (n) announceAdded(n.tagIds, n.title ?? "Note");
+            if (n) announceAdded(n.collectionIds, n.title ?? "Note");
           }}
         />
       )}

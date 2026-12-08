@@ -43,7 +43,7 @@ export function CollectionRows(props: {
   });
   const folders = new Map<string, Collection[]>();
   for (const m of maps) {
-    const k = m.groupName ?? "";
+    const k = m.folderName ?? "";
     folders.set(k, [...(folders.get(k) ?? []), m]);
   }
   const sorted = [...folders.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));

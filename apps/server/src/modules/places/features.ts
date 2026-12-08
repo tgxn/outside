@@ -9,7 +9,7 @@ import { badRequest, notFound } from "../../lib/errors";
 import { isUuid } from "../../lib/ids";
 import { parseStyle } from "./common";
 
-const FEATURE_COLS = `f.id, f.tag_id AS "tagId", ST_GeometryType(f.geom) AS gtype, ST_Dimension(f.geom) AS dim,
+const FEATURE_COLS = `f.id, f.collection_id AS "collectionId", ST_GeometryType(f.geom) AS gtype, ST_Dimension(f.geom) AS dim,
   f.properties, f.style, f.import_id AS "importId", f.created_at AS "createdAt",
   CASE WHEN ST_Dimension(f.geom) = 1 THEN ST_Length(f.geom::geography)
        WHEN ST_Dimension(f.geom) = 2 THEN ST_Perimeter(f.geom::geography) END AS "lengthM",
@@ -18,7 +18,7 @@ const FEATURE_COLS = `f.id, f.tag_id AS "tagId", ST_GeometryType(f.geom) AS gtyp
 
 interface FeatureDbRow {
   id: string;
-  tagId: string;
+  collectionId: string;
   gtype: string;
   dim: number;
   properties: Record<string, unknown> | null;
@@ -38,7 +38,7 @@ function toFeature(r: FeatureDbRow): FeatureRow {
   const name = typeof props.name === "string" && props.name ? props.name : null;
   return {
     id: r.id,
-    tagId: r.tagId,
+    collectionId: r.collectionId,
     kind: r.dim === 2 ? "area" : r.dim === 1 ? "line" : "point",
     geometryType: r.gtype.replace(/^ST_/, ""),
     name,
@@ -57,16 +57,16 @@ export function featureRoutes(ctx: AppContext): Router {
 
   async function getFeature(ownerId: string, id: string): Promise<FeatureRow> {
     const { rows } = await ctx.pool.query<FeatureDbRow>(
-      `SELECT ${FEATURE_COLS} FROM layer_features f WHERE f.id = $1 AND f.owner_id = $2`,
+      `SELECT ${FEATURE_COLS} FROM collection_features f WHERE f.id = $1 AND f.owner_id = $2`,
       [id, ownerId],
     );
     if (!rows[0]) throw notFound("Line or area");
     return toFeature(rows[0]);
   }
 
-  async function checkTag(ownerId: string, id: string): Promise<void> {
+  async function checkCollection(ownerId: string, id: string): Promise<void> {
     const { rowCount } = await ctx.pool.query(
-      "SELECT 1 FROM tags WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
+      "SELECT 1 FROM collections WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL",
       [id, ownerId],
     );
     if (!rowCount) throw notFound("Collection");
@@ -75,20 +75,20 @@ export function featureRoutes(ctx: AppContext): Router {
   /** A collection's lines and areas, in the order they were made. */
   r.get("/features/list", requireUser, async (req, res) => {
     const user = userOf(req);
-    const tag = queryStr(req, "tag");
-    if (!tag || !isUuid(tag)) throw badRequest("tag (a collection) is required");
-    await checkTag(user.id, tag);
+    const collection = queryStr(req, "collection");
+    if (!collection || !isUuid(collection)) throw badRequest("collection is required");
+    await checkCollection(user.id, collection);
     const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
     const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
     const [items, total] = await Promise.all([
       ctx.pool.query<FeatureDbRow>(
-        `SELECT ${FEATURE_COLS} FROM layer_features f WHERE f.tag_id = $1 AND f.owner_id = $2
+        `SELECT ${FEATURE_COLS} FROM collection_features f WHERE f.collection_id = $1 AND f.owner_id = $2
           ORDER BY f.created_at, f.id OFFSET ${offset} LIMIT ${limit}`,
-        [tag, user.id],
+        [collection, user.id],
       ),
       ctx.pool.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM layer_features WHERE tag_id = $1 AND owner_id = $2",
-        [tag, user.id],
+        "SELECT count(*)::int AS n FROM collection_features WHERE collection_id = $1 AND owner_id = $2",
+        [collection, user.id],
       ),
     ]);
     const body: FeatureListResponse = { items: items.rows.map(toFeature), total: total.rows[0]!.n };
@@ -101,14 +101,14 @@ export function featureRoutes(ctx: AppContext): Router {
     const id = idParam(req, "id", "Line or area");
     await getFeature(user.id, id);
     const b = bodyOf(req);
-    if (b.tagId !== undefined) {
-      const tagId = uuidField(b, "tagId");
-      await checkTag(user.id, tagId);
-      await ctx.pool.query("UPDATE layer_features SET tag_id = $2 WHERE id = $1", [id, tagId]);
+    if (b.collectionId !== undefined) {
+      const collectionId = uuidField(b, "collectionId");
+      await checkCollection(user.id, collectionId);
+      await ctx.pool.query("UPDATE collection_features SET collection_id = $2 WHERE id = $1", [id, collectionId]);
     }
     const style = parseStyle(b.style, ["color", "opacity", "width"]);
     if (style !== undefined)
-      await ctx.pool.query("UPDATE layer_features SET style = $2::jsonb WHERE id = $1", [
+      await ctx.pool.query("UPDATE collection_features SET style = $2::jsonb WHERE id = $1", [
         id,
         style === null ? null : JSON.stringify(style),
       ]);
@@ -117,7 +117,7 @@ export function featureRoutes(ctx: AppContext): Router {
 
   r.delete("/features/:id", requireUser, async (req, res) => {
     const user = userOf(req);
-    const { rowCount } = await ctx.pool.query("DELETE FROM layer_features WHERE id = $1 AND owner_id = $2", [
+    const { rowCount } = await ctx.pool.query("DELETE FROM collection_features WHERE id = $1 AND owner_id = $2", [
       idParam(req, "id", "Line or area"),
       user.id,
     ]);

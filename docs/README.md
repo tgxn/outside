@@ -45,6 +45,7 @@
 | [0018](adr/0018-tracks-and-collections.md)                       | Tracks and collections on one main map (supersedes 0014 and 0017)            |
 | [0019](adr/0019-tag-driven-releases.md)                          | Tag-driven releases: a GHCR image and an EAS-signed APK on GitHub Releases   |
 | [0020](adr/0020-track-export-format.md)                          | Moving a track between servers: one JSON file, read back by an importer      |
+| [0021](adr/0021-fresh-start.md)                                  | A fresh start in 0.4: one baseline migration, collections named as such      |
 
 ## Conventions used in these docs
 

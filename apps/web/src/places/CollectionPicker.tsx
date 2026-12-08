@@ -32,9 +32,10 @@ export function CollectionPicker({
   const [query, setQuery] = useState("");
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const hit = tags.filter((t) => !q || t.name.toLowerCase().includes(q) || t.groupName?.toLowerCase().includes(q));
+    const hit = tags.filter((t) => !q || t.name.toLowerCase().includes(q) || t.folderName?.toLowerCase().includes(q));
     const by = new Map<string, Collection[]>();
-    for (const t of hit) (by.get(t.groupName ?? "") ?? by.set(t.groupName ?? "", []).get(t.groupName ?? "")!).push(t);
+    for (const t of hit)
+      (by.get(t.folderName ?? "") ?? by.set(t.folderName ?? "", []).get(t.folderName ?? "")!).push(t);
     return [...by.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
   }, [tags, query]);
 
