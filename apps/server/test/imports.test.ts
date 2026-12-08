@@ -9,7 +9,11 @@ import {
   type SyncPullResult,
   type Track,
 } from "@outside/shared";
+import { getImporter } from "@outside/importers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { enqueueImport } from "../src/jobs/queues";
+import { resumeImports } from "../src/modules/imports/service";
+import { keys } from "../src/redis";
 import { startWorker } from "../src/worker";
 import { setupTestEnv, type TestEnv, webAgent } from "./helpers";
 
@@ -162,12 +166,84 @@ describe("imports", () => {
     expect((await alice.del(`${API}/imports/${first.id}/data`)).status).toBe(409);
   });
 
-  it("cancels an import that's waiting to run", async () => {
+  it("cancels an import that's waiting to run, and can try it again", async () => {
     const imp = await upload();
     await waitFor(imp.id, (i) => i.status === "ready");
     const res = await alice.post(`${API}/imports/${imp.id}/cancel`);
     expect(res.body.status).toBe("cancelled");
     expect((await alice.post(`${API}/imports/${imp.id}/run`, { sections: [] })).status).toBe(409);
+    // Its files and analysis were kept: back to ready, as it was.
+    const again = await alice.post(`${API}/imports/${imp.id}/retry`);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ status: "ready", error: null, stats: null });
+    expect((again.body as ImportDto).sections[0]!.analysis!.sources).toHaveLength(3);
+    expect((await alice.post(`${API}/imports/${imp.id}/retry`)).status).toBe(409); // not cancelled now
+    expect((await alice.post(`${API}/imports/${imp.id}/cancel`)).body.status).toBe("cancelled");
+  });
+
+  it("cancelling a run removes what it had written; it can then be tried again or deleted", async () => {
+    const imp = await upload();
+    await waitFor(imp.id, (i) => i.status === "ready");
+    const run = (mapping: Record<string, unknown>) =>
+      alice.post(`${API}/imports/${imp.id}/run`, {
+        sections: [{ importerId: "google-records", mapping, options: {} }],
+      });
+
+    // Cancel arrives once the importer has written everything (but before the run finishes).
+    const importer = getImporter("google-records")!;
+    const realRun = importer.run;
+    importer.run = async (files, sink, rc) => {
+      await realRun.call(importer, files, sink, rc);
+      await env.ctx.redis.set(keys.importCancel(imp.id), "1");
+      await new Promise((resolve) => rc.signal.addEventListener("abort", resolve));
+      throw rc.signal.reason;
+    };
+    try {
+      expect((await run({ [TAG_A]: { kind: "new", name: "Cancelled Pixel", sourceType: "import" } })).status).toBe(200);
+      const cancelled = await waitFor(imp.id, (i) => i.status !== "running");
+      expect(cancelled).toMatchObject({ status: "cancelled", stats: null, error: null, progress: null });
+    } finally {
+      importer.run = realRun;
+    }
+    expect(await countPoints("import_id = $1", [imp.id])).toBe(0);
+    const tracks = (await alice.get(`${API}/tracks`)).body.items as Track[];
+    expect(tracks.find((t) => t.name === "Cancelled Pixel")).toBeUndefined();
+    expect(tracks.find((t) => t.originKey === NO_TAG)).toBeUndefined();
+
+    // Try again with other choices: the last run's are offered, and this time it runs through.
+    const ready = (await alice.post(`${API}/imports/${imp.id}/retry`)).body as ImportDto;
+    expect(ready.status).toBe("ready");
+    expect(ready.run?.sections[0]!.mapping[TAG_A]).toMatchObject({ name: "Cancelled Pixel" });
+    await run({ [TAG_A]: { kind: "new", name: "Second Try", sourceType: "import" }, [TAG_B]: { kind: "skip" } });
+    const done = await waitFor(imp.id, (i) => i.status === "done");
+    expect(done.stats).toMatchObject({ inserted: { points: 3 } });
+
+    // A run a restart cut short comes back (stalled job): it clears what it wrote and starts over.
+    // Rebuild that state: the files a finished run removed, and the row as the run left it.
+    const pixel = done.stats!.createdTrackIds;
+    const stored = path.join(dataDir, "uploads", imp.id, "files", "Location History");
+    await mkdir(stored, { recursive: true });
+    for (const f of ["Records.json", "Settings.json"]) await copyFile(path.join(FIXTURES, f), path.join(stored, f));
+    await env.ctx.pool.query(
+      `UPDATE imports SET status = 'running', progress = '{"phase":"importing"}' WHERE id = $1`,
+      [imp.id],
+    );
+    for (let i = 0; i < 100 && (await env.ctx.queues.imports.getJob(`run:${imp.id}`)); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await enqueueImport(env.ctx.queues, imp.id, "run");
+    const rerun = await waitFor(imp.id, (i) => i.status === "done");
+    expect(rerun.stats).toMatchObject({ inserted: { points: 3 } }); // not duplicates: the first go was removed
+    expect(rerun.stats!.createdTrackIds.some((id) => pixel.includes(id))).toBe(false);
+
+    // A done import holds data: undo first, then delete.
+    expect((await alice.del(`${API}/imports/${imp.id}`)).status).toBe(409);
+    // An undo whose job was lost (left "undoing" for good) is picked up again when a worker starts.
+    await env.ctx.pool.query(`UPDATE imports SET progress = '{"phase":"undoing"}' WHERE id = $1`, [imp.id]);
+    expect(await resumeImports(env.ctx)).toBeGreaterThanOrEqual(1);
+    await waitFor(imp.id, (i) => i.status === "undone");
+    expect((await alice.del(`${API}/imports/${imp.id}`)).status).toBe(204);
+    expect((await alice.get(`${API}/imports/${imp.id}`)).status).toBe(404);
   });
 
   it("imports from the admin inbox, and refuses paths outside it", async () => {

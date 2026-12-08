@@ -332,22 +332,45 @@ interface SectionState {
   options: Record<string, string | number | boolean>;
 }
 
-function initialSection(section: ImportSection, importer: ImporterInfo | undefined): SectionState {
+/** A run's target back into the picker's state (null when it can't be shown: a group, a track that's gone). */
+function fromTarget(t: SourceTarget, label: string, hasTrack: (id: string) => boolean): TargetState | null {
+  if (t.kind === "skip") return { mode: "skip", name: label, trackId: null };
+  if (t.kind === "existing") return hasTrack(t.trackId) ? { mode: "existing", name: label, trackId: t.trackId } : null;
+  return t.group ? null : { mode: "new", name: t.name, trackId: null };
+}
+
+/**
+ * The form for one section: the importer's defaults, or what an earlier run of this import chose
+ * (an import that was cancelled and is being tried again). Device grouping starts from scratch.
+ */
+function initialSection(
+  section: ImportSection,
+  importer: ImporterInfo | undefined,
+  prev: RunSection | undefined,
+  hasTrack: (id: string) => boolean,
+): SectionState {
   const targets: Record<string, TargetState> = {};
   for (const s of section.analysis?.sources ?? []) {
-    targets[s.key] = s.existingTrackId
-      ? { mode: "existing", name: s.label, trackId: s.existingTrackId }
-      : { mode: "new", name: s.label, trackId: null };
+    const was = prev?.mapping[s.key];
+    targets[s.key] =
+      (was && fromTarget(was, s.label, hasTrack)) ??
+      (s.existingTrackId
+        ? { mode: "existing", name: s.label, trackId: s.existingTrackId }
+        : { mode: "new", name: s.label, trackId: null });
   }
   const options: SectionState["options"] = {};
   for (const o of importer?.options ?? []) if (o.default !== undefined) options[o.key] = o.default;
   return {
-    skip: false,
+    skip: prev?.skip ?? false,
     targets,
     grouping: section.analysis?.groups?.length ? initialGrouping(section.analysis) : undefined,
     // Leftovers that no track was recording are skipped unless you pick a track (ADR 0016).
-    fallback: { mode: "skip", name: "", trackId: null },
-    options,
+    fallback: (prev?.defaultTarget && fromTarget(prev.defaultTarget, "", hasTrack)) ?? {
+      mode: "skip",
+      name: "",
+      trackId: null,
+    },
+    options: { ...options, ...prev?.options },
   };
 }
 
@@ -565,12 +588,19 @@ function ReadyImport({ imp, importers, tracks }: { imp: ImportDto; importers: Im
   const queryClient = useQueryClient();
   const tz = user.timezone;
   const importerOf = (id: string) => importers.find((i) => i.id === id);
-  const [states, setStates] = useState<SectionState[]>(() =>
-    imp.sections.map((s) => initialSection(s, importerOf(s.importerId))),
-  );
-  const [from, setFrom] = useState<string | null>(null);
-  const [to, setTo] = useState<string | null>(null);
   const writable = tracks.filter((t) => t.access !== "read");
+  const [states, setStates] = useState<SectionState[]>(() =>
+    imp.sections.map((s) =>
+      initialSection(
+        s,
+        importerOf(s.importerId),
+        imp.run?.sections.find((r) => r.importerId === s.importerId),
+        (id) => writable.some((t) => t.id === id),
+      ),
+    ),
+  );
+  const [from, setFrom] = useState<string | null>(imp.run?.from ? dayKey(imp.run.from, tz) : null);
+  const [to, setTo] = useState<string | null>(imp.run?.to ? dayKey(imp.run.to - 1, tz) : null);
 
   const run = useMutation({
     mutationFn: () => {
@@ -655,6 +685,9 @@ function ReadyImport({ imp, importers, tracks }: { imp: ImportDto; importers: Im
   );
 }
 
+/** A cancelled run is taking back what it wrote. */
+const isCancelling = (imp: ImportDto) => imp.progress?.phase === "cancelling";
+
 function CancelButton({ imp }: { imp: ImportDto }) {
   const queryClient = useQueryClient();
   const cancel = useMutation({
@@ -663,7 +696,11 @@ function CancelButton({ imp }: { imp: ImportDto }) {
     onError: (err) => notifyError(err),
   });
   return (
-    <Button variant="default" onClick={() => cancel.mutate()} loading={cancel.isPending}>
+    <Button
+      variant="default"
+      onClick={() => cancel.mutate()}
+      loading={cancel.isPending || isCancelling(imp)}
+      title={imp.status === "running" ? "Stops the import and removes what it has added so far" : undefined}>
       Cancel
     </Button>
   );
@@ -676,7 +713,7 @@ function ProgressView({ imp }: { imp: ImportDto }) {
     <Stack gap="xs">
       <Text size="sm">
         {p?.section ? `${p.section}: ` : ""}
-        {p?.phase ?? imp.status}
+        {isCancelling(imp) ? "cancelling: removing what it had added" : (p?.phase ?? imp.status)}
         {p?.rows ? ` · ${formatCount(p.rows)} records` : ""}
         {p?.bytesTotal ? ` · ${formatBytes(p.bytesDone ?? 0)} of ${formatBytes(p.bytesTotal)}` : ""}
       </Text>
@@ -696,7 +733,9 @@ function ActiveImport({ imp, importers, tracks }: { imp: ImportDto; importers: I
               {formatBytes(imp.files.reduce((s, f) => s + f.size, 0))} · started {formatAgo(imp.createdAt)}
             </Text>
           </div>
-          <Badge color={STATUS_COLOR[imp.status]}>{imp.status}</Badge>
+          <Badge color={isCancelling(imp) ? "gray" : STATUS_COLOR[imp.status]}>
+            {isCancelling(imp) ? "cancelling" : imp.status}
+          </Badge>
         </Group>
         {imp.status === "ready" ? (
           <ReadyImport imp={imp} importers={importers} tracks={tracks} />
@@ -742,18 +781,54 @@ function lastDay(imp: ImportDto, tz: string): string | null {
   return to > 0 ? dayKey(to, tz) : null;
 }
 
+/** Data it wrote is still there: undo it to remove that. */
+const holdsData = (imp: ImportDto) =>
+  imp.status === "done" ||
+  (imp.status === "failed" && imp.startedAt !== null) ||
+  // Cancelled before cancelling took its data back.
+  (imp.status === "cancelled" && imp.stats !== null);
+
+/** Cancelled (with nothing kept): its files and analysis are still there to run again. */
+const canRetry = (imp: ImportDto) => imp.status === "cancelled" && imp.stats === null;
+
+const canDelete = (imp: ImportDto) =>
+  imp.status === "undone" || canRetry(imp) || (imp.status === "failed" && imp.startedAt === null);
+
+function resultLine(imp: ImportDto): string {
+  if (imp.error) return imp.error;
+  if (canRetry(imp)) return "Stopped; nothing was kept";
+  return statsLine(imp);
+}
+
 function History({ items, tracks }: { items: ImportDto[]; tracks: Track[] }) {
   const user = useUser();
   const queryClient = useQueryClient();
-  const [confirm, setConfirm] = useState<ImportDto | null>(null);
+  const [confirm, setConfirm] = useState<{ imp: ImportDto; action: "undo" | "delete" } | null>(null);
   const [details, setDetails] = useState<ImportDto | null>(null);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: qk.imports });
   const undo = useMutation({
     mutationFn: (id: string) => api.imports.undo(id),
     onSuccess: () => {
       setConfirm(null);
-      void queryClient.invalidateQueries({ queryKey: qk.imports });
+      refresh();
     },
     onError: (err) => notifyError(err, "Couldn't undo"),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.imports.remove(id),
+    onSuccess: () => {
+      setConfirm(null);
+      refresh();
+    },
+    onError: (err) => notifyError(err, "Couldn't delete"),
+  });
+  const retry = useMutation({
+    mutationFn: (id: string) => api.imports.retry(id),
+    onSuccess: () => {
+      refresh();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    onError: (err) => notifyError(err, "Couldn't try again"),
   });
   const trackName = (id: string) => tracks.find((t) => t.id === id)?.name;
 
@@ -794,7 +869,7 @@ function History({ items, tracks }: { items: ImportDto[]; tracks: Track[] }) {
                     </Badge>
                   </Table.Td>
                   <Table.Td>
-                    <Text size="sm">{imp.error ?? statsLine(imp)}</Text>
+                    <Text size="sm">{resultLine(imp)}</Text>
                     {(imp.stats?.rejected || imp.stats?.unresolved) && (
                       <Anchor size="xs" onClick={() => setDetails(imp)}>
                         details
@@ -811,9 +886,35 @@ function History({ items, tracks }: { items: ImportDto[]; tracks: Track[] }) {
                           View on map
                         </Button>
                       )}
-                      {["done", "failed", "cancelled"].includes(imp.status) && !undoing && (
-                        <Button size="xs" variant="light" color="red" onClick={() => setConfirm(imp)}>
+                      {holdsData(imp) && !undoing && (
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          onClick={() => setConfirm({ imp, action: "undo" })}>
                           Undo
+                        </Button>
+                      )}
+                      {canRetry(imp) && (
+                        <Button
+                          size="xs"
+                          variant="light"
+                          loading={retry.isPending && retry.variables === imp.id}
+                          onClick={() => retry.mutate(imp.id)}>
+                          Try again
+                        </Button>
+                      )}
+                      {canDelete(imp) && (
+                        <Button
+                          size="xs"
+                          variant="subtle"
+                          color="red"
+                          loading={remove.isPending && remove.variables === imp.id}
+                          onClick={() =>
+                            // A cancelled import still has its files; deleting those is worth a check.
+                            canRetry(imp) ? setConfirm({ imp, action: "delete" }) : remove.mutate(imp.id)
+                          }>
+                          Delete
                         </Button>
                       )}
                     </Group>
@@ -825,19 +926,38 @@ function History({ items, tracks }: { items: ImportDto[]; tracks: Track[] }) {
         </Table>
       </Paper>
 
-      <Modal opened={confirm !== null} onClose={() => setConfirm(null)} title="Undo this import?">
-        {confirm && (
+      <Modal
+        opened={confirm !== null}
+        onClose={() => setConfirm(null)}
+        title={confirm?.action === "delete" ? "Delete this import?" : "Undo this import?"}>
+        {confirm?.action === "undo" && (
           <Stack>
             <Text size="sm">
-              This deletes everything this import added ({statsLine(confirm)}). Tracks it created are deleted if they
-              end up empty. Data that was already there before the import is kept.
+              This deletes everything this import added ({statsLine(confirm.imp)}). Tracks it created are deleted if
+              they end up empty. Data that was already there before the import is kept.
             </Text>
             <Group justify="end">
               <Button variant="default" onClick={() => setConfirm(null)}>
                 Keep it
               </Button>
-              <Button color="red" loading={undo.isPending} onClick={() => undo.mutate(confirm.id)}>
+              <Button color="red" loading={undo.isPending} onClick={() => undo.mutate(confirm.imp.id)}>
                 Undo import
+              </Button>
+            </Group>
+          </Stack>
+        )}
+        {confirm?.action === "delete" && (
+          <Stack>
+            <Text size="sm">
+              This removes it from the list and deletes its uploaded files, so it can't be tried again. Nothing from it
+              was kept in your tracks.
+            </Text>
+            <Group justify="end">
+              <Button variant="default" onClick={() => setConfirm(null)}>
+                Keep it
+              </Button>
+              <Button color="red" loading={remove.isPending} onClick={() => remove.mutate(confirm.imp.id)}>
+                Delete import
               </Button>
             </Group>
           </Stack>

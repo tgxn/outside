@@ -245,9 +245,14 @@ export class ApiClient {
     fromInbox: (inboxPath: string) => this.post<ImportDto>("/imports", { inboxPath }),
     inbox: () => this.get<ListResponse<InboxEntry>>("/imports/inbox"),
     run: (id: string, b: RunImportRequest) => this.post<ImportDto>(`/imports/${id}/run`, b),
+    /** Stops it; a run takes back what it had written. */
     cancel: (id: string) => this.post<ImportDto>(`/imports/${id}/cancel`),
+    /** A cancelled import back to ready, to run again with other choices. */
+    retry: (id: string) => this.post<ImportDto>(`/imports/${id}/retry`),
     /** Undo: deletes everything the import wrote. */
     undo: (id: string) => this.del<ImportDto>(`/imports/${id}/data`),
+    /** Removes the record (undone, cancelled, or failed before it ran). */
+    remove: (id: string) => this.del<void>(`/imports/${id}`),
     uploadUrl: () => this.url("/imports"),
   };
 

@@ -11,7 +11,16 @@ import { bodyOf, idParam, str } from "../../lib/body";
 import { badRequest, conflict, forbidden } from "../../lib/errors";
 import { newId } from "../../lib/ids";
 import { requireTrackAccess } from "../tracks/service";
-import { cancelImport, importDto, listImports, requireImport, updateImport, type StoredAnalysis } from "./service";
+import {
+  cancelImport,
+  deleteImport,
+  importDto,
+  listImports,
+  requireImport,
+  retryImport,
+  updateImport,
+  type StoredAnalysis,
+} from "./service";
 import { inboxFiles, listInbox, receiveUpload } from "./storage";
 
 const target = z.discriminatedUnion("kind", [
@@ -119,9 +128,23 @@ export function importRoutes(ctx: AppContext): Router {
     res.json(await importDto(ctx, next));
   });
 
+  /** Stop it; a run takes back what it had written. The files stay, to try again or delete. */
   r.post("/imports/:id/cancel", requireUploader, async (req, res) => {
     const row = await requireImport(ctx, userOf(req).id, idParam(req, "id", "Import"));
     res.json(await importDto(ctx, await cancelImport(ctx, row)));
+  });
+
+  /** A cancelled import goes back to `ready` (or to analysing) to run again with other choices. */
+  r.post("/imports/:id/retry", requireUploader, async (req, res) => {
+    const row = await requireImport(ctx, userOf(req).id, idParam(req, "id", "Import"));
+    res.json(await importDto(ctx, await retryImport(ctx, row)));
+  });
+
+  /** Remove the record and its files. Only once it holds no data (undone, cancelled, failed before running). */
+  r.delete("/imports/:id", requireUploader, async (req, res) => {
+    const row = await requireImport(ctx, userOf(req).id, idParam(req, "id", "Import"));
+    await deleteImport(ctx, row);
+    res.status(204).end();
   });
 
   /** Undo: removes everything the import wrote (runs in the worker; watch status → "undone"). */
