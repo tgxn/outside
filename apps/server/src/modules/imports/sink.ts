@@ -155,9 +155,16 @@ export class RunState {
     return !((from !== undefined && end < from) || (to !== undefined && ts > to));
   }
 
-  touch(trackId: string, created = false): void {
-    if (!this.stats.trackIds.includes(trackId)) this.stats.trackIds.push(trackId);
+  async touch(trackId: string, created = false): Promise<void> {
+    const known = this.stats.trackIds.includes(trackId);
+    if (!known) this.stats.trackIds.push(trackId);
     if (created) this.stats.createdTrackIds.push(trackId);
+    if (known && !created) return;
+    // Stored straight away, so a run a restart cut short can still be rolled back.
+    await this.ctx.pool.query("UPDATE imports SET stats = $2 WHERE id = $1", [
+      this.importId,
+      JSON.stringify(this.stats),
+    ]);
   }
 
   /** Key used to recognise a place we already have: the Google place ID, else source + name + position. */
@@ -324,7 +331,7 @@ export class ServerSink implements ImportSink {
         await this.run.setOrigin(key, target.trackId);
         this.tagged.add(key);
       }
-      this.run.touch(target.trackId);
+      await this.run.touch(target.trackId);
       return target.trackId;
     }
     const create = async (name: string, sourceType: TrackSourceType, color?: string): Promise<string> => {
@@ -336,7 +343,7 @@ export class ServerSink implements ImportSink {
         originKey: key,
         preset,
       });
-      this.run.touch(t.id, true);
+      await this.run.touch(t.id, true);
       return t.id;
     };
     // Already routed (a re-import, or another section of this run created it).
@@ -349,11 +356,11 @@ export class ServerSink implements ImportSink {
         return existing ?? create(target.name, target.sourceType, target.color);
       });
       if (key !== null && known !== trackId) await this.run.setOrigin(key, trackId);
-      this.run.touch(trackId);
+      await this.run.touch(trackId);
       return trackId;
     }
     if (known) {
-      this.run.touch(known);
+      await this.run.touch(known);
       return known;
     }
     const found = this.sources.get(key ?? "");

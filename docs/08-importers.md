@@ -57,10 +57,14 @@ stateDiagram-v2
   ready --> running: POST /imports/id/run (mapping + options)
   running --> done
   running --> failed
-  running --> cancelled: POST /imports/id/cancel
+  running --> cancelled: POST /imports/id/cancel (takes back what it wrote)
+  analysing --> cancelled
+  ready --> cancelled
+  cancelled --> ready: POST /imports/id/retry
   done --> undone: DELETE /imports/id/data
   failed --> undone
-  cancelled --> undone
+  cancelled --> [*]: DELETE /imports/id
+  undone --> [*]: DELETE /imports/id
 ```
 
 - **Upload.** busboy streams to `DATA_DIR/uploads/<importId>/files/` (folder paths are kept, so a dropped folder keeps its structure) and records a `sha256` per file; the total is capped by `UPLOAD_MAX_BYTES`. Admins can instead pick a file or folder in `DATA_DIR/inbox/` (for huge exports copied onto the server); symlinks placed there are followed, `..` is not. Inbox files are hashed by the analyse job. The web warns if a file with the same `sha256` was imported before.
@@ -72,10 +76,13 @@ stateDiagram-v2
   4. stamps `import_id` on every row it creates, and gives places, collections and folders a fresh sync `seq` so phones pull them;
   5. applies the run's `from`/`to` filter, counting what it drops.
 
-  Progress is written to `imports.progress` at most once a second and sent as the `import` SSE event, to the import's owner only. Cancelling sets `job:cancel:<importId>` in Redis; the job checks it every second.
+  Progress is written to `imports.progress` at most once a second and sent as the `import` SSE event, to the import's owner only. The tracks a run touches and creates go into `imports.stats` as soon as it touches them, so a run cut short can still be rolled back.
 
-- **After run.** Point counts and first/last times are recomputed for every touched track, and the stored files are deleted. Each touched track should then get a **full re-run** processing job for the imported range; that arrives with processing (step 4).
-- **Undo** (a worker job): deletes the import's points, segments, activities and lines/areas (and any others in collections it made), and **soft-deletes** its places, notes, collections and folders with a new `seq` so phones remove them too. Track stats are refreshed, and tracks the import created that are now empty (and have no device) are deleted. A point that a later import also contained is removed too, because only the first import that wrote it owns it.
+- **After run.** Point counts and first/last times are recomputed for every touched track, each gets a **full re-run** processing job, and the stored files are deleted.
+- **Cancel.** Sets `job:cancel:<importId>` in Redis; the job checks it when it starts and then every second. A cancelled **run takes back what it had written** in the same job (phase `cancelling`, then the same clean-up as undo), so a cancelled import never holds data. It keeps its files and analysis, and from there it can be **tried again** (back to `ready`, with the last run's choices offered in the form; back to analysing if it was cancelled before analysis finished) or **deleted**. If that clean-up fails, the import ends `failed` with the error, and undo can be asked for. Imports cancelled before this behaviour kept their partial data (`stats` set): those still need undoing.
+- **Undo** (a worker job): deletes the import's points, segments, activities and lines/areas (and any others in collections it made), and **soft-deletes** its places, notes, collections and folders with a new `seq` so phones remove them too. Tracks the import created that are now empty (and have no device) are deleted; the other tracks it touched get their stats refreshed and a full re-run. A point that a later import also contained is removed too, because only the first import that wrote it owns it. If undo fails, the import keeps its status with the error, and undo can be asked for again.
+- **Delete** removes the record and any files it kept. Only for an import that holds no data: undone, cancelled, or failed before it ran. Its soft-deleted places and collections stay as tombstones for sync, with `import_id` cleared.
+- **Restarts.** The worker re-queues an import job whose worker went away (Bee-Queue's stalled-job check, every 30 s), and when it starts it queues again the job of any import left half-way (`uploaded`, `analysing`, `running`, or an `undo…` phase) whose job is gone altogether. Analyse and undo simply run again; a run whose phase is no longer `queued` was cut short, so it clears what it wrote first and starts over.
 
 Imports are **idempotent**. Importing the same files twice gives `duplicates` rather than double data: with the reference export, a second run of Records.json reported all 2,490,835 points as duplicates and created no tracks.
 
@@ -93,8 +100,8 @@ Imports are **idempotent**. Importing the same files twice gives `duplicates` ra
    - an options form generated from the importer's `options` (for GPX and GeoJSON this includes the choice between **track points** and **collection**);
    - a picker for records without a device of their own (Semantic History visits Google didn't attribute);
    - **only from / only until** dates for the whole run.
-3. **Run.** Live progress bar and row counts, with a cancel button.
-4. **History.** Past imports with status, stats (inserted, duplicates, rejected), the tracks they touched, links to view the imported range on the map, and an **Undo** button (with confirmation).
+3. **Run.** Live progress bar and row counts, with a cancel button (cancelling removes what the run has added so far).
+4. **History.** Past imports with status, stats (inserted, duplicates, rejected), the tracks they touched, links to view the imported range on the map, and per import: **Undo** (with confirmation) while it holds data, **Try again** for a cancelled one, and **Delete** once it holds none.
 
 ## Importer catalogue
 

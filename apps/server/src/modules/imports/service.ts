@@ -1,6 +1,9 @@
 // Import lifecycle (docs/08-importers.md#lifecycle):
-// uploaded → analysing → ready → running → done | failed | cancelled → undone.
+// uploaded → analysing → ready → running → done | failed → undone → (deleted).
+// Cancelling removes whatever the run had written, keeps the files, and leaves `cancelled`: from
+// there it can be tried again (back to ready) or deleted.
 // The API creates rows and enqueues jobs; the worker runs analyse / run / undo.
+import { access } from "node:fs/promises";
 import { getImporter, planSections, type ImportFile } from "@outside/importers";
 import {
   trackExportOriginId,
@@ -15,9 +18,10 @@ import {
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type { AppContext } from "../../context";
 import { imports, trackOrigins, users, type ImportRow, type UserRow } from "../../db/schema";
-import type { ImportJob } from "../../jobs/queues";
+import { enqueueImport, type ImportJob } from "../../jobs/queues";
+import { inTx } from "../places/common";
 import { requestFullRun } from "../processing/service";
-import { notFound } from "../../lib/errors";
+import { conflict, notFound } from "../../lib/errors";
 import { keys } from "../../redis";
 import { originTrackOf, RunState, ServerSink } from "./sink";
 import { cleanupFiles, expandFiles, sha256File, type StoredFile } from "./storage";
@@ -51,13 +55,14 @@ export function toImportDto(row: ImportRow, duplicateOf: string[] = []): ImportD
   };
 }
 
-/** Earlier, not-undone imports of this owner that had a file with the same hash. */
+/** Earlier imports of this owner that had a file with the same hash and still hold their data. */
 export async function duplicatesOf(ctx: AppContext, row: ImportRow): Promise<string[]> {
   const hashes = row.files.map((f) => f.sha256).filter((h) => h !== "");
   if (hashes.length === 0) return [];
   const { rows } = await ctx.pool.query<{ id: string }>(
     `SELECT id FROM imports
-      WHERE owner_id = $1 AND id <> $2 AND status <> 'undone' AND created_at < $3
+      WHERE owner_id = $1 AND id <> $2 AND created_at < $3
+        AND status <> 'undone' AND NOT (status = 'cancelled' AND stats IS NULL)
         AND EXISTS (SELECT 1 FROM jsonb_array_elements(files) f WHERE f->>'sha256' = ANY($4::text[]))`,
     [row.ownerId, row.id, row.createdAt, hashes],
   );
@@ -157,16 +162,28 @@ class CancelledError extends Error {
   }
 }
 
-/** An AbortSignal that fires when someone sets job:cancel:<id> (checked every second). */
-function cancelWatcher(ctx: AppContext, importId: string): { signal: AbortSignal; stop: () => void } {
+/**
+ * An AbortSignal that fires when someone sets job:cancel:<id> (checked every second). `check()`
+ * looks right away and throws if it's set: a job cancelled while queued stops before it writes.
+ */
+function cancelWatcher(
+  ctx: AppContext,
+  importId: string,
+): { signal: AbortSignal; check: () => Promise<void>; stop: () => void } {
   const ac = new AbortController();
-  const timer = setInterval(() => {
-    void ctx.redis.exists(keys.importCancel(importId)).then((n) => {
-      if (n > 0) ac.abort(new CancelledError());
-    });
-  }, 1000);
+  const poll = async () => {
+    if ((await ctx.redis.exists(keys.importCancel(importId))) > 0) ac.abort(new CancelledError());
+  };
+  const timer = setInterval(() => void poll().catch(() => undefined), 1000);
   timer.unref();
-  return { signal: ac.signal, stop: () => clearInterval(timer) };
+  return {
+    signal: ac.signal,
+    check: async () => {
+      await poll();
+      ac.signal.throwIfAborted();
+    },
+    stop: () => clearInterval(timer),
+  };
 }
 
 const isCancel = (err: unknown, signal: AbortSignal): boolean =>
@@ -176,6 +193,23 @@ const errMessage = (err: unknown): string => (err instanceof Error ? err.message
 
 // ---------------------------------------------------------------------------------------------
 // Jobs
+
+/**
+ * Queue again the job of every import left half-way whose job is gone (it failed outright, or an
+ * older build lost it), so nothing stays stuck in "undoing" or "running". A job still queued or
+ * running keeps its id, so it isn't doubled. Each job copes with running again.
+ */
+export async function resumeImports(ctx: AppContext): Promise<number> {
+  const { rows } = await ctx.pool.query<{ id: string; status: ImportStatus; phase: string | null }>(
+    `SELECT id, status, progress->>'phase' AS phase FROM imports
+      WHERE status IN ('uploaded', 'analysing', 'running') OR progress->>'phase' LIKE 'undo%'`,
+  );
+  for (const r of rows) {
+    const kind = r.phase?.startsWith("undo") ? "undo" : r.status === "running" ? "run" : "analyse";
+    await enqueueImport(ctx.queues, r.id, kind);
+  }
+  return rows.length;
+}
 
 export async function processImportJob(ctx: AppContext, job: ImportJob): Promise<void> {
   const row = await loadImport(ctx, job.importId);
@@ -231,8 +265,11 @@ async function analyse(ctx: AppContext, start: ImportRow): Promise<void> {
       progress: null,
       finishedAt: new Date(),
     });
-    await cleanupFiles(ctx.config, row.id);
-    if (!cancelled) ctx.log.error({ err, importId: row.id }, "import analyse failed");
+    // A cancelled import keeps its files, so it can be tried again.
+    if (!cancelled) {
+      await cleanupFiles(ctx.config, row.id);
+      ctx.log.error({ err, importId: row.id }, "import analyse failed");
+    }
   } finally {
     cancel.stop();
     await ctx.redis.del(keys.importCancel(row.id));
@@ -257,11 +294,30 @@ async function markExistingTracks(ctx: AppContext, ownerId: string, a: ImportAna
 
 async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
   if (start.status !== "running") return;
+  // The run route leaves the phase at "queued". Anything else means an earlier attempt was cut
+  // short (a restart; the stalled job came back): clear what it wrote and start again.
+  if ((start.progress as ImportProgress | null)?.phase !== "queued") {
+    ctx.log.warn({ importId: start.id }, "import run was interrupted; starting it again");
+    await updateImport(ctx, start, { progress: { phase: "restarting" } });
+    try {
+      await removeImportData(ctx, start.id, start.stats as ImportStats | null);
+    } catch (err) {
+      ctx.log.error({ err, importId: start.id }, "clearing an interrupted import run failed");
+      await updateImport(ctx, start, {
+        status: "failed",
+        error: `Interrupted, and removing what it had imported failed (undo it to try again): ${errMessage(err)}`,
+        progress: null,
+        finishedAt: new Date(),
+      });
+      await cleanupFiles(ctx.config, start.id);
+      return;
+    }
+  }
   const t0 = Date.now();
   const request = start.options as RunImportRequest;
   const stored = start.analysis as StoredAnalysis;
   const [owner] = await ctx.db.select().from(users).where(eq(users.id, start.ownerId));
-  let row = await updateImport(ctx, start, { progress: { phase: "starting" } });
+  let row = await updateImport(ctx, start, { progress: { phase: "starting" }, stats: null, error: null });
   const progress = new ProgressWriter(ctx, row);
   const cancel = cancelWatcher(ctx, row.id);
   const state = new RunState(ctx, row.id, owner as UserRow, {
@@ -272,6 +328,7 @@ async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
   let status: ImportStatus = "done";
   let error: string | null = null;
   try {
+    await cancel.check();
     for (const rs of request.sections) {
       if (rs.skip) continue;
       const section = stored.sections.find((s) => s.importerId === rs.importerId);
@@ -300,9 +357,10 @@ async function runImport(ctx: AppContext, start: ImportRow): Promise<void> {
     }
   } finally {
     cancel.stop();
-    await ctx.redis.del(keys.importCancel(row.id));
   }
   await progress.done();
+  if (status === "cancelled") return rollBackCancelled(ctx, row, state);
+  await ctx.redis.del(keys.importCancel(row.id));
   row = await updateImport(ctx, row, { progress: { phase: "updating tracks" } });
   await refreshTrackStats(ctx, state.stats.trackIds);
   // Re-process every touched track (cleaning, stays, day summaries).
@@ -332,13 +390,53 @@ export async function refreshTrackStats(ctx: AppContext, trackIds: string[]): Pr
 }
 
 /**
- * Undo: delete everything the import wrote. Synced content (places, tags) is soft-deleted with a
- * new seq so phones remove it too. Tracks the import created that end up empty are deleted.
+ * A cancelled run takes back what it had written, then waits as `cancelled` with its files, to be
+ * tried again or deleted. If that clean-up fails, the import ends `failed` so it can be undone.
+ */
+async function rollBackCancelled(ctx: AppContext, start: ImportRow, state: RunState): Promise<void> {
+  const row = await updateImport(ctx, start, { progress: { phase: "cancelling" } });
+  try {
+    await removeImportData(ctx, row.id, state.stats);
+    await updateImport(ctx, row, { status: "cancelled", stats: null, progress: null, finishedAt: new Date() });
+  } catch (err) {
+    ctx.log.error({ err, importId: row.id }, "removing a cancelled import's data failed");
+    await updateImport(ctx, row, {
+      status: "failed",
+      error: `Cancelled, but removing what it had imported failed (undo it to try again): ${errMessage(err)}`,
+      stats: state.stats,
+      progress: null,
+      finishedAt: new Date(),
+    });
+    await cleanupFiles(ctx.config, row.id);
+  } finally {
+    await ctx.redis.del(keys.importCancel(row.id));
+  }
+}
+
+/**
+ * Undo: delete everything the import wrote (see removeImportData) and mark it `undone`. A failure
+ * puts the import back as it was, with the error, so the undo can be asked for again.
  */
 async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
   if (start.status === "undone") return;
-  const row = await updateImport(ctx, start, { progress: { phase: "undoing" } });
-  const id = row.id;
+  const row = await updateImport(ctx, start, { progress: { phase: "undoing" }, error: null });
+  try {
+    await removeImportData(ctx, row.id, row.stats as ImportStats | null);
+  } catch (err) {
+    ctx.log.error({ err, importId: row.id }, "import undo failed");
+    await updateImport(ctx, row, { progress: null, error: `Undo failed: ${errMessage(err)}` });
+    return;
+  }
+  await updateImport(ctx, row, { status: "undone", progress: null, finishedAt: new Date() });
+  await cleanupFiles(ctx.config, row.id);
+}
+
+/**
+ * Delete everything an import wrote. Synced content (places, tags) is soft-deleted with a new seq
+ * so phones remove it too. Tracks the import created that end up empty are deleted; the others it
+ * touched get their stats refreshed and a full processing run. Safe to run again.
+ */
+async function removeImportData(ctx: AppContext, id: string, stats: ImportStats | null): Promise<void> {
   const q = (sql: string) => ctx.pool.query(sql, [id]);
   await q("DELETE FROM points WHERE import_id = $1");
   await q("DELETE FROM segments WHERE import_id = $1");
@@ -353,9 +451,8 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
   // collections it made (they'd be left in a deleted collection).
   await q("DELETE FROM layer_features WHERE import_id = $1");
   await q("DELETE FROM layer_features WHERE tag_id IN (SELECT id FROM tags WHERE import_id = $1)");
-  const stats = row.stats as ImportStats | null;
-  await refreshTrackStats(ctx, stats?.trackIds ?? []);
-  for (const id of stats?.trackIds ?? []) await requestFullRun(ctx, id);
+  const touched = stats?.trackIds ?? [];
+  await refreshTrackStats(ctx, touched);
   // Tracks it created that are now empty go too. Processed output (versions, pipeline segments)
   // doesn't count: it's derived, and goes with the track.
   const created = stats?.createdTrackIds ?? [];
@@ -370,8 +467,12 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
       [created],
     );
   }
-  await updateImport(ctx, row, { status: "undone", progress: null, finishedAt: new Date() });
-  await cleanupFiles(ctx.config, id);
+  if (touched.length > 0) {
+    const { rows } = await ctx.pool.query<{ id: string }>("SELECT id FROM tracks WHERE id = ANY($1::uuid[])", [
+      touched,
+    ]);
+    for (const t of rows) await requestFullRun(ctx, t.id);
+  }
 }
 
 /** Ask a queued or running job to stop; an import that's only waiting is cancelled straight away. */
@@ -381,10 +482,72 @@ export async function cancelImport(ctx: AppContext, row: ImportRow): Promise<Imp
     return row;
   }
   if (row.status === "uploaded" || row.status === "ready") {
+    // The key stops an analyse job that picked the row up just before this.
     await ctx.redis.set(keys.importCancel(row.id), "1", "EX", 24 * 60 * 60);
-    const next = await updateImport(ctx, row, { status: "cancelled", finishedAt: new Date(), progress: null });
-    await cleanupFiles(ctx.config, row.id);
-    return next;
+    return updateImport(ctx, row, { status: "cancelled", finishedAt: new Date(), progress: null });
   }
   return row;
+}
+
+const allExist = async (paths: string[]): Promise<boolean> =>
+  (
+    await Promise.all(
+      paths.map((p) =>
+        access(p).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    )
+  ).every(Boolean);
+
+/**
+ * Try a cancelled import again: back to `ready` with its analysis (the last run's choices stay in
+ * `run` for the form), or back to analysing if it never got that far.
+ */
+export async function retryImport(ctx: AppContext, row: ImportRow): Promise<ImportRow> {
+  if (row.status !== "cancelled") throw conflict(`Import is ${row.status}; only a cancelled import can be tried again`);
+  // Cancelled before cancelling took its data back (older imports): that has to be undone first.
+  if (row.stats) throw conflict("This import still holds data; undo it first");
+  if (!(await allExist(row.files.map((f) => f.path)))) {
+    throw conflict("This import's files are gone; upload them again");
+  }
+  await ctx.redis.del(keys.importCancel(row.id));
+  const reset = { error: null, progress: null, stats: null, startedAt: null, finishedAt: null };
+  const analysis = row.analysis as StoredAnalysis | null;
+  if (analysis && (await allExist(analysis.fileIndex.map((f) => f.absPath)))) {
+    return updateImport(ctx, row, { ...reset, status: "ready" });
+  }
+  const next = await updateImport(ctx, row, { ...reset, status: "uploaded", analysis: null });
+  await enqueueImport(ctx.queues, row.id, "analyse");
+  return next;
+}
+
+/**
+ * Remove an import from the list, with any files it kept. Only once it holds no data: undone,
+ * cancelled (which takes its data back), or failed before it ran.
+ */
+export async function deleteImport(ctx: AppContext, row: ImportRow): Promise<void> {
+  const holdsNothing =
+    row.status === "undone" ||
+    (row.status === "cancelled" && !row.stats) ||
+    (row.status === "failed" && !row.startedAt);
+  if (!holdsNothing) throw conflict(`Import is ${row.status}; undo it before deleting it`);
+  try {
+    await inTx(ctx, async (c) => {
+      // Synced rows it brought stay as tombstones (phones need the deletion); they let go of it.
+      for (const table of ["places", "notes", "tags", "tag_groups"]) {
+        await c.query(`UPDATE ${table} SET import_id = NULL WHERE import_id = $1 AND deleted_at IS NOT NULL`, [row.id]);
+      }
+      await c.query("DELETE FROM imports WHERE id = $1", [row.id]);
+    });
+  } catch (err) {
+    if ((err as { code?: string }).code === "23503") throw conflict("This import still holds data; undo it first");
+    throw err;
+  }
+  await cleanupFiles(ctx.config, row.id);
+  await ctx.redis.del(keys.importCancel(row.id));
+  await ctx.live
+    .publishImport({ importId: row.id, ownerId: row.ownerId, status: row.status, progress: null })
+    .catch(() => undefined);
 }
