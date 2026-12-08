@@ -194,7 +194,7 @@ Checked end to end with the reference Google export (Records.json, Semantic Hist
 - **Grouping:** 39 devices → **4 suggested tracks** (the main phone chain 2009–2023 with 20 devices, a parallel chain 2015–2022 with 13, SM-S901E with 5, and one 85-point device from 2016 that overlaps everything). Of 15,167 visits and trips Google didn't attribute, all but 25 attached to the track recording at the time.
 - **Group names** use a device Settings.json named only if it recorded at least a quarter of the group's points; otherwise “Google phone <years>”.
 - **`tracks.origin_key` is kept** as an informational “created from” field (the track API shows it); its unique index was dropped and lookups use `track_origins` (migration `0004_maps_and_grouping` copies existing keys).
-- Points that share a track with other sources carry `extra.source` (their origin key).
+- Points that share a track with other sources carry `extra.source` (their origin key), unless the point already names one (an Outside track export of a track that held several sources).
 - **Places by source** (e.g. every Google visited place) go on a map as an `own_content` item with `params.source`, rather than a separate item kind.
 - The **personal map** is created on first use (`GET /maps`, or when a device is created) rather than by a backfill.
 - **`/days`** with `limit=1` answers “previous/next day with data” from one index probe per track instead of grouping every point.

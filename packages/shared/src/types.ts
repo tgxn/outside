@@ -145,6 +145,96 @@ export interface TrackAccessEntry {
   access: "read" | "write";
 }
 
+// ---------- track export (docs/adr/0020-track-export-format.md) ----------
+
+/**
+ * An Outside track export (`GET /tracks/:id/export`), read back by the `outside-track` importer.
+ * The server writes the members in this order, header first and points last, so readers can stream
+ * it in one pass. Points are `IngestPoint`s, the same shape as live ingest.
+ */
+export interface TrackExportFile {
+  format: "outside-track";
+  version: 1;
+  exportedAt: number;
+  /** Server version that wrote it. */
+  generator: string;
+  track: TrackExportTrack;
+  overrides: TrackExportOverride[];
+  activities: TrackExportActivity[];
+  /** Imported visits and trips (processing's own are rebuilt by the importing server). */
+  segments: TrackExportSegment[];
+  points: IngestPoint[];
+}
+
+export interface TrackExportTrack {
+  /** The track's id on the server that exported it. */
+  id: string;
+  name: string;
+  sourceType: TrackSourceType;
+  color: string;
+  icon: string | null;
+  /** Informational "created from" key. */
+  originKey: string | null;
+  /** Import source keys routed to this track, so later imports of the same sources find it. */
+  origins: string[];
+  processing: ProcessingConfig;
+  haPublish: boolean;
+  pointCount: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  createdAt: number;
+}
+
+export interface TrackExportOverride {
+  fromTs: number;
+  toTs: number;
+  action: "exclude" | "include";
+  note: string | null;
+}
+
+export interface TrackExportActivity {
+  externalId: string | null;
+  name: string | null;
+  sport: string;
+  startTs: number;
+  endTs: number;
+  distanceM: number | null;
+  durationS: number | null;
+  movingS: number | null;
+  elevationGainM: number | null;
+  stats: Record<string, unknown> | null;
+  sourceFile: string | null;
+}
+
+export interface TrackExportSegment {
+  source: "google" | "manual";
+  kind: "stay" | "move";
+  startTs: number;
+  endTs: number;
+  /** GeoJSON geometry. */
+  geom: { type: string; coordinates: unknown } | null;
+  mode: string | null;
+  modeConfidence: number | null;
+  distanceM: number | null;
+  stats: Record<string, unknown> | null;
+  /** The visited place, whole. */
+  place: TrackExportPlace | null;
+}
+
+export interface TrackExportPlace {
+  name: string;
+  notes: string | null;
+  /** A point on the place (its centre for a point place). */
+  lat: number;
+  lon: number;
+  radiusM: number | null;
+  source: string;
+  externalIds: Record<string, string> | null;
+  details: Record<string, unknown> | null;
+  sourceTs: number | null;
+  style: ItemStyle | null;
+}
+
 /** Minimal user listing any user can see, for choosing who to share a track with. */
 export interface UserDirectoryEntry {
   id: string;

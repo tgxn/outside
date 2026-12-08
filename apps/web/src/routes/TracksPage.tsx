@@ -74,7 +74,8 @@ export function TracksPage() {
       <Text c="dimmed" size="sm">
         Every device records into its own track; imports create tracks too. Raw points are kept as received; each track
         is cleaned into a processed version (tune it under Processing). Tracks, not devices, are what you share with
-        other people. Click a track to see what's in it.
+        other people. Click a track to see what's in it. Export saves a track as one file that the Imports page of any
+        Outside server can read back.
       </Text>
       {recolor.length > 0 && (
         <Alert color="blue" variant="light">
@@ -146,6 +147,17 @@ export function TracksPage() {
                     {t.access !== "read" && (
                       <Button size="xs" variant="default" onClick={() => setEditing(t)}>
                         {t.access === "owner" ? "Edit & share" : "Edit"}
+                      </Button>
+                    )}
+                    {t.access === "owner" && (
+                      <Button
+                        size="xs"
+                        variant="default"
+                        component="a"
+                        href={api.tracks.exportUrl(t.id)}
+                        download
+                        title="Download this track as a file you can import on another Outside server">
+                        Export
                       </Button>
                     )}
                     {t.access === "owner" && (

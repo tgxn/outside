@@ -19,6 +19,7 @@ export interface Importer {
 }
 
 export interface ImportSink {
+  trackSettings(sourceKey: string, s: TrackSettings): Promise<void>; // colour, processing, overrides… (new tracks only)
   points(sourceKey: string, batch: IngestPoint[]): Promise<void>;
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>; // null → the run's default track
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
@@ -65,7 +66,7 @@ stateDiagram-v2
 - **Upload.** busboy streams to `DATA_DIR/uploads/<importId>/files/` (folder paths are kept, so a dropped folder keeps its structure) and records a `sha256` per file; the total is capped by `UPLOAD_MAX_BYTES`. Admins can instead pick a file or folder in `DATA_DIR/inbox/` (for huge exports copied onto the server); symlinks placed there are followed, `..` is not. Inbox files are hashed by the analyse job. The web warns if a file with the same `sha256` was imported before.
 - **Analyse.** A worker job extracts zips, splits the files into sections and calls each importer's `analyse()`. Results go in `imports.analysis` (`{ sections, unrecognised, fileIndex }`), with `existingTrackId` filled in where a `sourceKey` matches an `origin_key`. A section that fails to parse keeps its error; the others can still run.
 - **Run.** Records stream into the sink (`apps/server/src/modules/imports/sink.ts`), which:
-  1. resolves each source to a track: an existing one you picked, the track with that `origin_key`, or a new one;
+  1. resolves each source to a track: an existing one you picked, the track with that `origin_key`, or a new one (named and typed as the analysis suggested, unless the run says otherwise);
   2. writes points in batches of up to 5,000 with one `INSERT … SELECT FROM unnest(…) ON CONFLICT (track_id, ts) DO NOTHING`, the same statement shape as live ingest (simpler than `COPY` into a temp table, and fast enough: 2.5 M points in about 2.5 minutes);
   3. de-duplicates segments (`UNIQUE (track_id, kind, start_ts)` for Google segments), activities (`UNIQUE (track_id, external_id)`), places (by Google place ID, else source + name + position; a place seen again only gains collections) and lines/areas (the same geometry and properties already in that collection);
   4. stamps `import_id` on every row it creates, and gives places, collections and folders a fresh sync `seq` so phones pull them;
@@ -111,6 +112,18 @@ Format notes reflect known export formats. **Checked** marks formats verified ag
 | `gpx`, `tcx`, `fit`      | Garmin Connect, watches over USB, Komoot, Wahoo, Coros, Suunto…           | Unverified |
 | `strava-export`          | strava.com → Settings → My Account → Request your archive                 | Unverified |
 | `geojson`, `csv-points`  | GIS tools, logger apps, spreadsheets                                      | Unverified |
+| `outside-track`          | Another Outside server: Tracks → **Export**                               | Checked    |
+
+### Outside track exports (`outside-track`)
+
+Moves a track from one Outside server to another ([ADR 0020](adr/0020-track-export-format.md)). The file is what `GET /tracks/:id/export` writes ([06](06-api.md#track-export)); drop one file per track (`.json`, or `.json.gz`) on the Imports page.
+
+- **Detection:** a JSON file that starts `{"format": "outside-track"`. A newer `version` than the server reads is refused with a message to update the server; unknown members are ignored.
+- **Reading:** one streaming pass per file (`jsonMembers`): the header and settings first, the points last, so memory stays flat for any size. A truncated file fails to parse and the section shows the error.
+- **Sources:** one per file, keyed `outside:track:<original track id>`, labelled with the track's name and suggesting its type. The key finds the track an earlier import of the same track made; on the server that exported it, the original track (the analysis shows it as the existing track).
+- **Records:** points go through `checkIngestPoint` like every importer's (an unknown `src` or `net` is dropped, not the point; `extra` and `metrics` are kept whole). Activities keep their `externalId`, so they de-duplicate; visits and trips keep their visited place whole (de-duplicated by Google place ID, or source, name and position).
+- **Settings:** before any data, the importer calls `sink.trackSettings()` with the file's colour, icon, processing config, origin keys and overrides. The sink applies them only to a track this run creates: a track that already existed keeps its own settings and gains only data. Origin keys already routed to another of your tracks are left alone. The analysis warns when the files carry overrides, since choosing an existing track leaves them out.
+- **Checked** by a server round trip (`apps/server/test/track-export.test.ts`): export, import on another account, export the copy, and the data is identical; importing again adds nothing.
 
 ### OwnTracks: one-time migration (`owntracks-rec`)
 

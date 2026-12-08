@@ -21,6 +21,19 @@ export const POINT_SOURCES: readonly PointSource[] = [
 ];
 export const NETWORK_TYPES: readonly NetworkType[] = ["wifi", "cell", "none"];
 
+/** `format` of an Outside track export file (`TrackExportFile`). */
+export const TRACK_EXPORT_FORMAT = "outside-track";
+/**
+ * Import source key of an exported track. Importing the file again finds the track the first import
+ * created; on the server that exported it, the original track.
+ */
+export const trackExportOrigin = (trackId: string): string => `outside:track:${trackId}`;
+/** The original track's id in a `trackExportOrigin` key, else null. */
+export function trackExportOriginId(key: string): string | null {
+  const m = /^outside:track:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(key);
+  return m ? m[1]!.toLowerCase() : null;
+}
+
 export const INGEST_MAX_POINTS = 1000;
 /** Max span for full-resolution point queries (GET /points). */
 export const POINTS_MAX_SPAN_MS = 7 * 24 * 60 * 60 * 1000;

@@ -101,8 +101,26 @@ export interface NormalisedActivity {
   sourceFile?: string | null;
 }
 
+/** What a file says about a track itself, beyond its data (an Outside track export). */
+export interface TrackSettings {
+  color?: string | null;
+  icon?: string | null;
+  /** A `ProcessingConfig` from the file: checked and normalised by the sink. */
+  processing?: unknown;
+  /** Other import source keys that should find this track (e.g. "google:deviceTag:123"). */
+  origins?: string[];
+  /** Manual corrections (track_overrides). */
+  overrides?: { fromTs: number; toTs: number; action: "exclude" | "include"; note: string | null }[];
+}
+
 /** Where importers send records. Implemented by the server (apps/server/src/modules/imports/sink.ts). */
 export interface ImportSink {
+  /**
+   * Settings for a source's track, from a file that describes the track (an Outside track export).
+   * They apply only when this run creates the track; a track the source lands on that already existed
+   * keeps its own. Call before the source's data.
+   */
+  trackSettings(sourceKey: string, s: TrackSettings): Promise<void>;
   points(sourceKey: string, batch: IngestPoint[]): Promise<void>;
   /** sourceKey null → the run's default target. */
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>;
