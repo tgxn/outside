@@ -1,5 +1,6 @@
-// The places and notes of the collections on the map, for the right-hand panel: search, when each is from,
-// and click one to fly to it and open its popup (where its collections and style can be changed).
+// The places and notes of the collections on the map that are on screen, for the right-hand panel: search,
+// when each is from, and click one to fly to it and open its popup (where its collections and style can be
+// changed).
 import { Anchor, Box, Group, Stack, Text, TextInput } from "@mantine/core";
 import type { MarkerIcon } from "@outside/shared";
 import { useMemo, useState } from "react";
@@ -42,11 +43,15 @@ type Sort = "name" | "newest";
 
 export function PlacesList({
   places,
+  total,
   lists,
   loading,
   onPick,
 }: {
+  /** Those on screen. */
   places: ListPlace[];
+  /** How many the shown collections have in all, on screen or not. */
+  total: number;
   lists: ShownList[];
   loading: boolean;
   onPick: (p: ListPlace) => void;
@@ -77,7 +82,11 @@ export function PlacesList({
       <Group justify="space-between" wrap="nowrap">
         <Text size="xs" c="dimmed" truncate>
           {lists.length === 1 ? lists[0]!.name : `${lists.length} collections`} ·{" "}
-          {loading ? "…" : `${formatCount(places.length)} places & notes`}
+          {loading
+            ? "…"
+            : places.length < total
+              ? `${formatCount(places.length)} of ${formatCount(total)} in view`
+              : `${formatCount(total)} places & notes`}
         </Text>
         <Anchor component={Link} to="/collections" size="xs">
           Manage
@@ -86,7 +95,7 @@ export function PlacesList({
       <Group gap={6} wrap="nowrap">
         <TextInput
           size="xs"
-          placeholder="Search these"
+          placeholder="Search those in view"
           value={query}
           onChange={(e) => setQuery(e.currentTarget.value)}
           style={{ flex: 1 }}
@@ -123,7 +132,11 @@ export function PlacesList({
         ))}
         {!loading && shown.length === 0 && (
           <Text size="sm" c="dimmed" p="xs">
-            {places.length ? "Nothing matches." : "These collections have no places or notes."}
+            {places.length
+              ? "Nothing in view matches."
+              : total
+                ? "None of these are in view. Pan or zoom out to find them."
+                : "These collections have no places or notes."}
           </Text>
         )}
       </Stack>

@@ -14,6 +14,7 @@ import { useUser } from "../auth";
 import { formatCount } from "../format";
 import { PanelRow, PanelSection, SidePanel } from "../layout/SidePanel";
 import { ColorLegend } from "../map/ColorLegend";
+import { type Viewport, viewportTest } from "../map/geo";
 import { CollectionRows } from "../map/CollectionRows";
 import { useMapTheme } from "../map/mapTheme";
 import { MapView } from "../map/MapView";
@@ -196,7 +197,7 @@ export function MapPage() {
     setFocus({ key: Date.now(), bounds: [lon - 0.004, lat - 0.004, lon + 0.004, lat + 0.004] });
   }, [placeParam, noteParam, shownItem.data, content.loading]);
 
-  // The right panel lists the places and notes of the collections that are on.
+  // The right panel lists the places and notes of the collections that are on, where the map is looking.
   const sidebarLists: ShownList[] = content.collections.map((c) => ({
     id: c.map.id,
     name: c.map.name,
@@ -219,6 +220,13 @@ export function MapPage() {
     });
     return [...byId.values()];
   }, [content.collections]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Only those on screen are listed (all of them until the map has loaded).
+  const [view, setView] = useState<Viewport | null>(null);
+  const viewPlaces = useMemo(() => {
+    if (!view) return listPlaces;
+    const onScreen = viewportTest(view);
+    return listPlaces.filter((p) => onScreen(p.lon, p.lat));
+  }, [listPlaces, view]);
   const listsLoading = content.collections.some((c) => !c.data);
   const [openPlace, setOpenPlace] = useState<{
     key: number;
@@ -450,6 +458,7 @@ export function MapPage() {
               <ItemActions props={props} lon={lon} lat={lat} onDone={close} />
             )}
             onAddHere={(at, what) => setAddAt({ at, what })}
+            onViewChange={setView}
             fitKey={`${selection.from}-${selection.to}|${content.trackIds.join(",")}|${shownMaps.map((m) => m.id).join(",")}`}
             // On first open, also wait to learn which day it opens on (today may have nothing to fit to).
             loading={content.loading || tracks.isLoading || (!picked.current && histogram.isLoading)}
@@ -477,12 +486,18 @@ export function MapPage() {
           <Tabs value={rightTab} onChange={(v) => setRightTab(v ?? "places")} keepMounted={false}>
             <Tabs.List grow mb="sm">
               <Tabs.Tab value="places">
-                Places & notes{listPlaces.length ? ` (${formatCount(listPlaces.length)})` : ""}
+                Places & notes{viewPlaces.length ? ` (${formatCount(viewPlaces.length)})` : ""}
               </Tabs.Tab>
               <Tabs.Tab value="visits">Visits & trips</Tabs.Tab>
             </Tabs.List>
             <Tabs.Panel value="places">
-              <PlacesList lists={sidebarLists} places={listPlaces} loading={listsLoading} onPick={pickPlace} />
+              <PlacesList
+                lists={sidebarLists}
+                places={viewPlaces}
+                total={listPlaces.length}
+                loading={listsLoading}
+                onPick={pickPlace}
+              />
             </Tabs.Panel>
             <Tabs.Panel value="visits">
               {content.trackIds.length === 0 ? (
