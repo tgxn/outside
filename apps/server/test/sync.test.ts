@@ -148,6 +148,77 @@ describe("sync", () => {
     });
   });
 
+  it("an update that leaves fields out keeps them, and never changes where a place came from", async () => {
+    const place = v7();
+    const note = v7();
+    await push(alice, [
+      {
+        entity: "place",
+        id: place,
+        op: "upsert",
+        updatedAt: T,
+        data: {
+          name: "Saved café",
+          geom: point(151.3, -33.8),
+          source: "google-saved",
+          externalIds: { cid: "123" },
+          tagIds: [ids.tag],
+        },
+      },
+      {
+        entity: "note",
+        id: note,
+        op: "upsert",
+        updatedAt: T,
+        data: { ts: T, geom: point(151.3, -33.8), title: "Flat white", placeId: place, tagIds: [ids.tag] },
+      },
+    ]);
+    // What the phone's editors send: only the fields they show, and source "manual".
+    const res = await push(alice, [
+      {
+        entity: "place",
+        id: place,
+        op: "upsert",
+        updatedAt: T + 1,
+        data: { name: "Best café", notes: "Go early", geom: point(151.3, -33.8), radiusM: 50, source: "manual" },
+      },
+      {
+        entity: "note",
+        id: note,
+        op: "upsert",
+        updatedAt: T + 1,
+        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", body: null },
+      },
+    ]);
+    expect(res.results.map((r) => r.status)).toEqual(["applied", "applied"]);
+    const rows = (await pull(alice)).changes;
+    expect(rows.find((c) => c.id === place)!.data).toMatchObject({
+      name: "Best café",
+      notes: "Go early",
+      radiusM: 50,
+      source: "google-saved",
+      externalIds: { cid: "123" },
+      tagIds: [ids.tag],
+    });
+    expect(rows.find((c) => c.id === note)!.data).toMatchObject({
+      title: "Long black",
+      placeId: place,
+      tagIds: [ids.tag],
+    });
+
+    // Sent explicitly, they still apply.
+    await push(alice, [
+      {
+        entity: "note",
+        id: note,
+        op: "upsert",
+        updatedAt: T + 2,
+        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", placeId: null, tagIds: [] },
+      },
+    ]);
+    expect((await pull(alice)).changes.find((c) => c.id === note)!.data).toMatchObject({ placeId: null, tagIds: [] });
+  });
+
   it("keeps users apart", async () => {
     // Bob only has his own My places.
     expect((await pull(bob)).changes.map((c) => [c.entity, (c.data as { system?: string }).system])).toEqual([

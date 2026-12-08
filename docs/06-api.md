@@ -199,6 +199,8 @@ interface SyncPushResult {
 
 An incoming change is applied when its `updatedAt` is newer than the stored `updated_at`, or the row doesn't exist yet. A delete sets `deleted_at`. Otherwise the result is `stale`, and the current server row comes back in `server`. Every applied write sets `seq = nextval('sync_seq')`.
 
+An update leaves alone the fields its payload leaves out (`externalIds`, `tagIds`, a note's `placeId`), so a client that only edits a place's name and notes can't take it out of its collections. A place's `source` is set when it's created and never changed by sync.
+
 **Pull:** `GET /sync?since=<seq>&limit=1000` → `{ changes: [{ entity, id, seq, updatedAt, deletedAt, data }], cursor, hasMore }`. Covers rows owned by the user. The client stores `cursor`.
 
 The web app uses ordinary CRUD (`/places`, `/notes`, `/tags`, `/tag-groups`) that sets `updated_at = now()` and a new `seq` on every write, so phones pull web edits and the last write wins either way. A **new** place or note pushed with no collections goes into My places.

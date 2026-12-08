@@ -3,6 +3,7 @@
 import {
   ActionIcon,
   Alert,
+  Anchor,
   Badge,
   Box,
   Button,
@@ -37,7 +38,7 @@ import { addDays, dayKey, dayRange, type RawPointOut, type SegmentOut, type Trac
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, notifyError } from "../api";
+import { api, errorMessage, notifyError } from "../api";
 import { useUser } from "../auth";
 import { formatCount, formatDateTime, formatTime } from "../format";
 import { PageLoader } from "../layout/PageLoader";
@@ -193,6 +194,18 @@ export function ProcessingPage() {
     onError: (e) => notifyError(e, "Couldn't save"),
   });
 
+  // A bad link or a track you can't read: say so rather than load forever.
+  const failed = track.error ?? processing.error;
+  if (failed) {
+    return (
+      <Alert color="red" title="Couldn't open this track's processing">
+        {errorMessage(failed)}{" "}
+        <Anchor component={Link} to="/tracks">
+          Back to Tracks
+        </Anchor>
+      </Alert>
+    );
+  }
   if (!track.data || !config || !day || !range) return <PageLoader />;
 
   const exportFixture = () => {

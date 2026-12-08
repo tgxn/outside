@@ -27,6 +27,23 @@ export function setSyncApi(api: ApiClient | null): void {
   apiRef = api;
 }
 
+/**
+ * Called on pairing. A different device than last time (another server, a server that was reset, or a new
+ * device) starts the synced copy afresh, so the next sync pulls everything from it instead of resuming an old
+ * cursor. Unsent local edits stay and are pushed. Re-pairing the same device (after a revoke) keeps it all.
+ */
+export function startSyncFor(deviceId: string): void {
+  if (getMeta("sync_device") === deviceId) return;
+  db.withTransactionSync(() => {
+    db.runSync("DELETE FROM notes WHERE id NOT IN (SELECT entity_id FROM outbox)");
+    db.runSync("DELETE FROM places WHERE id NOT IN (SELECT entity_id FROM outbox)");
+    db.runSync("DELETE FROM synced_misc");
+    db.runSync("DELETE FROM meta WHERE key IN ('sync_cursor', 'last_sync_at')");
+    setMeta("sync_device", deviceId);
+  });
+  notifyDataChanged();
+}
+
 /** Debounced sync after a local edit. */
 export function scheduleSync(delayMs = 2000): void {
   clearTimeout(timer);

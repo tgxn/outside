@@ -50,7 +50,7 @@ function normalise(r: SyncRow): SyncRow {
 
 /**
  * A new place or note that names no collection goes into My places ($MP, the owner's). Only when it's
- * new: an update keeps the client's list, even an empty one.
+ * new: an update that sends a list keeps it, even an empty one.
  */
 const NEW_TAG_IDS = (p: string, myPlaces: string) =>
   `CASE WHEN cardinality(${p}::uuid[]) = 0 AND ${myPlaces}::uuid IS NOT NULL THEN ARRAY[${myPlaces}::uuid] ELSE ${p}::uuid[] END`;
@@ -58,6 +58,10 @@ const NEW_TAG_IDS = (p: string, myPlaces: string) =>
 /**
  * Upsert statements per entity. $1 id, $2 owner, $3 updatedAt (ms), then entity columns. Columns only the
  * web edits (style, a collection's description) aren't touched, so a phone can't erase them.
+ *
+ * On update, a field the payload leaves out keeps its stored value: the phone's editor sends only what it
+ * shows, so editing a place there must not drop it from its collections or lose its import ids. A place's
+ * `source` is where it came from, so only its creation sets it.
  */
 const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: string | null) => unknown[] }> = {
   place: {
@@ -66,7 +70,8 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
                   ${NEW_TAG_IDS("$10", "$11")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             name = EXCLUDED.name, notes = EXCLUDED.notes, geom = EXCLUDED.geom, radius_m = EXCLUDED.radius_m,
-            source = EXCLUDED.source, external_ids = EXCLUDED.external_ids, tag_ids = $10::uuid[]`,
+            external_ids = CASE WHEN $12::boolean THEN EXCLUDED.external_ids ELSE places.external_ids END,
+            tag_ids = CASE WHEN $13::boolean THEN $10::uuid[] ELSE places.tag_ids END`,
     params: (d: PlaceData, myPlaces) => [
       d.name,
       d.notes ?? null,
@@ -76,6 +81,8 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
       d.externalIds ? JSON.stringify(d.externalIds) : null,
       d.tagIds ?? [],
       myPlaces,
+      d.externalIds !== undefined,
+      d.tagIds !== undefined,
     ],
   },
   note: {
@@ -84,7 +91,8 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
                   ${NEW_TAG_IDS("$9", "$10")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             ts = EXCLUDED.ts, geom = EXCLUDED.geom, title = EXCLUDED.title, body = EXCLUDED.body,
-            place_id = EXCLUDED.place_id, tag_ids = $9::uuid[]`,
+            place_id = CASE WHEN $11::boolean THEN EXCLUDED.place_id ELSE notes.place_id END,
+            tag_ids = CASE WHEN $12::boolean THEN $9::uuid[] ELSE notes.tag_ids END`,
     params: (d: NoteData, myPlaces) => [
       d.ts,
       JSON.stringify(d.geom),
@@ -93,6 +101,8 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
       d.placeId ?? null,
       d.tagIds ?? [],
       myPlaces,
+      d.placeId !== undefined,
+      d.tagIds !== undefined,
     ],
   },
   tag: {
