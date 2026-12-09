@@ -65,17 +65,21 @@ function parseRun(b: Body): RunImportRequest {
   const sections = (b.sections as unknown[]).map((raw, i): RunSection => {
     const label = `sections[${i}]`;
     const s = objectAt(raw, label);
-    const mapping: RunSection["mapping"] = {};
-    for (const [key, t] of Object.entries(objectAt(s.mapping ?? {}, `${label}.mapping`))) {
-      if (key.length > 300) throw badRequest(`${label}.mapping has a source key that's too long`);
-      mapping[key] = parseTarget(t, `${label}.mapping`, true);
-    }
-    const options: RunSection["options"] = {};
-    for (const [key, v] of Object.entries(objectAt(s.options ?? {}, `${label}.options`))) {
-      const ok = typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 1000);
-      if (key.length > 64 || !ok) throw badRequest(`${label}.options.${key.slice(0, 64)} is invalid`);
-      options[key] = v as string | number | boolean;
-    }
+    // Keys come from the request, so the objects are built with Object.fromEntries: every key becomes a
+    // plain own property (a `__proto__` key can't swap an object's prototype, as `obj[key] = …` would).
+    const mapping: RunSection["mapping"] = Object.fromEntries(
+      Object.entries(objectAt(s.mapping ?? {}, `${label}.mapping`)).map(([key, t]) => {
+        if (key.length > 300) throw badRequest(`${label}.mapping has a source key that's too long`);
+        return [key, parseTarget(t, `${label}.mapping`, true)];
+      }),
+    );
+    const options: RunSection["options"] = Object.fromEntries(
+      Object.entries(objectAt(s.options ?? {}, `${label}.options`)).map(([key, v]) => {
+        const ok = typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 1000);
+        if (key.length > 64 || !ok) throw badRequest(`${label}.options.${key.slice(0, 64)} is invalid`);
+        return [key, v as string | number | boolean];
+      }),
+    );
     return {
       importerId: str(s, "importerId", { max: 64, label: `${label}.importerId` }),
       skip: optBool(s, "skip"),
