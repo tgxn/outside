@@ -1,6 +1,6 @@
 // Where an import source goes: a new track, an existing one, or nowhere.
 import { Group, Select, TextInput } from "@mantine/core";
-import type { AnalysisSource, SourceTarget, Track } from "@outside/shared";
+import type { AnalysisSource, RunSection, SourceTarget, Track } from "@outside/shared";
 
 export type Mode = "new" | "existing" | "skip";
 export interface TargetState {
@@ -13,6 +13,11 @@ export function toTarget(t: TargetState, sourceType: AnalysisSource["suggestedSo
   if (t.mode === "skip") return { kind: "skip" };
   if (t.mode === "existing" && t.trackId) return { kind: "existing", trackId: t.trackId };
   return { kind: "new", name: t.name.trim() || "Imported track", sourceType };
+}
+
+/** Where records without a device go: an existing track, or nowhere (never a new track, ADR 0016). */
+export function toFallback(t: TargetState): NonNullable<RunSection["defaultTarget"]> {
+  return t.mode === "existing" && t.trackId ? { kind: "existing", trackId: t.trackId } : { kind: "skip" };
 }
 
 export function TargetPicker({

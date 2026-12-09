@@ -6,21 +6,20 @@ import type { ItemStyle, PlaceDetail, PlaceListResponse, PlaceRow } from "@outsi
 import { type Request, Router } from "express";
 import type { AppContext } from "../../context";
 import { requireUser, userOf } from "../../http/auth";
-import { bodyOf, idParam, optNullableStr, optStr, queryInt, queryStr, str } from "../../lib/body";
+import { bodyOf, idParam, optNullableStr, optStr, queryStr, str } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
 import {
   checkCollections,
   coord,
   idList,
-  like,
   LIVE_COLLECTION_IDS,
   MAX_BULK,
   myPlacesId,
   parseStyle,
   setTags,
-  TOUCH,
 } from "./common";
+import { like, pageOf, TOUCH } from "../../db/sql";
 
 /** Imported visited places: thousands of them, so the list only shows them when asked. */
 const VISITED = "google-visit";
@@ -85,8 +84,7 @@ export function placesRoutes(ctx: AppContext): Router {
     }
     if (source) add("p.source = ?", source);
     else where.push(`p.source <> '${VISITED}'`);
-    const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
-    const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
+    const { limit, offset } = pageOf(req, 100, 500);
     const w = where.join(" AND ");
     const [items, total] = await Promise.all([
       ctx.pool.query<PlaceDbRow>(
@@ -130,8 +128,8 @@ export function placesRoutes(ctx: AppContext): Router {
     if (collectionIds.length === 0) collectionIds = [await myPlacesId(ctx.pool, user.id)];
     const id = newId();
     await ctx.pool.query(
-      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, collection_ids)
-       VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), 75, 'manual', $7::uuid[])`,
+      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, source, collection_ids)
+       VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), 'manual', $7::uuid[])`,
       [id, user.id, name, notes, lon, lat, collectionIds],
     );
     res.status(201).json(await getPlace(user.id, id));

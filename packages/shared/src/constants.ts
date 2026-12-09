@@ -35,6 +35,10 @@ export function trackExportOriginId(key: string): string | null {
 }
 
 export const INGEST_MAX_POINTS = 1000;
+/** How far ahead of the server's clock a client's time may be (ingest fixes, sync edits): clock skew. */
+export const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
+/** A point place's radius unless it says otherwise (metres): visits within it are matched to it. */
+export const DEFAULT_PLACE_RADIUS_M = 75;
 /** Max span for full-resolution point queries (GET /points). */
 export const POINTS_MAX_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
 

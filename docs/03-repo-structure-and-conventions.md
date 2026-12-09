@@ -21,6 +21,7 @@ outside/
 │  │     ├─ worker.ts           # queue processors and the 30 s processing tick
 │  │     ├─ config.ts  context.ts  redis.ts
 │  │     ├─ db/  schema/*.ts  migrations/  client.ts  geo.ts (PostGIS types)  points.ts (the points insert)
+│  │     │     sql.ts (atMs/msOf time conversion, TOUCH, inTx, like, pageOf)
 │  │     ├─ http/  app.ts  auth.ts (sessions, device tokens, CSRF guard)  errors.ts  rateLimit.ts
 │  │     ├─ modules/<area>/  routes.ts (+ service.ts where there's logic to share)
 │  │     │     auth, users, devices, tracks, ingest, live, sync, imports, processing, summaries,
@@ -56,7 +57,7 @@ outside/
 - Allowed dependency directions:
 
   ```
-  shared  ←  pipeline  ←  server, web, mobile
+  shared  ←  pipeline  ←  importers, server, web, mobile
   shared  ←  importers ←  server
   map-styles ← web, mobile
   ```
@@ -80,9 +81,9 @@ outside/
 - **Errors:** throw an `AppError(status, code, message, details?)` from `lib/errors.ts` (helpers: `badRequest`, `notFound`, `conflict`, …). The error middleware maps it to `{ error: { code, message, details } }`. Unknown errors become `500 internal` and are logged with the request ID.
 - **Logging:** pino, one child logger per request (`req.log`) and one per job (`{ job, trackId }`). Never log tokens, password hashes or HA tokens.
 - **Validation at the edges only** ([ADR 0013](adr/0013-validation-at-edges.md)):
-  - **validated with zod:** `config.ts`, `ingest`, `sync`, the import run request, external file parsing (and HA messages, step 6);
-  - **not validated:** ordinary CRUD bodies from our own web app. They're typed through `@outside/shared` and checked by DB constraints.
-- **SQL:** use Drizzle for CRUD. Use the `sql` template tag for PostGIS (`ST_*`), bulk operations and range queries. Never build SQL by string concatenation.
+  - **validated with zod:** `config.ts`, `ingest`, `sync`, external file parsing (and HA messages, step 6);
+  - **shape-checked only** (`lib/body.ts`): ordinary bodies from our own web app, the import run request included. They're typed through `@outside/shared` and checked by DB constraints.
+- **SQL:** use Drizzle for CRUD. Use the `sql` template tag or parameterised raw SQL for PostGIS (`ST_*`), bulk operations and range queries; never concatenate values into SQL. Shared pieces are in `db/sql.ts`: `atMs(param)` / `msOf(column)` convert between epoch ms and `timestamptz`, `TOUCH` bumps a synced row, `inTx` runs a transaction, `pageOf` reads `limit`/`offset`.
 - **Time:** convert at the boundary. API ms ↔ `timestamptz` (SQL builds `timestamptz` from integer ms). Helpers live in `@outside/shared` (`dayKey(ts, tz)`, `dayRange`, `zonedTime`, `isDayKey`).
 - **Naming:**
   - DB: `snake_case` tables and columns.

@@ -48,7 +48,7 @@ import { useUser } from "../auth/session";
 import { formatAgo, formatBytes, formatCount, formatDateTime } from "../lib/format";
 import { sampleColor } from "../lib/colors";
 import { GroupedSources, initialGrouping, OWN, SKIP, type GroupingState } from "./GroupedSources";
-import { toTarget, TargetPicker, type TargetState } from "./targets";
+import { toFallback, toTarget, TargetPicker, type TargetState } from "./targets";
 import { useTracks } from "../queries";
 
 const PreviewMap = lazy(() => import("./PreviewMap"));
@@ -605,7 +605,7 @@ function ReadyImport({ imp, importers, tracks }: { imp: ImportDto; importers: Im
           importerId: section.importerId,
           skip: st.skip || !section.analysis,
           mapping,
-          defaultTarget: section.analysis?.needsDefaultTrack ? toTarget(st.fallback, "import") : undefined,
+          defaultTarget: section.analysis?.needsDefaultTrack ? toFallback(st.fallback) : undefined,
           options: st.options,
         };
       });

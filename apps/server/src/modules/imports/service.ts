@@ -19,12 +19,13 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import type { AppContext } from "../../context";
 import { imports, trackOrigins, users, type ImportRow, type UserRow } from "../../db/schema";
 import { enqueueImport, type ImportJob } from "../../jobs/queues";
-import { inTx } from "../places/common";
+
 import { requestFullRun } from "../processing/service";
 import { conflict, notFound } from "../../lib/errors";
 import { keys } from "../../redis";
 import { originTrackOf, RunState, ServerSink } from "./sink";
 import { cleanupFiles, expandFiles, sha256File, type StoredFile } from "./storage";
+import { inTx } from "../../db/sql";
 
 /** imports.analysis as stored: the public sections plus what the run job needs to find the files again. */
 export interface StoredAnalysis {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { presetForSource, presetStages, resolveConfig, toStored } from "../src/config";
+import { normaliseConfig, presetForSource, presetStages, resolveConfig, toStored } from "../src/config";
 import { anonymise } from "../src/fixture";
 import { dist } from "../src/geo";
 import { liveStep, type LiveState } from "../src/live";
@@ -41,6 +41,19 @@ describe("config", () => {
     expect(presetForSource("phone")).toBe("phone-good");
     expect(presetForSource("import")).toBe("google-import");
     expect(presetForSource("ha")).toBe("vehicle");
+  });
+});
+
+describe("normaliseConfig", () => {
+  it("keeps what's valid of untrusted input, in the stored form", () => {
+    expect(normaliseConfig(null)).toBeNull();
+    expect(normaliseConfig({ preset: "nope" })).toBeNull();
+    expect(normaliseConfig({ preset: "phone-good" })).toEqual({ preset: "phone-good", stages: [] });
+    const cfg = normaliseConfig({
+      preset: "phone-good",
+      stages: [null, "spike", { enabled: false }, { id: "spike", enabled: false }, { id: "nope", params: {} }],
+    });
+    expect(cfg).toEqual({ preset: "phone-good", stages: [{ id: "spike", enabled: false, params: {} }] });
   });
 });
 

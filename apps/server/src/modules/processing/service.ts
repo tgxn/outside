@@ -11,13 +11,14 @@ import {
   runPipeline,
   STAGE_ORDER,
 } from "@outside/pipeline";
-import type { ProcessingConfig } from "@outside/shared";
+import { DEFAULT_PLACE_RADIUS_M, type ProcessingConfig } from "@outside/shared";
 import type pg from "pg";
 import type { AppContext } from "../../context";
 import { enqueueProcess } from "../../jobs/queues";
 import { newId } from "../../lib/ids";
 import { keys } from "../../redis";
 import { buildTrackDays } from "../summaries/service";
+import { atMs, inTx, msOf } from "../../db/sql";
 
 const DAY_MS = 86_400_000;
 /** Full runs work through the track in chunks this long… */
@@ -30,9 +31,6 @@ const INCREMENTAL_WAIT_MS = 15_000;
 const INSERT_BATCH = 10_000;
 /** Flags not stored: `smoothed` is information only and would nearly double the rows. */
 const UNSTORED_FLAGS = new Set(["smoothed"]);
-
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
-const MS = (col: string) => `(extract(epoch FROM ${col}) * 1000)::float8`;
 
 /** The resolved config as stored on a version: every stage and param, so it replays exactly. */
 export function configSnapshot(cfg: ResolvedConfig): ProcessingConfig {
@@ -49,28 +47,24 @@ export function configSnapshot(cfg: ResolvedConfig): ProcessingConfig {
 // ---- loading ----
 
 const RAW_SQL = `
-SELECT ${MS("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon, accuracy AS acc, altitude AS alt,
+SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon, accuracy AS acc, altitude AS alt,
        speed AS spd, bearing AS brg, source AS src, activity AS act, activity_confidence AS "actConf",
-       ${MS("received_at")} AS "receivedAt"
+       ${msOf("received_at")} AS "receivedAt"
   FROM points
- WHERE track_id = $1 AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+ WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
  ORDER BY ts`;
 
 export async function loadRaw(ctx: AppContext, trackId: string, from: number, to: number): Promise<RawPoint[]> {
-  const { rows } = await ctx.pool.query<RawPoint & { ts: number }>(RAW_SQL, [trackId, from, to]);
-  for (const r of rows) {
-    r.ts = Math.round(r.ts);
-    if (typeof r.receivedAt === "number") r.receivedAt = Math.round(r.receivedAt);
-  }
+  const { rows } = await ctx.pool.query<RawPoint>(RAW_SQL, [trackId, from, to]);
   return rows;
 }
 
 export async function loadOverrides(ctx: AppContext, trackId: string): Promise<Override[]> {
   const { rows } = await ctx.pool.query<Override>(
-    `SELECT ${MS("from_ts")} AS "fromTs", ${MS("to_ts")} AS "toTs", action FROM track_overrides WHERE track_id = $1`,
+    `SELECT ${msOf("from_ts")} AS "fromTs", ${msOf("to_ts")} AS "toTs", action FROM track_overrides WHERE track_id = $1`,
     [trackId],
   );
-  return rows.map((r) => ({ ...r, fromTs: Math.round(r.fromTs), toTs: Math.round(r.toTs) }));
+  return rows;
 }
 
 interface TrackState {
@@ -86,22 +80,20 @@ async function loadTrack(ctx: AppContext, trackId: string): Promise<TrackState |
   const { rows } = await ctx.pool.query<TrackState & { firstTs: number | null }>(
     `SELECT t.processing, t.processing_rev AS rev, t.active_version_id AS "activeVersionId",
             v.pipeline_version AS "activePipeline", v.config AS "activeConfig",
-            ${MS("t.first_ts")} AS "firstTs"
+            ${msOf("t.first_ts")} AS "firstTs"
        FROM tracks t LEFT JOIN track_versions v ON v.id = t.active_version_id
       WHERE t.id = $1`,
     [trackId],
   );
-  const t = rows[0];
-  if (!t) return null;
-  return { ...t, firstTs: t.firstTs === null ? null : Math.round(t.firstTs) };
+  return rows[0] ?? null;
 }
 
 async function firstPointAfter(ctx: AppContext, trackId: string, ts: number): Promise<number | null> {
   const { rows } = await ctx.pool.query<{ ts: number | null }>(
-    `SELECT ${MS("min(ts)")} AS ts FROM points WHERE track_id = $1 AND ts > ${TS("$2")}`,
+    `SELECT ${msOf("min(ts)")} AS ts FROM points WHERE track_id = $1 AND ts > ${atMs("$2")}`,
     [trackId, ts],
   );
-  return rows[0]?.ts == null ? null : Math.round(rows[0].ts);
+  return rows[0]?.ts ?? null;
 }
 
 // ---- writing ----
@@ -118,8 +110,8 @@ async function writeResult(c: pg.PoolClient, trackId: string, versionId: string,
       `INSERT INTO segments (id, track_id, version_id, source, kind, start_ts, end_ts, geom, mode,
                              mode_confidence, distance_m, stats)
        SELECT u.id, $1, $2, 'pipeline', u.kind,
-              timestamptz 'epoch' + u.a * interval '1 millisecond',
-              timestamptz 'epoch' + u.b * interval '1 millisecond',
+              ${atMs("u.a")},
+              ${atMs("u.b")},
               CASE WHEN u.lat IS NULL THEN NULL ELSE ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326) END,
               u.mode, u.conf, u.dist, u.stats::jsonb
          FROM unnest($3::uuid[], $4::text[], $5::bigint[], $6::bigint[], $7::float8[], $8::float8[], $9::text[],
@@ -150,7 +142,7 @@ async function writeResult(c: pg.PoolClient, trackId: string, versionId: string,
   await insertBatches(r.processed, (b) =>
     c.query(
       `INSERT INTO processed_points (version_id, ts, geom, accuracy, speed, bearing, state, segment_id)
-       SELECT $1, timestamptz 'epoch' + u.t * interval '1 millisecond', ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
+       SELECT $1, ${atMs("u.t")}, ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
               u.acc, u.spd, u.brg, u.state, u.seg
          FROM unnest($2::bigint[], $3::float8[], $4::float8[], $5::real[], $6::real[], $7::real[], $8::text[], $9::uuid[])
               AS u(t, lat, lon, acc, spd, brg, state, seg)
@@ -172,7 +164,7 @@ async function writeResult(c: pg.PoolClient, trackId: string, versionId: string,
   await insertBatches(flags, (b) =>
     c.query(
       `INSERT INTO point_flags (version_id, ts, stage, flag, detail)
-       SELECT $1, timestamptz 'epoch' + u.t * interval '1 millisecond', u.stage, u.flag, u.detail::jsonb
+       SELECT $1, ${atMs("u.t")}, u.stage, u.flag, u.detail::jsonb
          FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[]) AS u(t, stage, flag, detail)
        ON CONFLICT DO NOTHING`,
       [
@@ -199,21 +191,6 @@ async function writeResult(c: pg.PoolClient, trackId: string, versionId: string,
   }
 }
 
-async function tx<T>(ctx: AppContext, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
-  const c = await ctx.pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
-}
-
 /** Stays → the owner's places: inside a polygon, or within the place's radius of a point. */
 async function matchPlaces(ctx: AppContext, versionId: string, fromMs = 0): Promise<void> {
   await ctx.pool.query(
@@ -222,12 +199,12 @@ async function matchPlaces(ctx: AppContext, versionId: string, fromMs = 0): Prom
           SELECT p.id FROM places p
            WHERE p.owner_id = t.owner_id AND p.deleted_at IS NULL
              AND CASE WHEN GeometryType(p.geom) IN ('POLYGON', 'MULTIPOLYGON') THEN ST_Intersects(p.geom, s.geom)
-                      ELSE ST_DWithin(p.geom::geography, s.geom::geography, COALESCE(p.radius_m, 75)) END
+                      ELSE ST_DWithin(p.geom::geography, s.geom::geography, COALESCE(p.radius_m, ${DEFAULT_PLACE_RADIUS_M})) END
            ORDER BY ST_Distance(p.geom::geography, s.geom::geography)
            LIMIT 1)
        FROM tracks t
       WHERE s.version_id = $1 AND s.kind = 'stay' AND s.geom IS NOT NULL AND t.id = s.track_id
-        AND s.start_ts >= ${TS("$2")}`,
+        AND s.start_ts >= ${atMs("$2")}`,
     [versionId, fromMs],
   );
 }
@@ -326,7 +303,7 @@ async function fullPass(ctx: AppContext, trackId: string): Promise<PassResult> {
       const coreTo = from + CHUNK_MS;
       const raw = await loadRaw(ctx, trackId, from - PAD_MS, coreTo + PAD_MS);
       const r = runPipeline(raw, cfg, overrides, { coreFrom: from, coreTo });
-      await tx(ctx, (c) => writeResult(c, trackId, versionId, r));
+      await inTx(ctx, (c) => writeResult(c, trackId, versionId, r));
       totals.chunks++;
       totals.input += r.stats.input;
       totals.kept += r.stats.kept;
@@ -341,10 +318,10 @@ async function fullPass(ctx: AppContext, trackId: string): Promise<PassResult> {
     }
     await buildTrackDays(ctx, trackId, versionId);
     await matchPlaces(ctx, versionId);
-    await tx(ctx, async (c) => {
+    await inTx(ctx, async (c) => {
       await c.query(
-        `UPDATE track_versions SET status = 'ready', finished_at = now(), range_from = ${TS("$2")},
-                range_to = ${TS("$3")}, stats = $4 WHERE id = $1`,
+        `UPDATE track_versions SET status = 'ready', finished_at = now(), range_from = ${atMs("$2")},
+                range_to = ${atMs("$3")}, stats = $4 WHERE id = $1`,
         [versionId, rangeFrom, rangeTo, JSON.stringify({ ...totals, ms: Date.now() - t0 })],
       );
       await c.query(
@@ -362,10 +339,10 @@ async function fullPass(ctx: AppContext, trackId: string): Promise<PassResult> {
   await pruneVersions(ctx, trackId);
   // Points that arrived while this ran went to the old version: catch the new one up.
   const late = await ctx.pool.query<{ ts: number | null }>(
-    `SELECT ${MS("min(ts)")} AS ts FROM points WHERE track_id = $1 AND received_at >= $2`,
+    `SELECT ${msOf("min(ts)")} AS ts FROM points WHERE track_id = $1 AND received_at >= $2`,
     [trackId, startedAt],
   );
-  if (late.rows[0]?.ts != null) await markDirty(ctx, trackId, Math.round(late.rows[0].ts));
+  if (late.rows[0]?.ts != null) await markDirty(ctx, trackId, late.rows[0].ts);
   await ctx.live.publishVersion({ trackId, versionId, status: "ready" });
   ctx.log.info({ trackId, versionId, ...totals, ms: Date.now() - t0 }, "track processed");
   return { versionId };
@@ -386,7 +363,7 @@ export async function pruneVersions(ctx: AppContext, trackId: string): Promise<v
 
 /** Roll back (or forward) to a kept version. */
 export async function activateVersion(ctx: AppContext, trackId: string, versionId: string): Promise<boolean> {
-  const ok = await tx(ctx, async (c) => {
+  const ok = await inTx(ctx, async (c) => {
     const { rowCount } = await c.query(
       "UPDATE track_versions SET status = 'ready' WHERE id = $1 AND track_id = $2 AND status IN ('ready', 'superseded')",
       [versionId, trackId],
@@ -423,20 +400,23 @@ export async function runIncremental(ctx: AppContext, trackId: string, fromTs: n
     // Start at the beginning of the segment containing (fromTs − context), so it's re-detected whole.
     const w = fromTs - PAD_MS;
     const seg = await ctx.pool.query<{ ts: number }>(
-      `SELECT ${MS("start_ts")} AS ts FROM segments
-        WHERE version_id = $1 AND source = 'pipeline' AND start_ts <= ${TS("$2")}
+      `SELECT ${msOf("start_ts")} AS ts FROM segments
+        WHERE version_id = $1 AND source = 'pipeline' AND start_ts <= ${atMs("$2")}
         ORDER BY start_ts DESC LIMIT 1`,
       [versionId, w],
     );
-    const coreFrom = seg.rows[0] ? Math.round(seg.rows[0].ts) : w;
+    const coreFrom = seg.rows[0]?.ts ?? w;
     const overrides = await loadOverrides(ctx, trackId);
-    await tx(ctx, async (c) => {
-      await c.query(`DELETE FROM processed_points WHERE version_id = $1 AND ts >= ${TS("$2")}`, [versionId, coreFrom]);
-      await c.query(`DELETE FROM point_flags WHERE version_id = $1 AND ts >= ${TS("$2")}`, [versionId, coreFrom]);
-      await c.query(`DELETE FROM segments WHERE version_id = $1 AND source = 'pipeline' AND start_ts >= ${TS("$2")}`, [
+    await inTx(ctx, async (c) => {
+      await c.query(`DELETE FROM processed_points WHERE version_id = $1 AND ts >= ${atMs("$2")}`, [
         versionId,
         coreFrom,
       ]);
+      await c.query(`DELETE FROM point_flags WHERE version_id = $1 AND ts >= ${atMs("$2")}`, [versionId, coreFrom]);
+      await c.query(
+        `DELETE FROM segments WHERE version_id = $1 AND source = 'pipeline' AND start_ts >= ${atMs("$2")}`,
+        [versionId, coreFrom],
+      );
       let from: number | null = coreFrom;
       while (from !== null) {
         const coreTo: number = from + CHUNK_MS;
@@ -467,13 +447,13 @@ return 1`;
 
 /** Live ingest: remember the earliest new point per track; the worker re-processes from there. */
 export async function markDirty(ctx: AppContext, trackId: string, earliestTs: number): Promise<void> {
-  await ctx.redis.eval(MARK_SQL, 1, keys.summaryDirty, trackId, String(earliestTs));
+  await ctx.redis.eval(MARK_SQL, 1, keys.dirtyTracks, trackId, String(earliestTs));
 }
 
 /** Worker tick: incremental runs for tracks live ingest touched since the last tick. */
 export async function processDirty(ctx: AppContext): Promise<void> {
-  const proc = `${keys.summaryDirty}:processing`;
-  const renamed = await ctx.redis.renamenx(keys.summaryDirty, proc).catch(() => 0);
+  const proc = `${keys.dirtyTracks}:processing`;
+  const renamed = await ctx.redis.renamenx(keys.dirtyTracks, proc).catch(() => 0);
   if (!renamed) return;
   const dirty = await ctx.redis.hgetall(proc);
   await ctx.redis.del(proc);

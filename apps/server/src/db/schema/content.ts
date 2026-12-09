@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { ItemStyle } from "@outside/shared";
+import { DEFAULT_PLACE_RADIUS_M, type ItemStyle } from "@outside/shared";
 import { bigint, index, jsonb, pgSequence, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { geometryCol, pointGeom } from "../geo";
 import { tstz } from "./common";
@@ -77,7 +77,7 @@ export const places = pgTable(
     name: text("name").notNull(),
     notes: text("notes"),
     geom: geometryCol("Geometry")("geom").notNull(),
-    radiusM: real("radius_m").default(75),
+    radiusM: real("radius_m").default(DEFAULT_PLACE_RADIUS_M),
     source: text("source").notNull().default("manual"),
     externalIds: jsonb("external_ids").$type<Record<string, string>>(),
     /** Everything the source said about the place, as it said it (imports keep all of it). */

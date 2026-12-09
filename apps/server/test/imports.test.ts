@@ -487,6 +487,18 @@ describe("imports", () => {
       ],
     });
     expect(run.status).toBe(400);
+    // Other malformed run requests are refused too, before anything is queued.
+    const bad: object[] = [
+      {},
+      { sections: "all" },
+      { sections: [{ importerId: "google-semantic", mapping: { a: { kind: "merge" } }, options: {} }] },
+      {
+        sections: [{ importerId: "google-semantic", mapping: { a: { kind: "existing", trackId: "x" } }, options: {} }],
+      },
+      { sections: [{ importerId: "google-semantic", mapping: {}, options: { nested: {} } }] },
+      { sections: [], from: 1.5 },
+    ];
+    for (const body of bad) expect((await alice.post(`${API}/imports/${ready.id}/run`, body)).status).toBe(400);
     await alice.post(`${API}/imports/${ready.id}/cancel`);
   });
 });

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@garmin/fitsdk": "^21.0.0",
+    "@outside/pipeline": "workspace:*",
     "@outside/shared": "workspace:*",
     "csv-parse": "^7.0.0",
     "saxes": "^6.0.0",

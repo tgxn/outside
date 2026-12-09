@@ -1,13 +1,11 @@
 // Runtime validation for untrusted edges only (docs/adr/0013-validation-at-edges.md).
 // Imported via "@outside/shared/validators" so web/mobile bundles don't pull in zod unless needed.
 import { z } from "zod";
-import { INGEST_MAX_POINTS, NETWORK_TYPES, POINT_SOURCES } from "./constants";
+import { INGEST_MAX_POINTS, MAX_FUTURE_MS, NETWORK_TYPES, POINT_SOURCES } from "./constants";
 import { type IngestPoint, type IngestRejectReason, MARKER_ICONS } from "./types";
 
 /** Earliest accepted fix time (2000-01-01T00:00:00Z). */
 export const INGEST_MIN_TS = 946_684_800_000;
-/** Fixes may be at most this far in the future (clock skew allowance). */
-export const INGEST_MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 
 export const ingestBatchShape = z.object({
   points: z.array(z.unknown()).min(1).max(INGEST_MAX_POINTS),
@@ -48,7 +46,7 @@ export function checkIngestPoint(raw: unknown, now: number = Date.now()): PointC
   const p = parsed.data as IngestPoint;
   if (p.lat < -90 || p.lat > 90) return { ok: false, reason: "lat_range" };
   if (p.lon < -180 || p.lon > 180) return { ok: false, reason: "lon_range" };
-  if (p.ts > now + INGEST_MAX_FUTURE_MS) return { ok: false, reason: "ts_future" };
+  if (p.ts > now + MAX_FUTURE_MS) return { ok: false, reason: "ts_future" };
   if (p.ts < INGEST_MIN_TS) return { ok: false, reason: "ts_ancient" };
   return { ok: true, point: p };
 }

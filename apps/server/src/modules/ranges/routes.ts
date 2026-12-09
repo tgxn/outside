@@ -8,8 +8,8 @@ import { badRequest, notFound } from "../../lib/errors";
 import { parseEwkb } from "../../lib/ewkb";
 import { isUuid } from "../../lib/ids";
 import { readableTrackIds, requireTrackAccess } from "../tracks/service";
+import { atMs, msOf, pageOf } from "../../db/sql";
 
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 const DAY_MS = 86_400_000;
 
 export function rangeRoutes(ctx: AppContext): Router {
@@ -38,19 +38,17 @@ export function rangeRoutes(ctx: AppContext): Router {
     const params: unknown[] = [track, from, to];
     if (source !== "imported") params.push(row.activeVersionId);
     const { rows } = await ctx.pool.query<SegmentOut & { geom: string | null }>(
-      `SELECT s.id, s.track_id AS "trackId", s.kind, (extract(epoch FROM s.start_ts) * 1000)::float8 AS "startTs",
-              (extract(epoch FROM s.end_ts) * 1000)::float8 AS "endTs", ST_AsGeoJSON(s.geom, 6) AS geom,
+      `SELECT s.id, s.track_id AS "trackId", s.kind, ${msOf("s.start_ts")} AS "startTs",
+              ${msOf("s.end_ts")} AS "endTs", ST_AsGeoJSON(s.geom, 6) AS geom,
               s.mode, s.distance_m AS "distanceM", p.name AS "placeName", s.source
          FROM segments s LEFT JOIN places p ON p.id = s.place_id
-        WHERE s.track_id = $1 AND ${which} AND s.end_ts >= ${TS("$2")} AND s.start_ts < ${TS("$3")}
+        WHERE s.track_id = $1 AND ${which} AND s.end_ts >= ${atMs("$2")} AND s.start_ts < ${atMs("$3")}
         ORDER BY s.start_ts`,
       params,
     );
     const body: ListResponse<SegmentOut> = {
       items: rows.map((s) => ({
         ...s,
-        startTs: Math.round(s.startTs),
-        endTs: Math.round(s.endTs),
         geom: s.geom ? (JSON.parse(s.geom) as SegmentOut["geom"]) : null,
       })),
     };
@@ -68,7 +66,7 @@ export function rangeRoutes(ctx: AppContext): Router {
     const ids = want.filter((id) => readable.has(id));
     const from = queryInt(req, "from") ?? 0;
     const to = queryInt(req, "to") ?? Date.now() + DAY_MS;
-    const limit = Math.min(Math.max(queryInt(req, "limit") ?? 400, 1), 20_000);
+    const { limit } = pageOf(req, 400, 20_000);
     const desc = queryStr(req, "order") === "desc";
     if (ids.length === 0) {
       res.json({ items: [] });
@@ -79,7 +77,7 @@ export function rangeRoutes(ctx: AppContext): Router {
       const near = await ctx.pool.query<{ day: string | null }>(
         `SELECT to_char(${desc ? "max" : "min"}(x) AT TIME ZONE $4, 'YYYY-MM-DD') AS day
            FROM (SELECT (SELECT ${desc ? "max" : "min"}(ts) FROM points
-                          WHERE track_id = t AND ts >= ${TS("$2")} AND ts < ${TS("$3")}) AS x
+                          WHERE track_id = t AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}) AS x
                    FROM unnest($1::uuid[]) AS t) s`,
         [ids, from, to, user.timezone],
       );
@@ -100,7 +98,7 @@ export function rangeRoutes(ctx: AppContext): Router {
       const s = await ctx.pool.query<{ day: string; track: string; n: number; dist: number }>(
         `SELECT to_char(d.day, 'YYYY-MM-DD') AS day, d.track_id AS track, d.point_count AS n, d.distance_m AS dist
            FROM track_days d JOIN tracks t ON t.id = d.track_id AND t.active_version_id = d.version_id
-          WHERE d.track_id = ANY($1::uuid[]) AND d.start_ts < ${TS("$3")} AND d.end_ts >= ${TS("$2")}`,
+          WHERE d.track_id = ANY($1::uuid[]) AND d.start_ts < ${atMs("$3")} AND d.end_ts >= ${atMs("$2")}`,
         [withDays, from, to],
       );
       rows.push(...s.rows);
@@ -108,7 +106,7 @@ export function rangeRoutes(ctx: AppContext): Router {
     if (rawIds.length > 0) {
       const raw = await ctx.pool.query<{ day: string; track: string; n: number }>(
         `SELECT to_char(ts AT TIME ZONE $4, 'YYYY-MM-DD') AS day, track_id AS track, count(*)::int AS n
-           FROM points WHERE track_id = ANY($1::uuid[]) AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+           FROM points WHERE track_id = ANY($1::uuid[]) AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
           GROUP BY 1, 2`,
         [rawIds, from, to, user.timezone],
       );
@@ -160,7 +158,7 @@ export function rangeRoutes(ctx: AppContext): Router {
     const { rows } = await ctx.pool.query<{ track: string; day: string; line: string | null }>(
       `SELECT d.track_id AS track, to_char(d.day, 'YYYY-MM-DD') AS day, d.line_${lod} AS line
          FROM track_days d JOIN tracks t ON t.id = d.track_id AND t.active_version_id = d.version_id
-        WHERE d.track_id = ANY($1::uuid[]) AND d.start_ts < ${TS("$3")} AND d.end_ts >= ${TS("$2")}${bboxSql}
+        WHERE d.track_id = ANY($1::uuid[]) AND d.start_ts < ${atMs("$3")} AND d.end_ts >= ${atMs("$2")}${bboxSql}
         ORDER BY d.track_id, d.day`,
       params,
     );
@@ -182,7 +180,7 @@ export function rangeRoutes(ctx: AppContext): Router {
         const times = [...new Set(days.flatMap((d) => d.parts.flatMap((p) => p.map((c) => c[2]))))];
         if (times.length === 0) continue;
         const alts = await ctx.pool.query<{ t: number; alt: number }>(
-          `SELECT (extract(epoch FROM ts) * 1000)::float8 AS t, altitude AS alt FROM points
+          `SELECT ${msOf("ts")} AS t, altitude AS alt FROM points
             WHERE track_id = $1 AND ts = ANY($2::timestamptz[]) AND altitude IS NOT NULL`,
           [trackId, times.map((t) => new Date(t).toISOString())],
         );

@@ -1,6 +1,7 @@
 // Writing raw points: one statement for live ingest and imports alike (docs/04-data-model.md).
 import type { IngestPoint } from "@outside/shared";
 import type { Pool, PoolClient } from "pg";
+import { atMs, msOf } from "./sql";
 
 // Unnest the columns, insert, skip existing (track_id, ts): ingest is idempotent. ts is built from
 // integer ms (exact, no float rounding). RETURNING gives the times of the points that went in.
@@ -8,7 +9,7 @@ const INSERT_SQL = `
 INSERT INTO points (track_id, ts, geom, accuracy, altitude, vertical_accuracy, speed, bearing,
                     source, battery, charging, network, activity, activity_confidence, metrics, extra, import_id)
 SELECT $1,
-       timestamptz 'epoch' + u.t * interval '1 millisecond',
+       ${atMs("u.t")},
        ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
        u.acc, u.alt, u.vacc, u.spd, u.brg, u.src, u.batt, u.chg, u.net, u.act, u.act_conf,
        u.metrics::jsonb, u.extra::jsonb, $18
@@ -17,7 +18,7 @@ FROM unnest($2::bigint[], $3::float8[], $4::float8[], $5::real[], $6::real[], $7
             $16::text[], $17::text[])
      AS u(t, lat, lon, acc, alt, vacc, spd, brg, src, batt, chg, net, act, act_conf, metrics, extra)
 ON CONFLICT (track_id, ts) DO NOTHING
-RETURNING (extract(epoch FROM ts) * 1000)::float8 AS ts`;
+RETURNING ${msOf("ts")} AS ts`;
 
 const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 /** A missing value is SQL NULL, never JSON null. */

@@ -4,8 +4,7 @@
 import type { TrackContents } from "@outside/shared";
 import type { AppContext } from "../../context";
 import type { TrackRow } from "../../db/schema";
-
-const MS = (col: string) => `(extract(epoch FROM ${col}) * 1000)::float8`;
+import { msOf } from "../../db/sql";
 
 /** Imported visits and trips, plus the active version's own (older versions' are hidden). */
 const SEGMENTS_OF = `track_id = $1 AND (source <> 'pipeline' OR version_id = $2)`;
@@ -17,7 +16,7 @@ export async function trackContents(ctx: AppContext, track: TrackRow, timezone: 
   const [version, processed, segments, places, activities, years, pointImports, segmentImports] = await Promise.all([
     versionId
       ? q<{ id: string; status: string; pipelineVersion: string; createdAt: number }>(
-          `SELECT id, status, pipeline_version AS "pipelineVersion", ${MS("created_at")} AS "createdAt"
+          `SELECT id, status, pipeline_version AS "pipelineVersion", ${msOf("created_at")} AS "createdAt"
              FROM track_versions WHERE id = $1`,
           [versionId],
         )
@@ -64,7 +63,7 @@ export async function trackContents(ctx: AppContext, track: TrackRow, timezone: 
   ] as string[];
   const importRows = importIds.length
     ? await q<{ id: string; files: { name: string }[]; createdAt: number }>(
-        `SELECT id, files, ${MS("created_at")} AS "createdAt" FROM imports WHERE id = ANY($1::uuid[])`,
+        `SELECT id, files, ${msOf("created_at")} AS "createdAt" FROM imports WHERE id = ANY($1::uuid[])`,
         [importIds],
       )
     : [];
