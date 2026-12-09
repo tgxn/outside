@@ -27,7 +27,8 @@ import {
 } from "../../lib/body";
 import { badRequest, conflict, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
-import { inTx, LIVE_COLLECTION_IDS, MAX_FEATURES, parseStyle, styleProps, TOUCH } from "./common";
+import { LIVE_COLLECTION_IDS, MAX_FEATURES, parseStyle, styleProps } from "./common";
+import { inTx, TOUCH } from "../../db/sql";
 
 const COLLECTION_SELECT = `SELECT t.id, t.name, t.description, t.color, t.icon, t.style, t.system,
     t.folder_id AS "folderId", g.name AS "folderName", t.import_id AS "importId", t.created_at AS "createdAt",

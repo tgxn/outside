@@ -46,9 +46,6 @@ function zonedParts(ms: number, timeZone: string): ZonedParts {
   };
 }
 
-export const toMs = (d: Date): number => d.getTime();
-export const fromMs = (ms: number): Date => new Date(ms);
-
 export function isValidTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-CA", { timeZone });

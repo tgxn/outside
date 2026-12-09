@@ -12,6 +12,12 @@ export function bodyOf(req: Request): Body {
   return b && typeof b === "object" && !Array.isArray(b) ? (b as Body) : {};
 }
 
+/** A nested object in a body (`label` names it in the error). */
+export function objectAt(v: unknown, label: string): Body {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw badRequest(`${label} must be an object`);
+  return v as Body;
+}
+
 interface StrOpts {
   min?: number;
   max?: number;

@@ -1,5 +1,5 @@
 import type { AppContext } from "./context";
-import { processWorkerQueue, workerQueue } from "./jobs/queues";
+import { processWorkerQueue, importWorkerQueue } from "./jobs/queues";
 import { processImportJob, resumeImports } from "./modules/imports/service";
 import { processDirty, queueOutdated, runFull } from "./modules/processing/service";
 
@@ -13,7 +13,7 @@ const STALL_CHECK_MS = 30_000;
  * incremental run (docs/09-processing.md#versions-and-runs).
  */
 export async function startWorker(ctx: AppContext): Promise<{ stop: () => Promise<void> }> {
-  const imports = workerQueue(ctx.config.redisUrl);
+  const imports = importWorkerQueue(ctx.config.redisUrl);
   imports.on("error", (err) => ctx.log.error({ err }, "import queue error"));
   imports.on("failed", (job, err) => ctx.log.error({ err, job: job.data }, "import job failed"));
   imports.on("stalled", (jobId) => ctx.log.warn({ jobId }, "import job was cut short; running it again"));

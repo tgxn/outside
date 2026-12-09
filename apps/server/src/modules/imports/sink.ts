@@ -9,17 +9,16 @@ import type {
   NormalisedSegment,
   TrackSettings,
 } from "@outside/importers";
-import { isPresetId, resolveConfig, toStored } from "@outside/pipeline";
+import { normaliseConfig } from "@outside/pipeline";
 import {
-  trackExportOriginId,
   type AnalysisSource,
+  DEFAULT_PLACE_RADIUS_M,
   type ImportRecordKind,
   type ImportStats,
   type IngestPoint,
-  type ProcessingConfig,
-  type ProcessingStageConfig,
   type RunSection,
   type SourceTarget,
+  trackExportOriginId,
   type TrackSourceType,
 } from "@outside/shared";
 import { checkIngestPoint } from "@outside/shared/validators";
@@ -29,8 +28,8 @@ import { COLOR_RE } from "../../lib/body";
 import { insertPoints } from "../../db/points";
 import { newId } from "../../lib/ids";
 import { insertTrack, requireTrackAccess } from "../tracks/service";
+import { atMs } from "../../db/sql";
 
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 const SAMPLE_MAX = 20;
 /** Lists of favourites: a new one gets a star as its marker. */
 const STARRED_RE = /^(saved places|starred)/i;
@@ -115,7 +114,7 @@ export class RunState {
     const { rows } = await this.ctx.pool.query<{ track_id: string }>(
       `SELECT track_id FROM points
         WHERE track_id = ANY($1::uuid[])
-          AND ts BETWEEN ${TS("$2")} - interval '1 hour' AND ${TS("$3")} + interval '1 hour'
+          AND ts BETWEEN ${atMs("$2")} - interval '1 hour' AND ${atMs("$3")} + interval '1 hour'
         GROUP BY track_id ORDER BY count(*) DESC LIMIT 1`,
       [this.stats.trackIds, startTs, endTs],
     );
@@ -188,13 +187,16 @@ export class RunState {
 
   /** Find or create a folder and a collection in it by name, owner-wide; created rows carry the import_id. */
   async collectionId(folder: string, name: string): Promise<string> {
-    const key = `${folder}\u0000${name}`;
+    // Names match whatever their case, as the collections API treats them (oldest first if two do).
+    const folderKey = folder.toLowerCase();
+    const key = `${folderKey}\u0000${name.toLowerCase()}`;
     const cached = this.collections.get(key);
     if (cached) return cached;
-    let folderId = this.folders.get(folder);
+    let folderId = this.folders.get(folderKey);
     if (!folderId) {
       const found = await this.ctx.pool.query<{ id: string }>(
-        "SELECT id FROM folders WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL LIMIT 1",
+        `SELECT id FROM folders WHERE owner_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL
+          ORDER BY created_at LIMIT 1`,
         [this.owner.id, folder],
       );
       folderId = found.rows[0]?.id ?? newId();
@@ -204,10 +206,11 @@ export class RunState {
           [folderId, this.owner.id, folder, this.importId],
         );
       }
-      this.folders.set(folder, folderId);
+      this.folders.set(folderKey, folderId);
     }
     const found = await this.ctx.pool.query<{ id: string }>(
-      "SELECT id FROM collections WHERE owner_id = $1 AND folder_id = $2 AND name = $3 AND deleted_at IS NULL LIMIT 1",
+      `SELECT id FROM collections WHERE owner_id = $1 AND folder_id = $2 AND lower(name) = lower($3) AND deleted_at IS NULL
+        ORDER BY created_at LIMIT 1`,
       [this.owner.id, folderId, name],
     );
     const id = found.rows[0]?.id ?? newId();
@@ -236,12 +239,12 @@ export class RunState {
       await this.ctx.pool.query(
         `UPDATE places SET collection_ids = ARRAY(SELECT DISTINCT unnest(collection_ids || $2::uuid[])),
                            details = CASE WHEN $3::jsonb IS NULL THEN details ELSE COALESCE(details, '{}') || $3::jsonb END,
-                           source_ts = LEAST(source_ts, ${TS("$4")}),
+                           source_ts = LEAST(source_ts, ${atMs("$4")}),
                            style = CASE WHEN $5::jsonb IS NULL THEN style ELSE $5::jsonb || COALESCE(style, '{}') END,
                            updated_at = now(), seq = nextval('sync_seq')
           WHERE id = $1 AND (NOT (collection_ids @> $2::uuid[])
                  OR ($3::jsonb IS NOT NULL AND NOT COALESCE(details, '{}') @> $3::jsonb)
-                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")}))
+                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${atMs("$4")}))
                  OR ($5::jsonb IS NOT NULL AND NOT COALESCE(style, '{}') ?& ARRAY(SELECT jsonb_object_keys($5::jsonb))))`,
         [existing, collectionIds, json(p.details), p.ts ?? null, json(p.style)],
       );
@@ -253,7 +256,7 @@ export class RunState {
       `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, collection_ids, import_id,
                            details, source_ts, style)
        VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), $7, $8, $9::jsonb, $10::uuid[], $11,
-               $12::jsonb, ${TS("$13")}, $14::jsonb)`,
+               $12::jsonb, ${atMs("$13")}, $14::jsonb)`,
       [
         id,
         this.owner.id,
@@ -261,7 +264,7 @@ export class RunState {
         p.notes ?? null,
         p.lon,
         p.lat,
-        p.radiusM ?? 75,
+        p.radiusM ?? DEFAULT_PLACE_RADIUS_M,
         p.source,
         json(p.externalIds),
         collectionIds,
@@ -378,18 +381,7 @@ export class ServerSink implements ImportSink {
     const pool = this.run.ctx.pool;
     const target = this.section.mapping[sourceKey];
     const color = target?.kind === "new" && target.color ? null : s.color && COLOR_RE.test(s.color) ? s.color : null;
-    const p = s.processing as Partial<ProcessingConfig> | null | undefined;
-    const processing =
-      p && typeof p === "object" && isPresetId(p.preset)
-        ? toStored(
-            resolveConfig({
-              preset: p.preset,
-              stages: (Array.isArray(p.stages) ? (p.stages as unknown[]) : []).filter(
-                (x): x is ProcessingStageConfig => typeof (x as { id?: unknown } | null)?.id === "string",
-              ),
-            }),
-          )
-        : null;
+    const processing = normaliseConfig(s.processing);
     await pool.query(
       `UPDATE tracks SET color = COALESCE($2, color), icon = COALESCE($3, icon),
                          processing = COALESCE($4::jsonb, processing), updated_at = now()
@@ -409,9 +401,9 @@ export class ServerSink implements ImportSink {
     for (const o of s.overrides ?? []) {
       await pool.query(
         `INSERT INTO track_overrides (id, track_id, from_ts, to_ts, action, note, created_by)
-         SELECT $1::uuid, $2::uuid, ${TS("$3")}, ${TS("$4")}, $5::text, $6::text, $7::uuid
+         SELECT $1::uuid, $2::uuid, ${atMs("$3")}, ${atMs("$4")}, $5::text, $6::text, $7::uuid
           WHERE NOT EXISTS (SELECT 1 FROM track_overrides
-                             WHERE track_id = $2::uuid AND from_ts = ${TS("$3")} AND to_ts = ${TS("$4")}
+                             WHERE track_id = $2::uuid AND from_ts = ${atMs("$3")} AND to_ts = ${atMs("$4")}
                                AND action = $5::text)`,
         [newId(), trackId, o.fromTs, o.toTs, o.action, o.note, this.run.owner.id],
       );
@@ -476,7 +468,7 @@ export class ServerSink implements ImportSink {
       const res = await this.run.ctx.pool.query(
         `INSERT INTO segments (id, track_id, source, kind, start_ts, end_ts, geom, mode, mode_confidence, distance_m,
                                place_id, import_id, stats)
-         VALUES ($1, $2, 'import', $3, ${TS("$4")}, ${TS("$5")},
+         VALUES ($1, $2, 'import', $3, ${atMs("$4")}, ${atMs("$5")},
                  CASE WHEN $6::text IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($6), 4326) END,
                  $7, $8, $9, $10, $11, $12::jsonb)
          ON CONFLICT (track_id, kind, start_ts) WHERE source = 'import' DO NOTHING`,
@@ -509,7 +501,7 @@ export class ServerSink implements ImportSink {
     const res = await this.run.ctx.pool.query(
       `INSERT INTO activities (id, track_id, import_id, external_id, name, sport, start_ts, end_ts, distance_m,
                                duration_s, moving_s, elevation_gain_m, stats, source_file)
-       VALUES ($1, $2, $3, $4, $5, $6, ${TS("$7")}, ${TS("$8")}, $9, $10, $11, $12, $13::jsonb, $14)
+       VALUES ($1, $2, $3, $4, $5, $6, ${atMs("$7")}, ${atMs("$8")}, $9, $10, $11, $12, $13::jsonb, $14)
        ON CONFLICT (track_id, external_id) WHERE external_id IS NOT NULL DO NOTHING`,
       [
         newId(),

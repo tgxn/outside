@@ -4,22 +4,20 @@ import type { NoteListResponse, NoteRow } from "@outside/shared";
 import { type Request, Router } from "express";
 import type { AppContext } from "../../context";
 import { requireUser, userOf } from "../../http/auth";
-import { bodyOf, idParam, optNullableStr, queryInt, queryStr } from "../../lib/body";
+import { bodyOf, idParam, optNullableStr, queryStr } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
 import {
   checkCollections,
   coord,
   idList,
-  like,
   LIVE_COLLECTION_IDS,
   MAX_BULK,
   myPlacesId,
   parseStyle,
   setTags,
-  TOUCH,
-  TS,
 } from "./common";
+import { atMs, like, pageOf, TOUCH } from "../../db/sql";
 
 const NOTE_COLS = `n.id, n.title, n.body, n.ts, n.place_id AS "placeId", n.style,
   n.created_at AS "createdAt", n.updated_at AS "updatedAt",
@@ -79,8 +77,7 @@ export function noteRoutes(ctx: AppContext): Router {
         folder,
       );
     }
-    const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
-    const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
+    const { limit, offset } = pageOf(req, 100, 500);
     const w = where.join(" AND ");
     const [items, total] = await Promise.all([
       ctx.pool.query<NoteDbRow>(
@@ -113,7 +110,7 @@ export function noteRoutes(ctx: AppContext): Router {
     const id = newId();
     await ctx.pool.query(
       `INSERT INTO notes (id, owner_id, updated_at, ts, geom, title, body, collection_ids)
-       VALUES ($1, $2, now(), ${TS("$3")}, ST_SetSRID(ST_MakePoint($4, $5), 4326), $6, $7, $8::uuid[])`,
+       VALUES ($1, $2, now(), ${atMs("$3")}, ST_SetSRID(ST_MakePoint($4, $5), 4326), $6, $7, $8::uuid[])`,
       [id, user.id, ts, lon, lat, title, body, collectionIds],
     );
     res.status(201).json(await getNote(user.id, id));
@@ -137,7 +134,7 @@ export function noteRoutes(ctx: AppContext): Router {
     const ts = optTs(b.ts);
     if (ts !== undefined) {
       params.push(ts);
-      sets.push(`ts = ${TS(`$${params.length}`)}`);
+      sets.push(`ts = ${atMs(`$${params.length}`)}`);
     }
     if (b.lat !== undefined || b.lon !== undefined) {
       const lat = coord(b, "lat");

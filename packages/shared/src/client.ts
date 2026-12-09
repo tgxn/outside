@@ -22,21 +22,16 @@ import type {
   CreateCollectionRequest,
   CreateOverrideRequest,
   CreateDeviceResult,
-  CreateTrackRequest,
   CreateUserRequest,
   Device,
   DeviceConfig,
   DeviceConfigResponse,
   DeviceLoginRequest,
-  DeviceStatus,
   DayCount,
   GeoFeatureCollection,
-  Health,
   ImportDto,
   ImporterInfo,
   InboxEntry,
-  IngestBatch,
-  IngestResult,
   LinesResponse,
   Lod,
   ListResponse,
@@ -148,8 +143,6 @@ export class ApiClient {
 
   // ---- typed endpoint groups ----
 
-  health = () => this.get<Health>("/health");
-
   auth = {
     setupStatus: () => this.get<SetupStatus>("/auth/setup"),
     setup: (b: SetupRequest) => this.post<MeResponse>("/auth/setup", b),
@@ -173,7 +166,6 @@ export class ApiClient {
     get: (id: string) => this.get<Track>(`/tracks/${id}`),
     /** What a track holds: points, visits and trips, days per year, the imports that wrote to it. */
     contents: (id: string) => this.get<TrackContents>(`/tracks/${id}/contents`),
-    create: (b: CreateTrackRequest) => this.post<Track>("/tracks", b),
     update: (id: string, b: UpdateTrackRequest) => this.patch<Track>(`/tracks/${id}`, b),
     remove: (id: string, confirm: string) => this.del<void>(`/tracks/${id}`, { confirm }),
     /** Download URL of the track as an Outside track export (`TrackExportFile`). Owner only. */
@@ -208,13 +200,10 @@ export class ApiClient {
     remove: (id: string) => this.del<void>(`/devices/${id}`),
   };
 
+  /** The paired phone's own endpoints (the tracker uploads and reports status itself, natively). */
   device = {
-    config: () => this.get<DeviceConfigResponse>("/device/config"),
     saveConfig: (config: Partial<DeviceConfig>) => this.patch<DeviceConfigResponse>("/device/config", { config }),
-    heartbeat: (b: DeviceStatus) => this.post<void>("/device/heartbeat", b),
   };
-
-  ingest = (b: IngestBatch) => this.post<IngestResult>("/ingest/points", b);
 
   points = (q: { track: string; from: number; to: number; raw?: boolean; version?: string }) =>
     this.get<PointsResponse>("/points", { ...q, raw: q.raw ? 1 : undefined });
@@ -240,7 +229,6 @@ export class ApiClient {
 
   imports = {
     list: () => this.get<ListResponse<ImportDto>>("/imports"),
-    get: (id: string) => this.get<ImportDto>(`/imports/${id}`),
     /** Uploads go through multipart (see the web's XHR uploader); this is the admin inbox variant. */
     fromInbox: (inboxPath: string) => this.post<ImportDto>("/imports", { inboxPath }),
     inbox: () => this.get<ListResponse<InboxEntry>>("/imports/inbox"),
@@ -292,7 +280,6 @@ export class ApiClient {
 
   notes = {
     list: (q: NoteListQuery) => this.get<NoteListResponse>("/notes/list", { ...q }),
-    get: (id: string) => this.get<NoteRow>(`/notes/${id}`),
     create: (b: CreateNoteRequest) => this.post<NoteRow>("/notes", b),
     update: (id: string, b: UpdateNoteRequest) => this.patch<NoteRow>(`/notes/${id}`, b),
     remove: (id: string) => this.del<void>(`/notes/${id}`),

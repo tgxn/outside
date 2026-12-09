@@ -6,6 +6,7 @@ import { requireUser, userOf } from "../../http/auth";
 import { bodyOf, queryInt } from "../../lib/body";
 import { badRequest, tooLarge } from "../../lib/errors";
 import { pullChanges, pushChanges } from "./service";
+import { pageOf } from "../../db/sql";
 
 // Works with a web session or a device token (a device acts as its user).
 export function syncRoutes(ctx: AppContext): Router {
@@ -30,7 +31,7 @@ export function syncRoutes(ctx: AppContext): Router {
 
   r.get("/sync", requireUser, async (req, res) => {
     const since = queryInt(req, "since") ?? 0;
-    const limit = Math.min(Math.max(queryInt(req, "limit") ?? 500, 1), 1000);
+    const { limit } = pageOf(req, 500, 1000);
     const body: SyncPullResult = await pullChanges(ctx, userOf(req).id, since, limit);
     res.json(body);
   });

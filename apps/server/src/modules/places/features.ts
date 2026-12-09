@@ -4,10 +4,11 @@ import type { FeatureListResponse, FeatureRow, ItemStyle } from "@outside/shared
 import { Router } from "express";
 import type { AppContext } from "../../context";
 import { requireUser, userOf } from "../../http/auth";
-import { bodyOf, idParam, queryInt, queryStr, uuidField } from "../../lib/body";
+import { bodyOf, idParam, queryStr, uuidField } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid } from "../../lib/ids";
 import { parseStyle } from "./common";
+import { pageOf } from "../../db/sql";
 
 const FEATURE_COLS = `f.id, f.collection_id AS "collectionId", ST_GeometryType(f.geom) AS gtype, ST_Dimension(f.geom) AS dim,
   f.properties, f.style, f.import_id AS "importId", f.created_at AS "createdAt",
@@ -78,8 +79,7 @@ export function featureRoutes(ctx: AppContext): Router {
     const collection = queryStr(req, "collection");
     if (!collection || !isUuid(collection)) throw badRequest("collection is required");
     await checkCollection(user.id, collection);
-    const limit = Math.min(Math.max(queryInt(req, "limit") ?? 100, 1), 500);
-    const offset = Math.max(queryInt(req, "offset") ?? 0, 0);
+    const { limit, offset } = pageOf(req, 100, 500);
     const [items, total] = await Promise.all([
       ctx.pool.query<FeatureDbRow>(
         `SELECT ${FEATURE_COLS} FROM collection_features f WHERE f.collection_id = $1 AND f.owner_id = $2

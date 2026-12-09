@@ -8,7 +8,7 @@ Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built and in 
 
 **Next, in order:**
 
-1. **Finish the cleanup:** `server_cleanup` (shared SQL helpers, dead code, rule checks), `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
+1. **Finish the cleanup:** `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
 2. **Phone catch-up:** collections on the phone's map with their styles and markers, lines and areas, show/hide per track (your own on, shared off, like the web), speed, elevation and activity colouring, a collection picker and favourite in the place and note editors, and imported visit places hidden as on the web.
 3. **Step 4 leftovers:** deleting a time range of raw points on a specific track (`DELETE /tracks/:id/points`, re-processing the days it touched), and saving custom processing presets.
 4. **Steps 5, 6 and 7** below.
@@ -169,7 +169,8 @@ A review of the docs against the code, and of the code for clarity, before new f
 - **`sync_fixes`:** editing a place or note on the phone no longer takes it out of its collections or drops its import ids and place; `KEEP_VERSIONS` is read (it was fixed at 2); changing a user's timezone re-processes their tracks; live dots keep their track colour on ranges over 3 days; the processing page shows an error instead of loading forever; pairing a different device pulls everything afresh.
 - **`fresh_schema`** (v0.4.0): a fresh database from two migrations, and collections named as collections in the tables, API, phone sync and importers ([ADR 0021](adr/0021-fresh-start.md)); the unbuilt `cell_months` and integrations tables wait for steps 6 and 7. Upgrading from 0.3 means a new database and a reinstalled phone app ([14](14-deployment.md#upgrading-from-03)). With it, a per-client rate limit on login, setup and pairing, and `TRUST_PROXY` taking the proxies' addresses ([05](05-auth-and-permissions.md#threat-notes)).
 - **`cleanup_pass_2`:** the web app arranged by what it shows (map, tracks, collections, devices, imports, processing, admin, auth) with pure helpers in `lib/` and every query key in one place ([03](03-repo-structure-and-conventions.md)); dead code gone; database checks on every enum-like column; `devices.cert_pin` dropped until pinning is built; live ingest and imports write points through one insert; these docs brought in line with the code.
-- **Still to come:** `server_cleanup`, `server_modules`, `web_split_pages` ([above](#where-things-stand-2026-12-08)).
+- **`server_cleanup`:** one set of SQL helpers (`db/sql.ts`: time conversion rounded in SQL, the sync bump, transactions, paging) instead of a copy per module, and the JavaScript rounding they needed gone; `normaliseConfig` in the pipeline for untrusted processing settings (the processing route and imported tracks); the default place radius and the clock-skew allowance as shared constants; one distance formula (the pipeline's); imports find folders and collections by name whatever the case, like the API; the import run request shape-checked like other bodies instead of with zod, and a fallback target can't ask for a new track; unused exports and client methods removed.
+- **Still to come:** `server_modules`, `web_split_pages` ([above](#where-things-stand-2026-12-08)).
 
 ### 4. Processing + editor (built 2026-12-03; tuning on your known-bad days is yours)
 

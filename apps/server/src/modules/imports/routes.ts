@@ -1,13 +1,29 @@
 // Imports API (docs/06-api.md#imports). Uploads stream to disk; analyse/run/undo happen in the worker.
 import { IMPORTERS, importerInfo } from "@outside/importers";
-import { TRACK_SOURCE_TYPES, type ListResponse, type RunImportRequest } from "@outside/shared";
+import {
+  type ListResponse,
+  type RunImportRequest,
+  type RunSection,
+  type SourceTarget,
+  TRACK_SOURCE_TYPES,
+} from "@outside/shared";
 import { Router } from "express";
-import { z } from "zod";
 import type { AppContext } from "../../context";
 import { imports } from "../../db/schema";
 import { requireAdmin, requireUploader, userOf } from "../../http/auth";
 import { enqueueImport } from "../../jobs/queues";
-import { bodyOf, idParam, str } from "../../lib/body";
+import {
+  type Body,
+  bodyOf,
+  COLOR_RE,
+  idParam,
+  objectAt,
+  optBool,
+  optEnum,
+  optStr,
+  str,
+  uuidField,
+} from "../../lib/body";
 import { badRequest, conflict, forbidden } from "../../lib/errors";
 import { newId } from "../../lib/ids";
 import { requireTrackAccess } from "../tracks/service";
@@ -23,42 +39,67 @@ import {
 } from "./service";
 import { inboxFiles, listInbox, receiveUpload } from "./storage";
 
-const target = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("new"),
-    name: z.string().trim().min(1).max(100),
-    sourceType: z.enum(TRACK_SOURCE_TYPES as [string, ...string[]]),
-    color: z
-      .string()
-      .regex(/^#[0-9a-fA-F]{6}$/)
-      .optional(),
-    group: z.string().max(64).optional(),
-  }),
-  z.object({ kind: z.literal("existing"), trackId: z.uuid() }),
-  z.object({ kind: z.literal("skip") }),
-]);
+/** A section's target for one source: a new track, an existing one, or skip (the fallback can't be new). */
+function parseTarget(v: unknown, label: string, allowNew: boolean): SourceTarget {
+  const t = objectAt(v, label);
+  const kind = optEnum(t, "kind", allowNew ? (["new", "existing", "skip"] as const) : (["existing", "skip"] as const));
+  if (kind === "new") {
+    const sourceType = optEnum(t, "sourceType", TRACK_SOURCE_TYPES);
+    if (!sourceType) throw badRequest(`${label}.sourceType is required`);
+    return {
+      kind,
+      name: str(t, "name", { min: 1, max: 100, label: `${label}.name` }),
+      sourceType,
+      color: optStr(t, "color", { pattern: COLOR_RE, label: `${label}.color` }),
+      group: optStr(t, "group", { max: 64, label: `${label}.group` }),
+    };
+  }
+  if (kind === "existing") return { kind, trackId: uuidField(t, "trackId") };
+  if (kind === "skip") return { kind };
+  throw badRequest(`${label}.kind is required`);
+}
 
-const fallbackTarget = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("existing"), trackId: z.uuid() }),
-  z.object({ kind: z.literal("skip") }),
-]);
-
-const runSchema = z.object({
-  sections: z
-    .array(
-      z.object({
-        importerId: z.string().max(64),
-        skip: z.boolean().optional(),
-        mapping: z.record(z.string().max(300), target),
-        // Records without a device never get a new track of their own (docs/adr/0016-tracks-hold-points.md).
-        defaultTarget: fallbackTarget.optional(),
-        options: z.record(z.string().max(64), z.union([z.string().max(1000), z.number(), z.boolean()])),
+/** The run request from the Imports page: our own client, so shape checks rather than zod (ADR 0013). */
+function parseRun(b: Body): RunImportRequest {
+  if (!Array.isArray(b.sections) || b.sections.length > 50) throw badRequest("sections must be a list of at most 50");
+  const sections = (b.sections as unknown[]).map((raw, i): RunSection => {
+    const label = `sections[${i}]`;
+    const s = objectAt(raw, label);
+    // Keys come from the request, so the objects are built with Object.fromEntries: every key becomes a
+    // plain own property (a `__proto__` key can't swap an object's prototype, as `obj[key] = …` would).
+    const mapping: RunSection["mapping"] = Object.fromEntries(
+      Object.entries(objectAt(s.mapping ?? {}, `${label}.mapping`)).map(([key, t]) => {
+        if (key.length > 300) throw badRequest(`${label}.mapping has a source key that's too long`);
+        return [key, parseTarget(t, `${label}.mapping`, true)];
       }),
-    )
-    .max(50),
-  from: z.number().int().nullable().optional(),
-  to: z.number().int().nullable().optional(),
-});
+    );
+    const options: RunSection["options"] = Object.fromEntries(
+      Object.entries(objectAt(s.options ?? {}, `${label}.options`)).map(([key, v]) => {
+        const ok = typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 1000);
+        if (key.length > 64 || !ok) throw badRequest(`${label}.options.${key.slice(0, 64)} is invalid`);
+        return [key, v as string | number | boolean];
+      }),
+    );
+    return {
+      importerId: str(s, "importerId", { max: 64, label: `${label}.importerId` }),
+      skip: optBool(s, "skip"),
+      mapping,
+      // Records without a device never get a new track of their own (docs/adr/0016-tracks-hold-points.md).
+      defaultTarget:
+        s.defaultTarget === undefined
+          ? undefined
+          : (parseTarget(s.defaultTarget, `${label}.defaultTarget`, false) as RunSection["defaultTarget"]),
+      options,
+    };
+  });
+  const time = (key: "from" | "to"): number | null | undefined => {
+    const v = b[key];
+    if (v === undefined || v === null) return v;
+    if (typeof v !== "number" || !Number.isInteger(v)) throw badRequest(`${key} must be an integer (epoch ms)`);
+    return v;
+  };
+  return { sections, from: time("from"), to: time("to") };
+}
 
 export function importRoutes(ctx: AppContext): Router {
   const r = Router();
@@ -102,14 +143,7 @@ export function importRoutes(ctx: AppContext): Router {
     const user = userOf(req);
     const row = await requireImport(ctx, user.id, idParam(req, "id", "Import"));
     if (row.status !== "ready") throw conflict(`Import is ${row.status}, not ready to run`);
-    const parsed = runSchema.safeParse(bodyOf(req));
-    if (!parsed.success) {
-      throw badRequest(
-        "Invalid run request",
-        parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
-      );
-    }
-    const request = parsed.data as RunImportRequest;
+    const request = parseRun(bodyOf(req));
     const known = new Set((row.analysis as StoredAnalysis | null)?.sections.map((s) => s.importerId) ?? []);
     for (const s of request.sections) {
       if (!known.has(s.importerId)) throw badRequest(`This import has no ${s.importerId} section`);

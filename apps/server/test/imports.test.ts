@@ -487,6 +487,40 @@ describe("imports", () => {
       ],
     });
     expect(run.status).toBe(400);
+    // Other malformed run requests are refused too, before anything is queued.
+    const bad: object[] = [
+      {},
+      { sections: "all" },
+      { sections: [{ importerId: "google-semantic", mapping: { a: { kind: "merge" } }, options: {} }] },
+      {
+        sections: [{ importerId: "google-semantic", mapping: { a: { kind: "existing", trackId: "x" } }, options: {} }],
+      },
+      { sections: [{ importerId: "google-semantic", mapping: {}, options: { nested: {} } }] },
+      { sections: [], from: 1.5 },
+    ];
+    for (const body of bad) expect((await alice.post(`${API}/imports/${ready.id}/run`, body)).status).toBe(400);
     await alice.post(`${API}/imports/${ready.id}/cancel`);
+  });
+
+  it("keeps a source key named __proto__ as a plain key, not the request object's prototype", async () => {
+    const res = await alice.agent
+      .post(`${API}/imports`)
+      .set(CLIENT_HEADER, "web")
+      .attach(
+        "files",
+        path.join(IMPORTER_FIXTURES, "google-semantic/Semantic Location History/2021/2021_APRIL.json"),
+        keepPath("Semantic Location History/2021/2021_APRIL.json"),
+      );
+    const ready = await waitFor(res.body.id as string, (i) => i.status === "ready");
+    // JSON.parse makes "__proto__" an own key, as a hostile client's JSON body would.
+    const sections = JSON.parse(
+      '[{"importerId":"google-semantic","mapping":{"__proto__":{"kind":"skip"}},"options":{"__proto__":true},"defaultTarget":{"kind":"skip"}}]',
+    ) as object[];
+    const run = await alice.post(`${API}/imports/${ready.id}/run`, { sections });
+    expect(run.status).toBe(200);
+    const stored = (run.body as ImportDto).run!.sections[0]!;
+    expect(Object.keys(stored.mapping)).toEqual(["__proto__"]);
+    expect(Object.keys(stored.options)).toEqual(["__proto__"]);
+    await waitFor(ready.id, (i) => i.status !== "running");
   });
 });

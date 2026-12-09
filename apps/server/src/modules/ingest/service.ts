@@ -6,12 +6,13 @@ import { LIVE_DEFAULTS, liveStep, type LiveState, resolveConfig } from "@outside
 import type { ProcessingConfig } from "@outside/shared";
 import { keys } from "../../redis";
 import { markDirty } from "../processing/service";
+import { atMs, inTx } from "../../db/sql";
 
 const STATS_SQL = `
 UPDATE tracks
    SET point_count = point_count + $2,
-       first_ts = LEAST(first_ts, timestamptz 'epoch' + $3::bigint * interval '1 millisecond'),
-       last_ts = GREATEST(last_ts, timestamptz 'epoch' + $4::bigint * interval '1 millisecond'),
+       first_ts = LEAST(first_ts, ${atMs("$3")}),
+       last_ts = GREATEST(last_ts, ${atMs("$4")}),
        updated_at = now()
  WHERE id = $1`;
 
@@ -36,21 +37,13 @@ export async function ingestPoints(
   });
   if (valid.length === 0) return { accepted: 0, duplicates: 0, rejected, newest: null };
 
-  const client = await ctx.pool.connect();
-  let acceptedTs: number[];
-  try {
-    await client.query("BEGIN");
-    acceptedTs = await insertPoints(client, trackId, valid);
-    if (acceptedTs.length > 0) {
-      await client.query(STATS_SQL, [trackId, acceptedTs.length, Math.min(...acceptedTs), Math.max(...acceptedTs)]);
+  const acceptedTs = await inTx(ctx, async (c) => {
+    const inserted = await insertPoints(c, trackId, valid);
+    if (inserted.length > 0) {
+      await c.query(STATS_SQL, [trackId, inserted.length, Math.min(...inserted), Math.max(...inserted)]);
     }
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
+    return inserted;
+  });
 
   // Live position through the live filter (past points only), then incremental processing.
   let newest: LivePosition | null = null;

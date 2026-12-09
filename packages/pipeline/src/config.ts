@@ -31,9 +31,6 @@ export interface ResolvedConfig {
   stages: ResolvedStages;
 }
 
-/** Stages that always run (their `enabled` flag is ignored). */
-export const REQUIRED_STAGES: ReadonlySet<StageId> = new Set(["segment"]);
-
 const BASE: ResolvedStages = {
   sanity: { enabled: true, params: { maxFutureS: 86_400 } },
   accuracy: {
@@ -224,6 +221,29 @@ export function toStored(cfg: ResolvedConfig): ProcessingConfig {
     }
   }
   return { preset: cfg.preset, stages };
+}
+
+/**
+ * Untrusted input that should be a ProcessingConfig (a request body, an imported track's settings) →
+ * the minimal stored form, or null when it names no known preset. Stage entries without a string `id`
+ * are dropped; a missing `enabled` means on, missing `params` none.
+ */
+export function normaliseConfig(raw: unknown): ProcessingConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as { preset?: unknown; stages?: unknown };
+  if (!isPresetId(o.preset)) return null;
+  const stages: ProcessingStageConfig[] = [];
+  for (const s of Array.isArray(o.stages) ? (o.stages as unknown[]) : []) {
+    if (!s || typeof s !== "object") continue;
+    const e = s as { id?: unknown; enabled?: unknown; params?: unknown };
+    if (typeof e.id !== "string") continue;
+    stages.push({
+      id: e.id,
+      enabled: typeof e.enabled === "boolean" ? e.enabled : true,
+      params: e.params && typeof e.params === "object" ? (e.params as Record<string, unknown>) : {},
+    });
+  }
+  return toStored(resolveConfig({ preset: o.preset, stages }));
 }
 
 // ---- editor metadata ----

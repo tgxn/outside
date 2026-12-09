@@ -22,8 +22,8 @@ import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 import type { AppContext } from "../../context";
 import type { TrackRow } from "../../db/schema";
+import { msOf } from "../../db/sql";
 
-const MS = (col: string) => `(extract(epoch FROM ${col}) * 1000)::float8`;
 const FETCH = 5000;
 
 /** Rows of one query through a cursor, a batch at a time. */
@@ -58,7 +58,7 @@ interface PointRow {
 
 /** A raw point in the ingest shape; absent fields are left out rather than written as null. */
 function toPoint(r: PointRow): IngestPoint {
-  const p: IngestPoint = { ts: Math.round(r.ts), lat: r.lat, lon: r.lon };
+  const p: IngestPoint = { ts: r.ts, lat: r.lat, lon: r.lon };
   if (r.accuracy !== null) p.acc = r.accuracy;
   if (r.altitude !== null) p.alt = r.altitude;
   if (r.vertical_accuracy !== null) p.vacc = r.vertical_accuracy;
@@ -78,27 +78,27 @@ function toPoint(r: PointRow): IngestPoint {
 type SegmentRow = Omit<TrackExportSegment, "place"> & { place: TrackExportPlace; hasPlace: boolean };
 
 const SEGMENTS = `
-SELECT s.source, s.kind, ${MS("s.start_ts")} AS "startTs", ${MS("s.end_ts")} AS "endTs",
+SELECT s.source, s.kind, ${msOf("s.start_ts")} AS "startTs", ${msOf("s.end_ts")} AS "endTs",
        ST_AsGeoJSON(s.geom)::json AS geom, s.mode, s.mode_confidence AS "modeConfidence",
        s.distance_m AS "distanceM", s.stats, p.id IS NOT NULL AS "hasPlace",
        json_build_object(
          'name', p.name, 'notes', p.notes,
          'lat', ST_Y(ST_PointOnSurface(p.geom)), 'lon', ST_X(ST_PointOnSurface(p.geom)),
          'radiusM', p.radius_m, 'source', p.source, 'externalIds', p.external_ids, 'details', p.details,
-         'sourceTs', ${MS("p.source_ts")}, 'style', p.style) AS place
+         'sourceTs', ${msOf("p.source_ts")}, 'style', p.style) AS place
   FROM segments s
   LEFT JOIN places p ON p.id = s.place_id AND p.deleted_at IS NULL
  WHERE s.track_id = $1 AND s.version_id IS NULL AND s.source <> 'pipeline'
  ORDER BY s.start_ts, s.kind`;
 
 const ACTIVITIES = `
-SELECT external_id AS "externalId", name, sport, ${MS("start_ts")} AS "startTs", ${MS("end_ts")} AS "endTs",
+SELECT external_id AS "externalId", name, sport, ${msOf("start_ts")} AS "startTs", ${msOf("end_ts")} AS "endTs",
        distance_m AS "distanceM", duration_s AS "durationS", moving_s AS "movingS",
        elevation_gain_m AS "elevationGainM", stats, source_file AS "sourceFile"
   FROM activities WHERE track_id = $1 ORDER BY start_ts, id`;
 
 const POINTS = `
-SELECT ${MS("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon, accuracy, altitude, vertical_accuracy, speed,
+SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon, accuracy, altitude, vertical_accuracy, speed,
        bearing, source, battery, charging, network, activity, activity_confidence, metrics, extra
   FROM points WHERE track_id = $1 ORDER BY ts`;
 
@@ -130,7 +130,7 @@ export async function* trackExportChunks(ctx: AppContext, track: TrackRow): Asyn
       [track.id],
     );
     const overrides = await client.query<TrackExportOverride>(
-      `SELECT ${MS("from_ts")} AS "fromTs", ${MS("to_ts")} AS "toTs", action, note
+      `SELECT ${msOf("from_ts")} AS "fromTs", ${msOf("to_ts")} AS "toTs", action, note
          FROM track_overrides WHERE track_id = $1 ORDER BY from_ts, id`,
       [track.id],
     );
@@ -165,25 +165,17 @@ export async function* trackExportChunks(ctx: AppContext, track: TrackRow): Asyn
     yield* array(
       "overrides",
       (async function* () {
-        yield overrides.rows.map((o) => ({ ...o, fromTs: Math.round(o.fromTs), toTs: Math.round(o.toTs) }));
+        yield overrides.rows;
       })(),
     );
-    yield* array(
-      "activities",
-      mapBatches(
-        cursorRows<TrackExportActivity>(client, "export_activities", ACTIVITIES, [track.id]),
-        (a): TrackExportActivity => ({ ...a, startTs: Math.round(a.startTs), endTs: Math.round(a.endTs) }),
-      ),
-    );
+    yield* array("activities", cursorRows<TrackExportActivity>(client, "export_activities", ACTIVITIES, [track.id]));
     yield* array(
       "segments",
       mapBatches(
         cursorRows<SegmentRow>(client, "export_segments", SEGMENTS, [track.id]),
         ({ hasPlace, place, ...s }): TrackExportSegment => ({
           ...s,
-          startTs: Math.round(s.startTs),
-          endTs: Math.round(s.endTs),
-          place: hasPlace ? { ...place, sourceTs: place.sourceTs === null ? null : Math.round(place.sourceTs) } : null,
+          place: hasPlace ? place : null,
         }),
       ),
     );

@@ -13,39 +13,37 @@ import { queryInt, queryStr } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid } from "../../lib/ids";
 import { requireTrackAccess } from "../tracks/service";
-
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
-const MS = (col: string) => `(extract(epoch FROM ${col}) * 1000)::float8`;
+import { atMs, msOf } from "../../db/sql";
 
 const RAW_SQL = `
-SELECT ${MS("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
+SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
        accuracy AS acc, altitude AS alt, speed AS spd, bearing AS brg, source AS src, battery AS batt
   FROM points
- WHERE track_id = $1 AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+ WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
  ORDER BY ts`;
 
 const RAW_DETAIL_SQL = `
-SELECT ${MS("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
+SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
        accuracy AS acc, altitude AS alt, speed AS spd, bearing AS brg, source AS src, battery AS batt,
-       activity AS act, activity_confidence AS "actConf", ${MS("received_at")} AS "receivedAt", extra
+       activity AS act, activity_confidence AS "actConf", ${msOf("received_at")} AS "receivedAt", extra
   FROM points
- WHERE track_id = $1 AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+ WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
  ORDER BY ts`;
 
 // Altitude, source and battery aren't processed: they come from the raw point at the same time.
 const PROCESSED_SQL = `
-SELECT ${MS("pp.ts")} AS ts, ST_Y(pp.geom) AS lat, ST_X(pp.geom) AS lon,
+SELECT ${msOf("pp.ts")} AS ts, ST_Y(pp.geom) AS lat, ST_X(pp.geom) AS lon,
        pp.accuracy AS acc, r.altitude AS alt, pp.speed AS spd, pp.bearing AS brg, r.source AS src, r.battery AS batt,
        pp.state
   FROM processed_points pp
   LEFT JOIN points r ON r.track_id = $4 AND r.ts = pp.ts
- WHERE pp.version_id = $1 AND pp.ts >= ${TS("$2")} AND pp.ts < ${TS("$3")}
+ WHERE pp.version_id = $1 AND pp.ts >= ${atMs("$2")} AND pp.ts < ${atMs("$3")}
  ORDER BY pp.ts`;
 
 const FLAGS_SQL = `
-SELECT ${MS("ts")} AS ts, stage, flag, detail
+SELECT ${msOf("ts")} AS ts, stage, flag, detail
   FROM point_flags
- WHERE version_id = $1 AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+ WHERE version_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
  ORDER BY ts`;
 
 const HOUR_MS = 3_600_000;
@@ -60,8 +58,8 @@ export function queryRoutes(ctx: AppContext): Router {
     const ts = queryInt(req, "ts", true);
     const { track } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
     const near = await ctx.pool.query<{ ts: string }>(
-      `SELECT ts::text FROM points WHERE track_id = $1 AND ts BETWEEN ${TS("$2")} AND ${TS("$3")}
-        ORDER BY abs(extract(epoch FROM ts - ${TS("$4")})) LIMIT 1`,
+      `SELECT ts::text FROM points WHERE track_id = $1 AND ts BETWEEN ${atMs("$2")} AND ${atMs("$3")}
+        ORDER BY abs(extract(epoch FROM ts - ${atMs("$4")})) LIMIT 1`,
       [trackId, ts - HOUR_MS, ts + HOUR_MS, ts],
     );
     if (!near.rows[0]) throw notFound("Point");
@@ -69,11 +67,11 @@ export function queryRoutes(ctx: AppContext): Router {
     const versionId = track.activeVersionId;
     const [raw, processed, flags, around, segment] = await Promise.all([
       ctx.pool.query(
-        `SELECT ${MS("p.ts")} AS ts, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon, p.accuracy AS acc, p.altitude AS alt,
+        `SELECT ${msOf("p.ts")} AS ts, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon, p.accuracy AS acc, p.altitude AS alt,
                 p.vertical_accuracy AS vacc, p.speed AS spd, p.bearing AS brg, p.source AS src, p.battery AS batt,
                 p.charging AS chg, p.network AS net, p.activity AS act, p.activity_confidence AS "actConf",
-                ${MS("p.received_at")} AS "receivedAt", p.metrics, p.extra,
-                i.id AS "importId", i.files AS "importFiles", ${MS("i.created_at")} AS "importAt"
+                ${msOf("p.received_at")} AS "receivedAt", p.metrics, p.extra,
+                i.id AS "importId", i.files AS "importFiles", ${msOf("i.created_at")} AS "importAt"
            FROM points p LEFT JOIN imports i ON i.id = p.import_id
           WHERE p.track_id = $1 AND p.ts = $2::timestamptz`,
         [trackId, at],
@@ -94,18 +92,18 @@ export function queryRoutes(ctx: AppContext): Router {
           ])
         : null,
       ctx.pool.query<{ side: "prev" | "next"; dtMs: number; distM: number }>(
-        `(SELECT 'prev' AS side, ${MS("$2::timestamptz")} - ${MS("q.ts")} AS "dtMs",
+        `(SELECT 'prev' AS side, ${msOf("$2::timestamptz")} - ${msOf("q.ts")} AS "dtMs",
                  ST_Distance(q.geom::geography, (SELECT geom FROM points WHERE track_id = $1 AND ts = $2::timestamptz)::geography) AS "distM"
             FROM points q WHERE q.track_id = $1 AND q.ts < $2::timestamptz ORDER BY q.ts DESC LIMIT 1)
          UNION ALL
-         (SELECT 'next', ${MS("q.ts")} - ${MS("$2::timestamptz")},
+         (SELECT 'next', ${msOf("q.ts")} - ${msOf("$2::timestamptz")},
                  ST_Distance(q.geom::geography, (SELECT geom FROM points WHERE track_id = $1 AND ts = $2::timestamptz)::geography)
             FROM points q WHERE q.track_id = $1 AND q.ts > $2::timestamptz ORDER BY q.ts LIMIT 1)`,
         [trackId, at],
       ),
       // Imported visits & trips first (Google Timeline), else the active version's own.
       ctx.pool.query(
-        `SELECT s.kind, s.source, ${MS("s.start_ts")} AS "startTs", ${MS("s.end_ts")} AS "endTs", s.mode,
+        `SELECT s.kind, s.source, ${msOf("s.start_ts")} AS "startTs", ${msOf("s.end_ts")} AS "endTs", s.mode,
                 pl.name AS "placeName", s.distance_m AS "distanceM"
            FROM segments s LEFT JOIN places pl ON pl.id = s.place_id
           WHERE s.track_id = $1 AND s.start_ts <= $2::timestamptz AND s.end_ts >= $2::timestamptz
@@ -192,30 +190,24 @@ export function queryRoutes(ctx: AppContext): Router {
       ]);
       if (v.rows[0]?.p === "raw") versionId = null;
     }
-    const round = <T extends { ts: number }>(rows: T[]) => {
-      for (const p of rows) p.ts = Math.round(p.ts);
-      return rows;
-    };
-
     if (queryStr(req, "raw") === "1" && queryStr(req, "detail") === "1") {
       const [points, flags] = await Promise.all([
         ctx.pool.query<RawPointOut>(RAW_DETAIL_SQL, [trackId, from, to]),
         versionId ? ctx.pool.query<PointFlagOut>(FLAGS_SQL, [versionId, from, to]) : null,
       ]);
-      for (const p of points.rows) p.receivedAt = Math.round(p.receivedAt);
       const body: RawPointsResponse = {
         trackId,
         raw: true,
         versionId,
-        points: round(points.rows),
-        flags: round(flags?.rows ?? []),
+        points: points.rows,
+        flags: flags?.rows ?? [],
       };
       res.json(body);
       return;
     }
     if (queryStr(req, "raw") === "1" || !versionId) {
       const { rows } = await ctx.pool.query<PointsResponse["points"][number]>(RAW_SQL, [trackId, from, to]);
-      const body: PointsResponse = { trackId, raw: true, versionId: null, points: round(rows) };
+      const body: PointsResponse = { trackId, raw: true, versionId: null, points: rows };
       res.json(body);
       return;
     }
@@ -225,7 +217,7 @@ export function queryRoutes(ctx: AppContext): Router {
       to,
       trackId,
     ]);
-    const body: PointsResponse = { trackId, raw: false, versionId, points: round(rows) };
+    const body: PointsResponse = { trackId, raw: false, versionId, points: rows };
     res.json(body);
   });
 

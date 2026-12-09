@@ -5,14 +5,13 @@ import { resolveConfig } from "@outside/pipeline";
 import type { ProcessingConfig } from "@outside/shared";
 import { addDays, dayKey, dayRange } from "@outside/shared";
 import type { AppContext } from "../../context";
-
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
+import { atMs, inTx } from "../../db/sql";
 
 /** Simplification tolerances in degrees (≈ 5 m, 30 m, 200 m). */
 export const LOD_TOLERANCE = { hi: 0.00005, mid: 0.0003, lo: 0.002 } as const;
 
 /** Days of a chunk [from, to) (day-aligned in the owner's timezone), removed before they're rebuilt. */
-const CLEAR_SQL = `DELETE FROM track_days WHERE track_id = $1 AND version_id = $2 AND start_ts < ${TS("$4")} AND end_ts >= ${TS("$3")}`;
+const CLEAR_SQL = `DELETE FROM track_days WHERE track_id = $1 AND version_id = $2 AND start_ts < ${atMs("$4")} AND end_ts >= ${atMs("$3")}`;
 
 /**
  * Rebuild one chunk: insert its days fresh (after CLEAR_SQL, in the same transaction). Lines break
@@ -23,7 +22,7 @@ WITH pts AS (
   SELECT ts, geom, state, (ts AT TIME ZONE $4)::date AS day,
          lag(ts) OVER w AS prev_ts, lag(geom) OVER w AS prev_geom, lag(state) OVER w AS prev_state
     FROM processed_points
-   WHERE version_id = $5 AND ts >= ${TS("$2")} AND ts < ${TS("$3")}
+   WHERE version_id = $5 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
   WINDOW w AS (ORDER BY ts)
 ), stepped AS (
   SELECT *, extract(epoch FROM ts - prev_ts) AS secs,
@@ -59,7 +58,7 @@ WITH pts AS (
          sum(distance_m) AS m, sum(extract(epoch FROM end_ts - start_ts)) AS s
     FROM segments
    WHERE version_id = $5 AND kind = 'move' AND mode IS NOT NULL
-     AND start_ts >= ${TS("$2")} AND start_ts < ${TS("$3")}
+     AND start_ts >= ${atMs("$2")} AND start_ts < ${atMs("$3")}
    GROUP BY 1, 2
 )
 INSERT INTO track_days (track_id, version_id, day, start_ts, end_ts, point_count, distance_m, moving_s, bbox,
@@ -105,11 +104,9 @@ export async function buildTrackDays(
     const end = monthEnd <= lastDay ? monthEnd : addDays(lastDay, 1);
     const chunkFrom = dayRange(day, t.tz).from;
     const chunkTo = dayRange(end, t.tz).from;
-    const client = await ctx.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(CLEAR_SQL, [trackId, versionId, chunkFrom, chunkTo]);
-      const r = await client.query(BUILD_SQL, [
+    built += await inTx(ctx, async (c) => {
+      await c.query(CLEAR_SQL, [trackId, versionId, chunkFrom, chunkTo]);
+      const r = await c.query(BUILD_SQL, [
         trackId,
         chunkFrom,
         chunkTo,
@@ -118,14 +115,8 @@ export async function buildTrackDays(
         gap.gapSplitS,
         gap.gapSplitMinDistM,
       ]);
-      await client.query("COMMIT");
-      built += r.rowCount ?? 0;
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw err;
-    } finally {
-      client.release();
-    }
+      return r.rowCount ?? 0;
+    });
     day = end;
   }
   return built;

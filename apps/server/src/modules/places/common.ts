@@ -5,13 +5,11 @@ import type { AppContext } from "../../context";
 import { type Body, COLOR_RE } from "../../lib/body";
 import { badRequest } from "../../lib/errors";
 import { isUuid, newId } from "../../lib/ids";
+import { TOUCH } from "../../db/sql";
 
-/** Every write to a synced row: a new edit time and sync cursor, so phones pull the change. */
-export const TOUCH = "updated_at = now(), seq = nextval('sync_seq')";
 export const MAX_BULK = 5000;
 /** The most features one collection's GeoJSON returns. */
 export const MAX_FEATURES = 20_000;
-export const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 
 type Queryable = Pool | PoolClient;
 
@@ -82,24 +80,6 @@ export function idList(b: Body, key: string, max: number): string[] | undefined 
   if (v === undefined) return undefined;
   if (!Array.isArray(v) || v.length > max || !v.every(isUuid)) throw badRequest(`${key} must be a list of ids`);
   return [...new Set(v as string[])];
-}
-
-/** `%term%` for ILIKE, with the user's own % and _ taken literally. */
-export const like = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
-export async function inTx<T>(ctx: AppContext, fn: (c: PoolClient) => Promise<T>): Promise<T> {
-  const c = await ctx.pool.connect();
-  try {
-    await c.query("BEGIN");
-    const out = await fn(c);
-    await c.query("COMMIT");
-    return out;
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
 }
 
 /** Every id must be one of the owner's live collections. */

@@ -1,8 +1,9 @@
 // JS facade over the Kotlin `outside-tracker` module (docs/07-mobile-app.md#outside-tracker-native-module).
 // Everything that must survive without JS lives natively; this is just control + read access.
+import type { TrackerMode } from "@outside/shared";
 import { NativeModule, requireNativeModule } from "expo-modules-core";
 
-export type TrackerMode = "off" | "significant" | "move" | "auto";
+export type { TrackerMode } from "@outside/shared";
 
 export interface Fix {
   ts: number;

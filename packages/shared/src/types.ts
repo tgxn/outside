@@ -729,8 +729,8 @@ export interface RunSection {
   skip?: boolean;
   /** sourceKey → target. Unmapped sources get a new track named after the source. */
   mapping: Record<string, SourceTarget>;
-  /** Target for records without a source of their own. */
-  defaultTarget?: SourceTarget;
+  /** Target for records without a source of their own: never a new track (docs/adr/0016-tracks-hold-points.md). */
+  defaultTarget?: Extract<SourceTarget, { kind: "existing" | "skip" }>;
   options: Record<string, string | number | boolean>;
 }
 

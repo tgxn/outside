@@ -1,7 +1,7 @@
 // Shared bits for workout files (GPX, TCX, FIT, Strava): sport names and activity stats.
+import { distM } from "@outside/pipeline";
 import type { IngestPoint } from "@outside/shared";
 import type { NormalisedActivity } from "../types";
-import { distanceM } from "./geo";
 
 /** Sport names from the various formats → the activities.sport set (docs/04-data-model.md#activities). */
 export function normaliseSport(raw: unknown): string {
@@ -38,7 +38,7 @@ export function activityFromPoints(
   for (let i = 1; i < sorted.length; i++) {
     const a = sorted[i - 1]!;
     const b = sorted[i]!;
-    const d = distanceM(a.lat, a.lon, b.lat, b.lon);
+    const d = distM(a.lat, a.lon, b.lat, b.lon);
     const dt = (b.ts - a.ts) / 1000;
     dist += d;
     if (dt > 0 && dt < 600 && d / dt > 0.5) moving += dt;

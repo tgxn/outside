@@ -1,22 +1,22 @@
 // Offline-first sync for user content (docs/06-api.md#sync, docs/adr/0012-offline-sync-lww.md).
 // Last write wins by the client's edit time (updated_at); every applied write takes a new seq from
 // sync_seq, which is the pull cursor. Deletes are soft (deleted_at) so other devices learn about them.
-import type {
-  NoteData,
-  PlaceData,
-  SyncChangeIn,
-  SyncEntity,
-  SyncPushResult,
-  SyncRow,
-  CollectionData,
+import {
+  type CollectionData,
+  DEFAULT_PLACE_RADIUS_M,
+  MAX_FUTURE_MS,
+  type NoteData,
+  type PlaceData,
+  type SyncChangeIn,
+  type SyncEntity,
+  type SyncPushResult,
+  type SyncRow,
 } from "@outside/shared";
 import { syncDataSchemas } from "@outside/shared/validators";
 import type { PoolClient } from "pg";
 import type { AppContext } from "../../context";
 import { myPlacesId } from "../places/common";
-
-const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
+import { atMs, inTx, msOf } from "../../db/sql";
 
 interface TableDef {
   table: string;
@@ -32,7 +32,7 @@ const TABLES: Record<SyncEntity, TableDef> = {
   },
   note: {
     table: "notes",
-    data: `json_build_object('ts', (extract(epoch FROM ts) * 1000)::float8, 'geom', ST_AsGeoJSON(geom)::json,
+    data: `json_build_object('ts', ${msOf("ts")}, 'geom', ST_AsGeoJSON(geom)::json,
              'title', title, 'body', body, 'placeId', place_id, 'collectionIds', collection_ids, 'style', style)`,
   },
   collection: {
@@ -46,14 +46,10 @@ const TABLES: Record<SyncEntity, TableDef> = {
 function rowSelect(entity: SyncEntity): string {
   const t = TABLES[entity];
   return `SELECT '${entity}' AS entity, id, seq::float8 AS seq,
-                 (extract(epoch FROM updated_at) * 1000)::float8 AS "updatedAt",
-                 (extract(epoch FROM deleted_at) * 1000)::float8 AS "deletedAt",
+                 ${msOf("updated_at")} AS "updatedAt",
+                 ${msOf("deleted_at")} AS "deletedAt",
                  CASE WHEN deleted_at IS NULL THEN ${t.data} END AS data
             FROM ${t.table}`;
-}
-
-function normalise(r: SyncRow): SyncRow {
-  return { ...r, updatedAt: Math.round(r.updatedAt), deletedAt: r.deletedAt === null ? null : Math.round(r.deletedAt) };
 }
 
 /**
@@ -74,7 +70,7 @@ const NEW_COLLECTION_IDS = (p: string, myPlaces: string) =>
 const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: string | null) => unknown[] }> = {
   place: {
     sql: `INSERT INTO places (id, owner_id, updated_at, deleted_at, name, notes, geom, radius_m, source, external_ids, collection_ids)
-          VALUES ($1, $2, ${TS("$3")}, NULL, $4, $5, ST_SetSRID(ST_GeomFromGeoJSON($6), 4326), $7, $8, $9::jsonb,
+          VALUES ($1, $2, ${atMs("$3")}, NULL, $4, $5, ST_SetSRID(ST_GeomFromGeoJSON($6), 4326), $7, $8, $9::jsonb,
                   ${NEW_COLLECTION_IDS("$10", "$11")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             name = EXCLUDED.name, notes = EXCLUDED.notes, geom = EXCLUDED.geom, radius_m = EXCLUDED.radius_m,
@@ -84,7 +80,7 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
       d.name,
       d.notes ?? null,
       JSON.stringify(d.geom),
-      d.radiusM ?? (d.geom.type === "Point" ? 75 : null),
+      d.radiusM ?? (d.geom.type === "Point" ? DEFAULT_PLACE_RADIUS_M : null),
       d.source ?? "manual",
       d.externalIds ? JSON.stringify(d.externalIds) : null,
       d.collectionIds ?? [],
@@ -95,7 +91,7 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
   },
   note: {
     sql: `INSERT INTO notes (id, owner_id, updated_at, deleted_at, ts, geom, title, body, place_id, collection_ids)
-          VALUES ($1, $2, ${TS("$3")}, NULL, ${TS("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7, $8,
+          VALUES ($1, $2, ${atMs("$3")}, NULL, ${atMs("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7, $8,
                   ${NEW_COLLECTION_IDS("$9", "$10")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             ts = EXCLUDED.ts, geom = EXCLUDED.geom, title = EXCLUDED.title, body = EXCLUDED.body,
@@ -116,7 +112,7 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
   collection: {
     // A client that doesn't know about icons (older app) leaves the icon as it is.
     sql: `INSERT INTO collections (id, owner_id, updated_at, deleted_at, name, color, folder_id, icon)
-          VALUES ($1, $2, ${TS("$3")}, NULL, $4, $5, $6, $7)
+          VALUES ($1, $2, ${atMs("$3")}, NULL, $4, $5, $6, $7)
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             name = EXCLUDED.name, color = EXCLUDED.color, folder_id = EXCLUDED.folder_id,
             icon = CASE WHEN $8::boolean THEN EXCLUDED.icon ELSE collections.icon END`,
@@ -124,7 +120,7 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
   },
   folder: {
     sql: `INSERT INTO folders (id, owner_id, updated_at, deleted_at, name, color)
-          VALUES ($1, $2, ${TS("$3")}, NULL, $4, $5)
+          VALUES ($1, $2, ${atMs("$3")}, NULL, $4, $5)
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             name = EXCLUDED.name, color = EXCLUDED.color`,
     params: (d: { name: string; color?: string | null }) => [d.name, d.color ?? null],
@@ -135,7 +131,7 @@ type Result = SyncPushResult["results"][number];
 
 async function readRow(c: PoolClient, entity: SyncEntity, id: string): Promise<SyncRow | undefined> {
   const { rows } = await c.query<SyncRow>(`${rowSelect(entity)} WHERE id = $1`, [id]);
-  return rows[0] ? normalise(rows[0]) : undefined;
+  return rows[0];
 }
 
 /** References must point at the same user's rows (an FK alone would accept someone else's). */
@@ -162,12 +158,12 @@ async function applyChange(
   if (ch.updatedAt > now + MAX_FUTURE_MS) return { id: ch.id, status: "rejected", reason: "updated_at_future" };
 
   const { rows } = await c.query<{ owner_id: string; updated_ms: number }>(
-    `SELECT owner_id, (extract(epoch FROM updated_at) * 1000)::float8 AS updated_ms FROM ${t.table} WHERE id = $1 FOR UPDATE`,
+    `SELECT owner_id, ${msOf("updated_at")} AS updated_ms FROM ${t.table} WHERE id = $1 FOR UPDATE`,
     [ch.id],
   );
   const existing = rows[0];
   if (existing && existing.owner_id !== ownerId) return { id: ch.id, status: "rejected", reason: "not_found" };
-  if (existing && Math.round(existing.updated_ms) >= ch.updatedAt) {
+  if (existing && existing.updated_ms >= ch.updatedAt) {
     return { id: ch.id, status: "stale", server: await readRow(c, ch.entity, ch.id) };
   }
 
@@ -175,7 +171,7 @@ async function applyChange(
     // Deleting something the server never saw (created and deleted offline) is a no-op.
     if (existing) {
       await c.query(
-        `UPDATE ${t.table} SET deleted_at = ${TS("$2")}, updated_at = ${TS("$2")}, seq = nextval('sync_seq') WHERE id = $1`,
+        `UPDATE ${t.table} SET deleted_at = ${atMs("$2")}, updated_at = ${atMs("$2")}, seq = nextval('sync_seq') WHERE id = $1`,
         [ch.id, ch.updatedAt],
       );
     }
@@ -194,15 +190,13 @@ async function applyChange(
 
 /** Apply changes in order. Each runs in its own savepoint so one bad change can't sink the batch. */
 export async function pushChanges(ctx: AppContext, ownerId: string, changes: SyncChangeIn[]): Promise<Result[]> {
-  const c = await ctx.pool.connect();
-  const results: Result[] = [];
   const now = Date.now();
-  try {
-    // Only needed when a phone adds a place or note.
-    const myPlaces = changes.some((ch) => ch.op === "upsert" && (ch.entity === "place" || ch.entity === "note"))
-      ? await myPlacesId(ctx.pool, ownerId)
-      : null;
-    await c.query("BEGIN");
+  // Only needed when a phone adds a place or note.
+  const myPlaces = changes.some((ch) => ch.op === "upsert" && (ch.entity === "place" || ch.entity === "note"))
+    ? await myPlacesId(ctx.pool, ownerId)
+    : null;
+  return inTx(ctx, async (c) => {
+    const results: Result[] = [];
     for (const ch of changes) {
       await c.query("SAVEPOINT change");
       try {
@@ -214,14 +208,8 @@ export async function pushChanges(ctx: AppContext, ownerId: string, changes: Syn
         results.push({ id: ch.id, status: "rejected", reason: "error" });
       }
     }
-    await c.query("COMMIT");
-  } catch (err) {
-    await c.query("ROLLBACK").catch(() => undefined);
-    throw err;
-  } finally {
-    c.release();
-  }
-  return results;
+    return results;
+  });
 }
 
 /** Everything of this user's with seq > since, oldest first. */
@@ -235,7 +223,7 @@ export async function pullChanges(
     .map((e) => `${rowSelect(e)} WHERE owner_id = $1 AND seq > $2`)
     .join("\nUNION ALL\n");
   const { rows } = await ctx.pool.query<SyncRow>(`${union}\nORDER BY seq LIMIT $3`, [ownerId, since, limit]);
-  const changes = rows.map(normalise);
+  const changes = rows;
   return {
     changes,
     cursor: changes.length ? changes[changes.length - 1]!.seq : since,
