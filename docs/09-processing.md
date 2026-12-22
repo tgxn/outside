@@ -63,7 +63,10 @@ Each stage takes `(points, ctx) → { points, flags, segments? }`.
    - Two-point excursions (B1 and B2 close together, far from A and C) are tested the same way. Repeats until stable.
    - Flag `spike`.
 4. **`speed`**
-   - Implied speed from the last kept point > `maxSpeedMps` → flag `impossible_speed`. The exception: if the time gap > `flightGapS` and speed < `maxFlightSpeedMps`, the point is kept and flagged `gap_jump` (info only). This covers flights and long offline gaps.
+   - Implied speed from the last kept point > `maxSpeedMps` → flag `impossible_speed`: a GPS jump (standing still, a fix lands hundreds of metres away seconds later). The exceptions:
+     - **Steady fast travel** (pipeline 3, 2026-12-22): up to `maxFlightSpeedMps`, a point is kept when the next fix carries on from it the same way (no detour of more than 1.2×, further on, faster than `maxSpeedMps` / 2), or when it carries on straight from a run already let through (the last fix before slowing down). A tracked flight or fast train is kept fix by fix; a jitter jump isn't followed the same way. Pipeline 2 dropped every fix of a tracked flight unless `maxSpeedMps` was raised.
+     - After a time gap > `flightGapS` at a speed < `maxFlightSpeedMps`, the point is kept and flagged `gap_jump` (info only). This covers flights without fixes and long offline gaps.
+     - A jump the next two points confirm is kept and flagged `gap_jump` (`confirmed`).
    - A jump is accepted when the next 2 points agree with the new location. This handles the first fix after a teleport-like gap.
 5. **`stay`**
    - Stay-point detection (Li et al. 2008). From an anchor point, extend while within `radiusM`. If the duration is ≥ `minDurationS`, it's a stay.
@@ -73,6 +76,7 @@ Each stage takes `(points, ctx) → { points, flags, segments? }`.
    - Emits `segments(kind=stay)`.
 6. **`segment`**
    - Moves are the spans between stays. A move is split where there's a data gap > `gapSplitS` _and_ distance > `gapSplitMinDistM`. The gap is marked so lines don't draw straight across it.
+   - The apps draw lines by the same idea: the point view on the web and the phone breaks a line only where fixes are over 15 minutes _and_ over 500 m apart (`isLineBreak` in `@outside/shared`). A long gap that picks up where it left off (standing still, when the phone records little and the filters drop the jitter) stays one line; the day lines of long ranges break at the segment stage's gap.
    - Emits `segments(kind=move)`.
 7. **`mode`**
    - Computes time-weighted speed percentiles (p50, p85, max) and the average speed of each move. Speeds are the device's **reported** speed when at least 70% of the move's fixes have one (Doppler, far less noisy than positions); otherwise speeds over windows of at least **15 s**, so GPS jitter between fixes a few seconds apart averages out (pipeline 2, 2026-12-05).
@@ -154,7 +158,7 @@ The full pipeline needs points from both before and after, so it can't make a de
 
 - **State** (the `filter` field of `live:{trackId}`): the last accepted point, plus a pending "jump candidate".
 - **Accept** a new point if `acc ≤ live.maxAccuracyM` (default 50) and the implied speed ≤ the track's `maxSpeedMps`.
-- **Jump confirmation:** a point that fails the speed check becomes the candidate. If the next point agrees with the candidate (within its accuracy) rather than the old position, accept the candidate. This handles real long gaps without letting single glitches through.
+- **Jump confirmation:** a point that fails the speed check becomes the candidate. If the next point agrees with the candidate (within its accuracy) rather than the old position, or carries on from it the same way at up to the track's `maxFlightSpeedMps` (a flight), accept it. This handles real long gaps and flights without letting single glitches through.
 - **Stationary hysteresis:** if the new point is within `max(acc, 30 m)` of the last accepted point and speed < 0.5 m/s, keep the old position and only update the timestamp. This stops HA "flapping" between zones.
 - Only points newer than the current live point are considered. Old points flushed from the queue never move the live position backwards.
 

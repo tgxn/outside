@@ -74,6 +74,7 @@ async function updateLive(ctx: AppContext, trackId: string, points: IngestPoint[
   const params = {
     maxAccuracyM: LIVE_DEFAULTS.maxAccuracyM,
     maxSpeedMps: cfg.stages.speed.params.maxSpeedMps,
+    maxFlightSpeedMps: cfg.stages.speed.params.maxFlightSpeedMps,
     assumedAccuracyM: cfg.stages.accuracy.params.assumedAccuracyM,
   };
   let state: LiveState = { last: null, cand: null };

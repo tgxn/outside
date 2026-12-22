@@ -1,9 +1,8 @@
 // Colouring tracks by speed or elevation, and finding the point under the cursor (hover marker).
 // Gradients are drawn as one short line per pair of points, each with its value, so MapLibre can
 // colour them with a data-driven `interpolate` (a `line-gradient` can only follow line progress).
-import type { PointOut } from "@outside/shared";
+import { isLineBreak, LINE_BREAK_GAP_MS, type PointOut } from "@outside/shared";
 import type { Feature, FeatureCollection, LineString, Position } from "geojson";
-import { LINE_GAP_MS } from "../lib/geo";
 import { NO_DATA_COLOR } from "../lib/colors";
 import { distM } from "@outside/pipeline";
 
@@ -55,7 +54,7 @@ export function speedKmh(points: PointOut[], i: number): number | null {
   const p = points[i]!;
   if (p.spd !== null && p.spd >= 0) return p.spd * 3.6;
   const q = points[i - 1];
-  if (!q || p.ts - q.ts <= 0 || p.ts - q.ts > LINE_GAP_MS) return null;
+  if (!q || p.ts - q.ts <= 0 || p.ts - q.ts > LINE_BREAK_GAP_MS) return null;
   return (legM([q.lon, q.lat], [p.lon, p.lat]) / ((p.ts - q.ts) / 1000)) * 3.6;
 }
 
@@ -74,13 +73,13 @@ export function elevationDomain(pointSets: PointOut[][], extra: number[] = []): 
   return hi - lo < 10 ? [lo - 5, lo + 5] : [lo, hi];
 }
 
-/** Each pair of consecutive points as a short line carrying `v` (km/h or metres); gaps are skipped. */
+/** Each pair of consecutive points as a short line carrying `v` (km/h or metres); line breaks are skipped. */
 export function gradientFeatures(points: PointOut[], by: "speed" | "elevation"): FeatureCollection<LineString> {
   const features: Feature<LineString>[] = [];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!;
     const b = points[i]!;
-    if (b.ts - a.ts > LINE_GAP_MS) continue;
+    if (isLineBreak(a, b)) continue;
     const v = by === "speed" ? speedKmh(points, i) : b.alt !== null && a.alt !== null ? (a.alt + b.alt) / 2 : null;
     // No value (no altitude, or no speed to report or imply): still drawn, in NO_DATA_COLOR.
     features.push({
@@ -118,7 +117,7 @@ function modeRuns(
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1]!;
     const b = coords[i]!;
-    if (b.ts - a.ts > LINE_GAP_MS) {
+    if (isLineBreak(a, b)) {
       flush();
       cur = [];
       curMode = null;

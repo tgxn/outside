@@ -79,4 +79,15 @@ describe("bounds and lines", () => {
       [2, 3],
     ]);
   });
+
+  it("keeps a long gap that picks up where it left off as one line", () => {
+    // An hour apart but ~300 m apart (standing still): one line.
+    const fc = lineFeatures([
+      { ts: 0, lon: 0, lat: 0 },
+      { ts: 3_600_000, lon: 0.0027, lat: 0 },
+      { ts: 3_660_000, lon: 0.003, lat: 0 },
+    ]);
+    expect(fc.features).toHaveLength(1);
+    expect(fc.features[0]!.geometry.coordinates).toHaveLength(3);
+  });
 });

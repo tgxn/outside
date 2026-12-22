@@ -2,7 +2,7 @@
 // Runs in the server's worker and in the browser's processing editor. No Node or DOM APIs.
 
 /** Bump when output changes for the same input and config: the worker re-runs every track. */
-export const PIPELINE_VERSION = "2";
+export const PIPELINE_VERSION = "3";
 
 export * from "./config";
 export * from "./fixture";

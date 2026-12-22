@@ -310,7 +310,8 @@ export const STAGE_INFO: readonly StageInfo[] = [
   {
     id: "speed",
     label: "Speed filter",
-    description: "Drops fixes that would need an impossible speed, unless the jump follows a long gap or is confirmed.",
+    description:
+      "Drops fixes that would need an impossible speed (GPS jumps), unless they're steady fast travel (a flight), follow a long gap or are confirmed.",
     required: false,
     params: [
       num("maxSpeedMps", "Max speed", "m/s", 5, 400, 1),
