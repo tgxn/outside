@@ -164,16 +164,23 @@ export default function MapScreen() {
     color: colorOf.get(id) ?? palette.accent,
     points: (server[i]?.data?.points ?? []) as PointOut[],
   }));
-  const serverCount = serverByTrack.reduce((n, t) => n + t.points.length, 0);
-  const serverLines = collection(serverByTrack.flatMap((t) => lines(t.points, t.color)));
   const loading = tracks.isLoading || days.isLoading || server.some((q) => q.isLoading);
 
-  // Local fixes the server doesn't have yet, joined onto the end of this phone's server line.
+  // This phone's line: the server's (processed) points, then fixes this phone has uploaded since the last of
+  // them, drawn as uploaded straight away (the server only has them once it has processed them, and the map
+  // only once it asks again), then the unsent ones, faded.
   const ownPts = serverByTrack.find((t) => t.id === creds.trackId)?.points ?? [];
-  const unsent = localFixes.filter((f) => !f.uploaded);
   const lastServerTs = ownPts.length ? ownPts[ownPts.length - 1]!.ts : -Infinity;
-  const unsentNew = unsent.filter((f) => f.ts > lastServerTs);
-  const tail = [...(ownPts.length && unsentNew.length ? [ownPts[ownPts.length - 1]!] : []), ...unsentNew];
+  const uploadedNew = localFixes.filter((f) => f.uploaded && f.ts > lastServerTs);
+  const ownLine: Coord[] = [...ownPts, ...uploadedNew];
+  const serverCount = serverByTrack.reduce((n, t) => n + t.points.length, 0) + uploadedNew.length;
+  const serverLines = collection(
+    serverByTrack.flatMap((t) => lines(t.id === creds.trackId ? ownLine : t.points, t.color)),
+  );
+  const unsent = localFixes.filter((f) => !f.uploaded);
+  const lastOwn = ownLine[ownLine.length - 1];
+  const unsentNew = unsent.filter((f) => f.ts > (lastOwn?.ts ?? -Infinity));
+  const tail = [...(lastOwn && unsentNew.length ? [lastOwn] : []), ...unsentNew];
   const ownColor = colorOf.get(creds.trackId) ?? palette.accent;
   const unsentLines = collection(lines(tail, ownColor));
 
