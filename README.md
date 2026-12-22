@@ -75,7 +75,7 @@ packages/importers   @outside/importers   streaming import parsers              
 packages/pipeline    @outside/pipeline    pure-TS track processing                 (step 4)
 docs/                design docs and ADRs
 docker/              dev + production compose files, image entrypoint; Dockerfile at the root
-.github/workflows/   CI (main and pull requests) and the tag-driven release
+.github/workflows/   CI (main and pull requests) and the release (run by hand)
 scripts/             set-version.mjs: stamps a release's version into every package.json
 ```
 

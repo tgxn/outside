@@ -41,4 +41,4 @@ The module was built with smaller pieces than listed above: a plain `SQLiteOpenH
 
 ## Amendment (2026-12-08)
 
-No local builds at all: no `expo prebuild`, Gradle or emulator runs on the development machine (they made it unusable). Every Android build goes through EAS, native changes are checked on a `preview` build, and release APKs are built from a `v*` tag ([ADR 0019](0019-tag-driven-releases.md)). Checks for a mobile change are typecheck, lint and an `expo export` bundle check.
+No local builds at all: no `expo prebuild`, Gradle or emulator runs on the development machine (they made it unusable). Every Android build goes through EAS, native changes are checked on a `preview` build, and release APKs are built by the release workflow ([ADR 0019](0019-tag-driven-releases.md)). Checks for a mobile change are typecheck, lint and an `expo export` bundle check.

@@ -16,7 +16,7 @@ All commands are run from the **repo root** unless a step says otherwise.
 Rules that matter:
 
 - **All builds go through EAS** (Expo's cloud, or `eas build --local` on a GitHub runner for releases). Nothing is compiled on your PC, so you don't need Java or the Android SDK. EAS also holds the signing key, so every build can update the last one in place, release APKs and preview builds alike.
-- **Releases** are built by GitHub Actions when a `v*` tag is pushed. The tag sets the version; in the repo it's `0.0.0-dev`, which is what preview builds show. See [docs/14-deployment.md](../../docs/14-deployment.md#releases).
+- **Releases** are built by GitHub Actions when the release workflow is run on `main` with a version (it makes the tag too). The release's version is set only there; in the repo it's `0.0.0-dev`, which is what preview builds show. See [docs/14-deployment.md](../../docs/14-deployment.md#releases).
 - **Never uninstall the app from the phone you track with.** Uninstalling **deletes the phone's unsent points**. Always install the new APK over the old one.
 - Keep the dev client off the phone you track with. Use a spare phone or an emulator for development.
 
