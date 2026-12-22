@@ -10,12 +10,12 @@ db.execSync(`
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY, ts INTEGER NOT NULL, lon REAL NOT NULL, lat REAL NOT NULL,
-  title TEXT, body TEXT, place_id TEXT, collection_ids TEXT NOT NULL DEFAULT '[]',
+  title TEXT, body TEXT, place_id TEXT, collection_ids TEXT NOT NULL DEFAULT '[]', style TEXT,
   updated_at INTEGER NOT NULL, deleted_at INTEGER,
   sync_state TEXT NOT NULL DEFAULT 'pending', sync_error TEXT);
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, notes TEXT, geom TEXT NOT NULL, radius_m REAL, source TEXT,
-  collection_ids TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL, deleted_at INTEGER,
+  collection_ids TEXT NOT NULL DEFAULT '[]', style TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER,
   sync_state TEXT NOT NULL DEFAULT 'pending', sync_error TEXT);
 CREATE TABLE IF NOT EXISTS synced_misc (
   entity TEXT NOT NULL, id TEXT PRIMARY KEY, data TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER);
@@ -24,6 +24,16 @@ CREATE TABLE IF NOT EXISTS outbox (
   op TEXT NOT NULL, updated_at INTEGER NOT NULL, payload TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 `);
+
+// Places' and notes' own style (set on the web) came later: an older install gains the column, and its next
+// sync pulls everything again so the rows it already has get their styles too.
+for (const table of ["notes", "places"]) {
+  const cols = db.getAllSync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (!cols.some((c) => c.name === "style")) {
+    db.execSync(`ALTER TABLE ${table} ADD COLUMN style TEXT`);
+    db.runSync("DELETE FROM meta WHERE key = 'sync_cursor'");
+  }
+}
 
 export function getMeta(key: string): string | null {
   return db.getFirstSync<{ value: string }>("SELECT value FROM meta WHERE key = ?", [key])?.value ?? null;

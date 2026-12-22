@@ -1,11 +1,13 @@
 // Map tab: the day's tracks from the server (every track you can read: your devices, imports and
 // tracks shared with you, each in its colour) + this phone's fixes not yet uploaded (the same line in this
-// track's colour, faded to UNSENT_OPACITY), notes and places.
-// Long-press to add a note or place. Themes come from @outside/map-styles (same as the web).
+// track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
+// the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
+// Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
 import {
   Camera,
   type CameraRef,
   GeoJSONSource,
+  Images,
   Layer,
   Map as MapView,
   UserLocation,
@@ -13,7 +15,7 @@ import {
 import {
   buildStyle,
   DEFAULT_MAP_CONFIG,
-  livePointPaint,
+  MARKER_ZOOM_SIZES,
   type MapConfig,
   themeInfo,
   trackLineCasingPaint,
@@ -22,13 +24,16 @@ import {
 import { addDays, dayKey, dayRange, type PointOut } from "@outside/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useFocusEffect } from "expo-router";
-import type { Feature, FeatureCollection, LineString, Point } from "geojson";
+import type { Feature, FeatureCollection, LineString } from "geojson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { Button, Dialog, FAB, IconButton, Portal, Surface, Text } from "react-native-paper";
+import { ScrollView, StyleSheet, View } from "react-native";
+import { Button, Checkbox, Dialog, FAB, IconButton, List, Portal, Surface, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { type StoredFix, Tracker } from "../../modules/outside-tracker";
-import { listNotes, listPlaces, useDataVersion } from "../../src/content";
+import { listCollections, listNotes, listPlaces, useDataVersion } from "../../src/content";
+import { getMeta, setMeta } from "../../src/db";
+import { type MapItem, markerFeatures, shownCollections, shownColor } from "../../src/lib/mapMarkers";
+import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
 import { usePaired } from "../../src/session";
 
@@ -63,14 +68,19 @@ const collection = (features: Feature<LineString>[]): FeatureCollection<LineStri
   features,
 });
 
-const points = (items: { lon: number; lat: number; kind: string }[]): FeatureCollection<Point> => ({
-  type: "FeatureCollection",
-  features: items.map((i) => ({
-    type: "Feature",
-    properties: { kind: i.kind },
-    geometry: { type: "Point", coordinates: [i.lon, i.lat] },
-  })),
-});
+/** The collections picked for the map (null: the defaults), kept in the meta table. */
+const PICKED_KEY = "map_collections";
+function readPicked(): string[] | null {
+  try {
+    const v = JSON.parse(getMeta(PICKED_KEY) ?? "null") as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Markers are smaller zoomed out, where many share the view (the web's sizes). */
+const MARKER_SIZE_BY_ZOOM = ["step", ["zoom"], ...MARKER_ZOOM_SIZES.flatMap(([z, f], i) => (i === 0 ? [f] : [z, f]))];
 
 export default function MapScreen() {
   const { api, creds } = usePaired();
@@ -177,11 +187,49 @@ export default function MapScreen() {
     if (next && next <= today) setDay(next);
   }
 
-  const notes = useMemo(() => listNotes(), [version]); // eslint-disable-line react-hooks/exhaustive-deps
-  const places = useMemo(() => listPlaces(), [version]); // eslint-disable-line react-hooks/exhaustive-deps
-  const markers = useMemo(
-    () => points([...notes.map((n) => ({ ...n, kind: "note" })), ...places.map((p) => ({ ...p, kind: "place" }))]),
-    [notes, places],
+  // Collections that are on, and their places' and notes' markers.
+  const [picked, setPicked] = useState<string[] | null>(readPicked);
+  const [picking, setPicking] = useState(false);
+  const pick = (next: string[] | null) => {
+    setPicked(next);
+    setMeta(PICKED_KEY, JSON.stringify(next));
+  };
+  const collections = useMemo(() => listCollections(), [version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => shownCollections(collections, picked), [collections, picked]);
+  const items = useMemo<MapItem[]>(
+    () => [
+      ...listPlaces().map((p) => ({
+        id: p.id,
+        kind: "place" as const,
+        name: p.name,
+        lon: p.lon,
+        lat: p.lat,
+        collectionIds: p.collectionIds,
+        style: p.style,
+        pending: p.syncState !== "synced",
+      })),
+      ...listNotes().map((n) => ({
+        id: n.id,
+        kind: "note" as const,
+        name: n.title || "Note",
+        lon: n.lon,
+        lat: n.lat,
+        collectionIds: n.collectionIds,
+        style: n.style,
+        pending: n.syncState !== "synced",
+      })),
+    ],
+    [version], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const markers = useMemo(() => markerFeatures(shown, items), [shown, items]);
+  const markerImages = useMarkerImages(markers.images);
+  // Only markers whose image is ready, so the map never asks for one it can't have yet.
+  const readyMarkers = useMemo(
+    () => ({
+      ...markers.features,
+      features: markers.features.features.filter((f) => String(f.properties?.icon) in markerImages),
+    }),
+    [markers, markerImages],
   );
 
   useEffect(() => {
@@ -249,16 +297,39 @@ export default function MapScreen() {
             paint={{ ...(trackLinePaint(ownColor) as object), "line-opacity": UNSENT_OPACITY } as never}
           />
         </GeoJSONSource>
-        <GeoJSONSource id="markers" data={markers}>
+        <Images images={markerImages} />
+        <GeoJSONSource id="markers" data={readyMarkers}>
           <Layer
             id="markers"
-            type="circle"
-            paint={
+            type="symbol"
+            layout={
               {
-                ...(livePointPaint(palette.accent, palette) as object),
-                "circle-radius": 6,
-                "circle-color": ["match", ["get", "kind"], "place", "#1c7ed6", palette.accent],
+                "icon-image": ["get", "icon"],
+                // Pins stand on their point; discs and dots are centred on it.
+                "icon-anchor": ["get", "anchor"],
+                "icon-size": MARKER_SIZE_BY_ZOOM,
+                "icon-allow-overlap": true,
+                "icon-ignore-placement": true,
               } as never
+            }
+            paint={{ "icon-opacity": ["get", "opacity"] } as never}
+          />
+          <Layer
+            id="marker-labels"
+            type="symbol"
+            minzoom={12}
+            layout={
+              {
+                "text-field": ["get", "name"],
+                "text-font": ["Noto Sans Regular"],
+                "text-size": 12,
+                "text-offset": [0, 1.1],
+                "text-anchor": "top",
+                "text-optional": true,
+              } as never
+            }
+            paint={
+              { "text-color": palette.labelText, "text-halo-color": palette.labelHalo, "text-halo-width": 1.5 } as never
             }
           />
         </GeoJSONSource>
@@ -289,6 +360,7 @@ export default function MapScreen() {
         </Surface>
       </SafeAreaView>
 
+      <FAB icon="layers-outline" style={styles.layersFab} size="small" onPress={() => setPicking(true)} />
       <FAB
         icon="crosshairs-gps"
         style={styles.fab}
@@ -300,6 +372,42 @@ export default function MapScreen() {
       />
 
       <Portal>
+        <Dialog visible={picking} onDismiss={() => setPicking(false)}>
+          <Dialog.Title>Collections on the map</Dialog.Title>
+          <Dialog.ScrollArea style={styles.pickerArea}>
+            <ScrollView>
+              {collections.length === 0 && (
+                <Text style={styles.pickerEmpty}>No collections yet: they're made on the web and sync here.</Text>
+              )}
+              {collections.map((c) => {
+                const on = shown.some((s) => s.id === c.id);
+                const toggle = () =>
+                  pick(on ? shown.filter((s) => s.id !== c.id).map((s) => s.id) : [...shown.map((s) => s.id), c.id]);
+                return (
+                  <List.Item
+                    key={c.id}
+                    title={c.name}
+                    description={c.folderName ?? undefined}
+                    onPress={toggle}
+                    left={() => (
+                      <View
+                        style={[
+                          styles.pickerSwatch,
+                          { backgroundColor: on ? shownColor(c, shown) : (c.color ?? "#adb5bd") },
+                        ]}
+                      />
+                    )}
+                    right={() => <Checkbox.Android status={on ? "checked" : "unchecked"} onPress={toggle} />}
+                  />
+                );
+              })}
+            </ScrollView>
+          </Dialog.ScrollArea>
+          <Dialog.Actions>
+            <Button onPress={() => pick(null)}>Defaults</Button>
+            <Button onPress={() => setPicking(false)}>Done</Button>
+          </Dialog.Actions>
+        </Dialog>
         <Dialog visible={pending !== null} onDismiss={() => setPending(null)}>
           <Dialog.Title>Add here</Dialog.Title>
           <Dialog.Content>
@@ -338,4 +446,8 @@ const styles = StyleSheet.create({
   legend: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingBottom: 4 },
   swatch: { width: 18, height: 4, borderRadius: 2, marginLeft: 6 },
   fab: { position: "absolute", right: 16, bottom: 24 },
+  layersFab: { position: "absolute", right: 16, bottom: 80 },
+  pickerArea: { maxHeight: 420, paddingHorizontal: 0 },
+  pickerEmpty: { padding: 24 },
+  pickerSwatch: { width: 14, height: 14, borderRadius: 7, alignSelf: "center", marginLeft: 16 },
 });

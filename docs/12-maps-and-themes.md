@@ -34,8 +34,11 @@ packages/map-styles/src/
   palette.ts               # colour tokens per theme: LIGHT, DARK, MUTED, OSM_RASTER (base layers + overlay tokens)
   vector.ts                # ONE OpenMapTiles-schema layer builder: buildVectorStyle(name, palette, config)
   overlays.ts              # paint helpers for Outside data layers (track line/casing, points, live, flag colours)
+  markers.ts               # marker shapes and symbols, image ids, sizes by zoom, collection colours, what's on by default
+  markerRaster.ts          # markers as PNGs without a canvas (the phone's): rasteriser + PNG encoder, pure TS
   index.ts                 # THEMES, buildStyle(themeId, config), OSM Standard raster style
 test/styles.test.ts        # every theme passes MapLibre's validateStyleMin; vector themes share one layer list
+test/markers.test.ts       # marker ids, default collections, every path parses, PNGs decode
 ```
 
 - **Light, Dark and Muted are the same layer list with different palettes.** They can't drift apart structurally, and a new vector theme is just a new palette.
@@ -59,7 +62,12 @@ test/styles.test.ts        # every theme passes MapLibre's validateStyleMin; vec
 
 ## Markers
 
-Collections' places and notes are drawn like Google My Maps markers (`apps/web/src/collections/markerIcons.tsx`): a coloured disc with a white symbol, a teardrop pin, a dot or a rounded square, each with a slightly darker rim and a soft shadow (no white outline). The same shapes are painted into map images (`map/markers.ts`, through MapLibre's missing-image resolver, at the screen's pixel density and the marker's final size so they show 1:1) and drawn as SVG in pickers and lists. The symbols are [Material Icons](https://github.com/google/material-design-icons) by Google, used under the Apache License 2.0 (all but "info"). The list of markers is `MARKER_ICONS` in `@outside/shared`. Maps are flat (`FLAT_MAP` in `map/maplibre.ts`): no pitch.
+Collections' places and notes are drawn like Google My Maps markers: a coloured disc with a white symbol, a teardrop pin, a dot or a rounded square, each with a slightly darker rim and a soft shadow (no white outline). The shapes, symbols, rim, shadow, image ids (`outside-marker-<shape>-<rrggbb>-<size × 10>`), sizes by zoom and collection colours live in `@outside/map-styles` (`markers.ts`), so the web and the phone draw the same markers:
+
+- **Web:** `apps/web/src/collections/markerIcons.tsx` paints them onto a canvas for map images (`map/markers.ts`, through MapLibre's missing-image resolver, at the screen's pixel density and the marker's final size so they show 1:1) and draws them as SVG in pickers and lists.
+- **Phone:** React Native has no canvas, so `markerRaster.ts` rasterises the same paths the same way (non-zero fill, miter-joined rim, shadow as three box blurs like Skia's) into a PNG, which the Map tab hands to MapLibre's `<Images>` as a `data:` URI at the screen's pixel ratio (`apps/mobile/src/markerImages.ts`: each image is drawn once per run, a few per frame). Which items show and with what marker is `apps/mobile/src/lib/mapMarkers.ts`, the web's rules: an item's own style, else its collection's; My places and lists of favourites on until you pick others; an item in two shown collections drawn by the first.
+
+The symbols are [Material Icons](https://github.com/google/material-design-icons) by Google, used under the Apache License 2.0 (all but "info"). The list of markers is `MARKER_ICONS` in `@outside/shared`. Maps are flat (`FLAT_MAP` in `map/maplibre.ts`): no pitch.
 
 ## Adding a theme
 

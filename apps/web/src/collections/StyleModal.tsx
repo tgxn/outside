@@ -6,7 +6,7 @@ import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { api, notifyError } from "../api";
 import { IconPicker } from "./IconPicker";
-import { DEFAULT_STYLE } from "./style";
+import { DEFAULT_ITEM_STYLE } from "@outside/map-styles";
 import { NEUTRAL_GREY } from "../lib/colors";
 import { useInvalidateCollections } from "../queries";
 
@@ -64,15 +64,15 @@ function CollectionStyleModal({
   const invalidate = useInvalidateCollections();
   const [color, setColor] = useState(collection.color ?? "");
   const [icon, setIcon] = useState<MarkerIcon>(collection.icon ?? "dot");
-  const [size, setSize] = useState(collection.style?.size ?? DEFAULT_STYLE.size);
-  const [opacity, setOpacity] = useState(collection.style?.opacity ?? DEFAULT_STYLE.opacity);
-  const [width, setWidth] = useState(collection.style?.width ?? DEFAULT_STYLE.width);
+  const [size, setSize] = useState(collection.style?.size ?? DEFAULT_ITEM_STYLE.size);
+  const [opacity, setOpacity] = useState(collection.style?.opacity ?? DEFAULT_ITEM_STYLE.opacity);
+  const [width, setWidth] = useState(collection.style?.width ?? DEFAULT_ITEM_STYLE.width);
   const save = useMutation({
     mutationFn: () => {
       const style: ItemStyle = {
-        ...(size !== DEFAULT_STYLE.size ? { size } : {}),
-        ...(opacity !== DEFAULT_STYLE.opacity ? { opacity } : {}),
-        ...(width !== DEFAULT_STYLE.width ? { width } : {}),
+        ...(size !== DEFAULT_ITEM_STYLE.size ? { size } : {}),
+        ...(opacity !== DEFAULT_ITEM_STYLE.opacity ? { opacity } : {}),
+        ...(width !== DEFAULT_ITEM_STYLE.width ? { width } : {}),
       };
       return api.collections.update(collection.id, {
         color: color || null,
@@ -168,11 +168,11 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
   const [color, setColor] = useState(cur.color ?? "");
   const [icon, setIcon] = useState<MarkerIcon | "">(cur.icon ?? "");
   const [ownSize, setOwnSize] = useState(cur.size !== undefined);
-  const [size, setSize] = useState(cur.size ?? def?.style?.size ?? DEFAULT_STYLE.size);
+  const [size, setSize] = useState(cur.size ?? def?.style?.size ?? DEFAULT_ITEM_STYLE.size);
   const [ownOpacity, setOwnOpacity] = useState(cur.opacity !== undefined);
-  const [opacity, setOpacity] = useState(cur.opacity ?? def?.style?.opacity ?? DEFAULT_STYLE.opacity);
+  const [opacity, setOpacity] = useState(cur.opacity ?? def?.style?.opacity ?? DEFAULT_ITEM_STYLE.opacity);
   const [ownWidth, setOwnWidth] = useState(cur.width !== undefined);
-  const [width, setWidth] = useState(cur.width ?? def?.style?.width ?? DEFAULT_STYLE.width);
+  const [width, setWidth] = useState(cur.width ?? def?.style?.width ?? DEFAULT_ITEM_STYLE.width);
 
   const save = useMutation({
     mutationFn: (reset: boolean) => {
@@ -231,7 +231,7 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
             label="Marker size"
             own={ownSize}
             onOwn={setOwnSize}
-            follows={sizeLabel(def?.style?.size ?? DEFAULT_STYLE.size)}>
+            follows={sizeLabel(def?.style?.size ?? DEFAULT_ITEM_STYLE.size)}>
             <Slider min={0.5} max={2.5} step={0.1} value={size} onChange={setSize} label={sizeLabel} />
           </Own>
         )}
@@ -240,7 +240,7 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
             label="Line width"
             own={ownWidth}
             onOwn={setOwnWidth}
-            follows={`${def?.style?.width ?? DEFAULT_STYLE.width}px`}>
+            follows={`${def?.style?.width ?? DEFAULT_ITEM_STYLE.width}px`}>
             <Slider min={1} max={10} step={0.5} value={width} onChange={setWidth} label={(v) => `${v}px`} />
           </Own>
         )}
@@ -248,7 +248,7 @@ function ItemStyleModal({ target, onClose }: { target: Extract<StyleTarget, { ki
           label="Opacity"
           own={ownOpacity}
           onOwn={setOwnOpacity}
-          follows={pctLabel(def?.style?.opacity ?? DEFAULT_STYLE.opacity)}>
+          follows={pctLabel(def?.style?.opacity ?? DEFAULT_ITEM_STYLE.opacity)}>
           <Slider min={0.1} max={1} step={0.05} value={opacity} onChange={setOpacity} label={pctLabel} />
         </Own>
         <Group justify="space-between">

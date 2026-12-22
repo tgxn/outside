@@ -9,7 +9,7 @@ Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built and in 
 **Next, in order:**
 
 1. **Finish the cleanup:** `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
-2. **Phone catch-up:** collections on the phone's map with their styles and markers, lines and areas, show/hide per track (your own on, shared off, like the web), speed, elevation and activity colouring, a collection picker and favourite in the place and note editors, and imported visit places hidden as on the web.
+2. **Phone catch-up:** collections on the phone's map with their styles and markers (done 2026-12-22, needs a phone check: the web's markers, drawn on the phone, only My places and favourites until you pick others), lines and areas, show/hide per track (your own on, shared off, like the web), speed, elevation and activity colouring, a collection picker and favourite in the place and note editors, and imported visit places hidden as on the web.
 3. **Step 4 leftovers:** deleting a time range of raw points on a specific track (`DELETE /tracks/:id/points`, re-processing the days it touched), and saving custom processing presets.
 4. **Steps 5, 6 and 7** below.
 
@@ -54,7 +54,7 @@ Differences from the plan ([07](07-mobile-app.md#outside-tracker-native-module))
 - `SQLiteOpenHelper` instead of Room, and `HttpURLConnection` instead of OkHttp.
 - Keystore AES-GCM instead of the deprecated EncryptedSharedPreferences.
 - TOFU certificate pinning is deferred. Install the CA instead; cleartext HTTP is allowed for LAN testing.
-- Collections have no UI on the phone yet: they're synced and stored (the phone catch-up adds it).
+- Collections had no UI on the phone at first: they were synced and stored. The phone catch-up adds them, starting with their markers on the map (2026-12-22).
 
 Planned scope:
 

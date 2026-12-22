@@ -71,8 +71,8 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as NoteData;
     db.runSync(
-      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, collection_ids, updated_at, deleted_at, sync_state, sync_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
+      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, collection_ids, style, updated_at, deleted_at, sync_state, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
         d.ts,
@@ -82,6 +82,7 @@ function applyServerRow(r: SyncRow): void {
         d.body ?? null,
         d.placeId ?? null,
         JSON.stringify(d.collectionIds ?? []),
+        d.style ? JSON.stringify(d.style) : null,
         r.updatedAt,
       ],
     );
@@ -96,8 +97,8 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as PlaceData;
     db.runSync(
-      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, collection_ids, updated_at, deleted_at, sync_state, sync_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
+      `INSERT OR REPLACE INTO places (id, name, notes, geom, radius_m, source, collection_ids, style, updated_at, deleted_at, sync_state, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
         d.name,
@@ -106,11 +107,12 @@ function applyServerRow(r: SyncRow): void {
         d.radiusM ?? null,
         d.source ?? null,
         JSON.stringify(d.collectionIds ?? []),
+        d.style ? JSON.stringify(d.style) : null,
         r.updatedAt,
       ],
     );
   } else {
-    // Collections and folders: kept for when the app grows UI for them.
+    // Collections and folders: the map reads them (content.ts listCollections).
     db.runSync("INSERT OR REPLACE INTO synced_misc (entity, id, data, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?)", [
       r.entity,
       r.id,
