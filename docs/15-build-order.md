@@ -197,7 +197,7 @@ Planned scope:
 **Partly built early (2026-12-02):** day summaries from raw points (one `raw` version per track, rebuilt by the worker after imports and every 30 s after live uploads; lines break at gaps over 1 h and jumps faster than 300 m/s), `GET /lines` (LOD auto) and per-track `GET /days`, the timeline bar (histogram + range brush, presets, zoom/pan) and range rendering on the web map. On the reference export: 2,899 days built in ~16–40 s; a year of lines in 37 ms, all 14 years in 170 ms. Still to do here: playback, the day timeline view, colour options, mobile, and Redis caching of `/lines`. Summaries now come from processed versions (step 4).
 
 - `/days`, `/lines` (EWKB → arrays, LOD auto, bbox, cache), `/segments`, `/activities`.
-- Time picker (including multi-month), calendar strip, histogram, colouring options, progressive multi-year loading.
+- Time picker (including multi-month), calendar heatmap (built on web and phone, 2026-12-22), histogram (the phone's by week, in its day sheet, built 2026-12-22), colouring options, progressive multi-year loading.
 - Playback on web and mobile, the day timeline view, `lines_cache` on mobile.
 - **Lots of detail at once** (user, 2026-12-02): show raw points as well as lines over long ranges, efficiently. Lines by LOD when zoomed out; individual points only in view and at high zoom, served per tile or bbox rather than per day, so a dense year stays smooth.
 - **Timeline UX** needs a rethink here (user, 2026-12-02): the day timeline and the time picker are the places to improve.

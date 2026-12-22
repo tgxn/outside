@@ -3,9 +3,10 @@
 // track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
 // the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
 // Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
-// The location dot, drawn above everything, carries an arrow for the direction of travel. The day panel
-// sits at the bottom, with the buttons above it, leaving the top for the compass and attribution; its
-// last row has the live speed, heading and altitude (src/liveStats.tsx).
+// The location dot, drawn above everything, carries an arrow for the direction of travel. The day sheet
+// sits at the bottom with the buttons above it, leaving the top for the compass and attribution; it holds
+// the legend and the live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar
+// heatmap and histogram (src/daySheet.tsx).
 import {
   Camera,
   type CameraRef,
@@ -24,16 +25,17 @@ import {
   trackLineCasingPaint,
   trackLinePaint,
 } from "@outside/map-styles";
-import { addDays, dayKey, dayRange, type PointOut } from "@outside/shared";
+import { dayKey, dayRange, type PointOut } from "@outside/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useFocusEffect } from "expo-router";
 import type { Feature, FeatureCollection, LineString } from "geojson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Button, Checkbox, Dialog, FAB, IconButton, List, Portal, Surface, Text } from "react-native-paper";
+import { Button, Checkbox, Dialog, FAB, List, Portal, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type StoredFix, Tracker } from "../../modules/outside-tracker";
 import { listCollections, listNotes, listPlaces, useDataVersion } from "../../src/content";
+import { DaySheet } from "../../src/daySheet";
 import { getMeta, setMeta } from "../../src/db";
 import { LiveStats } from "../../src/liveStats";
 import { type MapItem, markerFeatures, shownCollections, shownColor } from "../../src/lib/mapMarkers";
@@ -90,7 +92,7 @@ export default function MapScreen() {
   const { api, creds } = usePaired();
   const camera = useRef<CameraRef>(null);
   const fittedDay = useRef<string | null>(null);
-  // The day panel's height, so the fit keeps the day's tracks clear of it.
+  // The closed day sheet's height, so the fit keeps the day's tracks clear of it.
   const panelHeight = useRef(0);
   // The map runs under the status bar, so the compass and attribution are placed below it.
   const insets = useSafeAreaInsets();
@@ -270,7 +272,7 @@ export default function MapScreen() {
       hy = Math.max(n - s, MIN_FIT_DEG) / 2;
     fittedDay.current = day;
     camera.current?.fitBounds([cx - hx, cy - hy, cx + hx, cy + hy], {
-      padding: { top: ornamentTop + 40, right: 64, bottom: panelHeight.current + 36, left: 40 },
+      padding: { top: ornamentTop + 40, right: 64, bottom: panelHeight.current + 24, left: 40 },
       duration: 500,
     });
     // serverByTrack is rebuilt each render; serverCount + loading say when its points changed.
@@ -278,7 +280,8 @@ export default function MapScreen() {
   }, [mapReady, loading, day, serverCount, localFixes]);
 
   return (
-    <View style={{ flex: 1 }}>
+    // overflow hidden: the closed sheet's calendar waits below the screen's edge.
+    <View style={{ flex: 1, overflow: "hidden" }}>
       <MapView
         style={StyleSheet.absoluteFill}
         mapStyle={styleJson}
@@ -354,45 +357,37 @@ export default function MapScreen() {
         <UserLocation heading />
       </MapView>
 
-      <View pointerEvents="box-none" style={styles.bottom}>
-        <View pointerEvents="box-none" style={styles.fabs}>
-          <FAB icon="layers-outline" size="small" onPress={() => setPicking(true)} />
-          <FAB
-            icon="crosshairs-gps"
-            size="small"
-            onPress={async () => {
-              const s = await Tracker.getStatus();
-              if (s.lastFix) camera.current?.flyTo({ center: [s.lastFix.lon, s.lastFix.lat], zoom: 16, duration: 600 });
-            }}
-          />
-        </View>
-        <Surface
-          style={styles.panel}
-          elevation={2}
-          onLayout={(e) => (panelHeight.current = e.nativeEvent.layout.height)}>
-          <View style={styles.dayRow}>
-            <IconButton icon="chevron-double-left" size={20} onPress={() => void jump(-1)} />
-            <IconButton icon="chevron-left" size={20} onPress={() => setDay((d) => addDays(d, -1))} />
-            <Text variant="titleSmall" style={{ flex: 1, textAlign: "center" }}>
-              {day === today ? "Today" : day}
-            </Text>
-            <IconButton
-              icon="chevron-right"
-              size={20}
-              disabled={day >= today}
-              onPress={() => setDay((d) => addDays(d, 1))}
+      <DaySheet
+        day={day}
+        today={today}
+        tz={tz}
+        trackIds={allIds}
+        trackColors={colorOf}
+        onDay={setDay}
+        onJump={(dir) => void jump(dir)}
+        onClosedHeight={(h) => (panelHeight.current = h)}
+        buttons={
+          <>
+            <FAB icon="layers-outline" size="small" onPress={() => setPicking(true)} />
+            <FAB
+              icon="crosshairs-gps"
+              size="small"
+              onPress={async () => {
+                const s = await Tracker.getStatus();
+                if (s.lastFix)
+                  camera.current?.flyTo({ center: [s.lastFix.lon, s.lastFix.lat], zoom: 16, duration: 600 });
+              }}
             />
-            <IconButton icon="chevron-double-right" size={20} disabled={day >= today} onPress={() => void jump(1)} />
-          </View>
-          <View style={styles.legend}>
-            <View style={[styles.swatch, { backgroundColor: ownColor }]} />
-            <Text variant="bodySmall">{loading ? "Loading…" : `${serverCount} on server`}</Text>
-            <View style={[styles.swatch, { backgroundColor: ownColor, opacity: UNSENT_OPACITY }]} />
-            <Text variant="bodySmall">{unsent.length} unsent</Text>
-          </View>
-          <LiveStats />
-        </Surface>
-      </View>
+          </>
+        }>
+        <View style={styles.legend}>
+          <View style={[styles.swatch, { backgroundColor: ownColor }]} />
+          <Text variant="bodySmall">{loading ? "Loading…" : `${serverCount} on server`}</Text>
+          <View style={[styles.swatch, { backgroundColor: ownColor, opacity: UNSENT_OPACITY }]} />
+          <Text variant="bodySmall">{unsent.length} unsent</Text>
+        </View>
+        <LiveStats />
+      </DaySheet>
 
       <Portal>
         <Dialog visible={picking} onDismiss={() => setPicking(false)}>
@@ -463,10 +458,6 @@ export default function MapScreen() {
 }
 
 const styles = StyleSheet.create({
-  bottom: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 12, gap: 12 },
-  fabs: { alignSelf: "flex-end", gap: 16 },
-  panel: { borderRadius: 16, padding: 8, gap: 4 },
-  dayRow: { flexDirection: "row", alignItems: "center" },
   legend: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingBottom: 4 },
   swatch: { width: 18, height: 4, borderRadius: 2, marginLeft: 6 },
   pickerArea: { maxHeight: 420, paddingHorizontal: 0 },

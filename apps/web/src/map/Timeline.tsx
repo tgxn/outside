@@ -1,7 +1,7 @@
 // Timeline bar along the bottom of the map (docs/10-timeline-and-playback.md#range-selection-time-picker):
 // an activity histogram (stacked per track) with a range brush. Drag across the bars to select a
 // range, drag its edges to resize, drag it to move, click a bar for that bucket; wheel to zoom,
-// drag the date axis (or shift-drag) to pan.
+// drag the date axis (or shift-drag) to pan. "Calendar" opens a month heatmap of the same days.
 import { ActionIcon, Box, Button, Group, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import type { DayCount } from "@outside/shared";
@@ -20,6 +20,7 @@ import {
   selectionLabel,
   stepRange,
 } from "../lib/days";
+import { CalendarButton } from "./CalendarButton";
 
 const BAR_H = 64;
 const AXIS_H = 18;
@@ -219,6 +220,12 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
               {k === "all" ? "All" : k[0]!.toUpperCase() + k.slice(1)}
             </Button>
           ))}
+          <CalendarButton
+            days={days}
+            selection={selection}
+            today={today}
+            onPick={(d) => onSelect({ from: d, to: d })}
+          />
         </Group>
         <Group gap={4} wrap="nowrap">
           <Tooltip label={`Previous ${unitName} with data`}>
