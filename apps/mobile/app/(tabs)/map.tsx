@@ -3,6 +3,8 @@
 // track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
 // the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
 // Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
+// The location dot, drawn above everything, carries an arrow for the direction of travel, and the top
+// panel's last row has the live speed, heading and altitude (src/liveStats.tsx).
 import {
   Camera,
   type CameraRef,
@@ -32,6 +34,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { type StoredFix, Tracker } from "../../modules/outside-tracker";
 import { listCollections, listNotes, listPlaces, useDataVersion } from "../../src/content";
 import { getMeta, setMeta } from "../../src/db";
+import { LiveStats } from "../../src/liveStats";
 import { type MapItem, markerFeatures, shownCollections, shownColor } from "../../src/lib/mapMarkers";
 import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
@@ -281,7 +284,6 @@ export default function MapScreen() {
           setPending({ lon, lat });
         }}>
         <Camera ref={camera} initialViewState={{ center: [134, -26], zoom: 3 }} />
-        <UserLocation />
         <GeoJSONSource id="server-track" data={serverLines}>
           <Layer
             id="server-line"
@@ -340,6 +342,8 @@ export default function MapScreen() {
             }
           />
         </GeoJSONSource>
+        {/* Last, so the dot and its heading arrow draw above the lines and markers. */}
+        <UserLocation heading />
       </MapView>
 
       <SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.top}>
@@ -364,6 +368,7 @@ export default function MapScreen() {
             <View style={[styles.swatch, { backgroundColor: ownColor, opacity: UNSENT_OPACITY }]} />
             <Text variant="bodySmall">{unsent.length} unsent</Text>
           </View>
+          <LiveStats />
         </Surface>
       </SafeAreaView>
 
