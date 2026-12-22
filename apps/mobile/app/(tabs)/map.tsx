@@ -21,7 +21,7 @@ import {
   trackLineCasingPaint,
   trackLinePaint,
 } from "@outside/map-styles";
-import { addDays, dayKey, dayRange, type PointOut } from "@outside/shared";
+import { addDays, dayKey, dayRange, isLineBreak, type PointOut } from "@outside/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, useFocusEffect } from "expo-router";
 import type { Feature, FeatureCollection, LineString } from "geojson";
@@ -37,27 +37,29 @@ import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
 import { usePaired } from "../../src/session";
 
-const GAP_MS = 15 * 60_000;
 const MIN_FIT_DEG = 0.005;
 /** Unsent fixes continue this phone's line in its own colour, faded so the not-yet-synced part stands apart. */
 const UNSENT_OPACITY = 0.4;
 
 type Coord = { ts: number; lon: number; lat: number };
 
-/** Lines split at gaps > GAP_MS; each feature carries `color` for the data-driven paint. */
+/**
+ * Lines split where a long gap also covers distance (isLineBreak, as on the web): standing still is one line.
+ * Each feature carries `color` for the data-driven paint.
+ */
 function lines(coords: Coord[], color: string): Feature<LineString>[] {
   const features: Feature<LineString>[] = [];
   let cur: [number, number][] = [];
-  let last = -Infinity;
+  let last: Coord | null = null;
   const flush = () => {
     if (cur.length > 1)
       features.push({ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates: cur } });
     cur = [];
   };
   for (const p of coords) {
-    if (p.ts - last > GAP_MS) flush();
+    if (last && isLineBreak(last, p)) flush();
     cur.push([p.lon, p.lat]);
-    last = p.ts;
+    last = p;
   }
   flush();
   return features;

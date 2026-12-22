@@ -58,7 +58,7 @@ describe("normaliseConfig", () => {
 });
 
 describe("live filter", () => {
-  const params = { maxAccuracyM: 50, maxSpeedMps: 70, assumedAccuracyM: 30 };
+  const params = { maxAccuracyM: 50, maxSpeedMps: 70, maxFlightSpeedMps: 300, assumedAccuracyM: 30 };
   const feed = (fixes: { ts: number; lat: number; lon: number; acc?: number | null }[]) => {
     let s: LiveState = { last: null, cand: null };
     const decisions: string[] = [];
@@ -80,6 +80,15 @@ describe("live filter", () => {
       pt(50_050, 0, T0 + 60_000), // agrees with the candidate: confirmed
     ]);
     expect(decisions).toEqual(["accepted", "accepted", "candidate", "accepted", "candidate", "confirmed"]);
+    expect(s.last?.ts).toBe(T0 + 60_000);
+  });
+
+  it("follows a flight: fast fixes that carry on the same way", () => {
+    const fixes = [pt(0, 0, T0)];
+    for (let i = 1; i <= 6; i++) fixes.push(pt(i * 2300, 0, T0 + i * 10_000)); // 230 m/s
+    const { decisions, s } = feed(fixes);
+    expect(decisions).not.toContain("rejected");
+    expect(decisions.filter((d) => d === "confirmed").length).toBeGreaterThanOrEqual(2);
     expect(s.last?.ts).toBe(T0 + 60_000);
   });
 

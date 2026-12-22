@@ -19,6 +19,8 @@ export interface LiveState {
 export interface LiveParams {
   maxAccuracyM: number;
   maxSpeedMps: number;
+  /** Fast fixes that carry on the same way (a flight) are confirmed up to this speed. */
+  maxFlightSpeedMps: number;
   /** Fixes without accuracy count as this. */
   assumedAccuracyM: number;
 }
@@ -50,7 +52,13 @@ export function liveStep(
     if (cand && fix.ts > cand.ts) {
       const dc = dist(cand, fix);
       const dtc = Math.max((fix.ts - cand.ts) / 1000, 1);
-      if (dc <= Math.max(cand.acc + fix.acc, 50) || dc / dtc <= params.maxSpeedMps) {
+      // It agrees with the candidate, or carries on from it the same way, fast (a flight).
+      const onward = dist(last, fix) > dist(last, cand) && dist(last, cand) + dc <= 1.2 * dist(last, fix);
+      if (
+        dc <= Math.max(cand.acc + fix.acc, 50) ||
+        dc / dtc <= params.maxSpeedMps ||
+        (onward && dc / dtc <= params.maxFlightSpeedMps)
+      ) {
         return { state: { last: fix, cand: null }, decision: "confirmed" };
       }
     }

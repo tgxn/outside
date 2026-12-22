@@ -1,25 +1,22 @@
-import type { LivePosition, PointOut } from "@outside/shared";
+import { isLineBreak, type LivePosition, type PointOut } from "@outside/shared";
 import type { Feature, FeatureCollection, LineString, Point } from "geojson";
 
-/** Gaps longer than this split the line, so missing data isn't drawn as a straight jump. */
-export const LINE_GAP_MS = 15 * 60 * 1000;
-
-/** A track's points as lines, split where the time gap is longer than `gapMs`. */
-export function lineFeatures(
-  points: { ts: number; lon: number; lat: number }[],
-  gapMs = LINE_GAP_MS,
-): FeatureCollection<LineString> {
+/**
+ * A track's points as lines, split where a long gap also covers distance (isLineBreak), so missing data isn't
+ * drawn as a straight jump but standing still is one line.
+ */
+export function lineFeatures(points: { ts: number; lon: number; lat: number }[]): FeatureCollection<LineString> {
   const features: Feature<LineString>[] = [];
   let current: number[][] = [];
-  let lastTs = -Infinity;
+  let last: { ts: number; lon: number; lat: number } | null = null;
   for (const p of points) {
-    if (p.ts - lastTs > gapMs && current.length > 0) {
+    if (last && isLineBreak(last, p) && current.length > 0) {
       if (current.length > 1)
         features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: current } });
       current = [];
     }
     current.push([p.lon, p.lat]);
-    lastTs = p.ts;
+    last = p;
   }
   if (current.length > 1)
     features.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: current } });

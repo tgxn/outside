@@ -68,6 +68,15 @@ describe("filters", () => {
     expect(rf.processed).toHaveLength(f.points.length);
   });
 
+  it("keeps a tracked flight: steady fast travel, not a jump", () => {
+    // Taxi, then fixes every 10 s at 230 m/s for 150 km, then taxi and stand.
+    const b = new TrackBuilder().stay(600).go(2000, 0, 10).go(150_000, 0, 230).go(152_000, 0, 10).stay(600, 30, 15, 2);
+    const r = runPipeline(b.points, cfg);
+    expect(r.flags.some((f) => f.flag === "impossible_speed")).toBe(false);
+    expect(r.processed).toHaveLength(b.points.length);
+    expect(r.segments.some((s) => s.kind === "move" && s.mode === "flight")).toBe(true);
+  });
+
   it("accepts a jump the next two points confirm", () => {
     // A 19 km jump after a 60 s gap is too fast, but the next fixes continue from the new place.
     const b = new TrackBuilder().go(1000, 0, 10).gap(60, 20_000, 0).go(20_600, 0, 10);
