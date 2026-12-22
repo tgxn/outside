@@ -3,8 +3,9 @@
 // track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
 // the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
 // Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
-// The location dot, drawn above everything, carries an arrow for the direction of travel, and the top
-// panel's last row has the live speed, heading and altitude (src/liveStats.tsx).
+// The location dot, drawn above everything, carries an arrow for the direction of travel. The day panel
+// sits at the bottom, with the buttons above it, leaving the top for the compass and attribution; its
+// last row has the live speed, heading and altitude (src/liveStats.tsx).
 import {
   Camera,
   type CameraRef,
@@ -30,7 +31,7 @@ import type { Feature, FeatureCollection, LineString } from "geojson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Button, Checkbox, Dialog, FAB, IconButton, List, Portal, Surface, Text } from "react-native-paper";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type StoredFix, Tracker } from "../../modules/outside-tracker";
 import { listCollections, listNotes, listPlaces, useDataVersion } from "../../src/content";
 import { getMeta, setMeta } from "../../src/db";
@@ -89,6 +90,11 @@ export default function MapScreen() {
   const { api, creds } = usePaired();
   const camera = useRef<CameraRef>(null);
   const fittedDay = useRef<string | null>(null);
+  // The day panel's height, so the fit keeps the day's tracks clear of it.
+  const panelHeight = useRef(0);
+  // The map runs under the status bar, so the compass and attribution are placed below it.
+  const insets = useSafeAreaInsets();
+  const ornamentTop = Math.round(insets.top) + 8;
   // Camera commands sent before the native map has loaded are dropped, so the fit waits for it.
   const [mapReady, setMapReady] = useState(false);
   // Follows the system colour scheme; each scheme's theme is picked in Settings → Map.
@@ -264,7 +270,7 @@ export default function MapScreen() {
       hy = Math.max(n - s, MIN_FIT_DEG) / 2;
     fittedDay.current = day;
     camera.current?.fitBounds([cx - hx, cy - hy, cx + hx, cy + hy], {
-      padding: { top: 140, right: 40, bottom: 120, left: 40 },
+      padding: { top: ornamentTop + 40, right: 64, bottom: panelHeight.current + 36, left: 40 },
       duration: 500,
     });
     // serverByTrack is rebuilt each render; serverCount + loading say when its points changed.
@@ -277,6 +283,8 @@ export default function MapScreen() {
         style={StyleSheet.absoluteFill}
         mapStyle={styleJson}
         attribution
+        attributionPosition={{ top: ornamentTop, left: 8 }}
+        compassPosition={{ top: ornamentTop, right: 8 }}
         logo={false}
         onDidFinishLoadingMap={() => setMapReady(true)}
         onLongPress={(e) => {
@@ -346,8 +354,22 @@ export default function MapScreen() {
         <UserLocation heading />
       </MapView>
 
-      <SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.top}>
-        <Surface style={styles.panel} elevation={2}>
+      <View pointerEvents="box-none" style={styles.bottom}>
+        <View pointerEvents="box-none" style={styles.fabs}>
+          <FAB icon="layers-outline" size="small" onPress={() => setPicking(true)} />
+          <FAB
+            icon="crosshairs-gps"
+            size="small"
+            onPress={async () => {
+              const s = await Tracker.getStatus();
+              if (s.lastFix) camera.current?.flyTo({ center: [s.lastFix.lon, s.lastFix.lat], zoom: 16, duration: 600 });
+            }}
+          />
+        </View>
+        <Surface
+          style={styles.panel}
+          elevation={2}
+          onLayout={(e) => (panelHeight.current = e.nativeEvent.layout.height)}>
           <View style={styles.dayRow}>
             <IconButton icon="chevron-double-left" size={20} onPress={() => void jump(-1)} />
             <IconButton icon="chevron-left" size={20} onPress={() => setDay((d) => addDays(d, -1))} />
@@ -370,18 +392,7 @@ export default function MapScreen() {
           </View>
           <LiveStats />
         </Surface>
-      </SafeAreaView>
-
-      <FAB icon="layers-outline" style={styles.layersFab} size="small" onPress={() => setPicking(true)} />
-      <FAB
-        icon="crosshairs-gps"
-        style={styles.fab}
-        size="small"
-        onPress={async () => {
-          const s = await Tracker.getStatus();
-          if (s.lastFix) camera.current?.flyTo({ center: [s.lastFix.lon, s.lastFix.lat], zoom: 16, duration: 600 });
-        }}
-      />
+      </View>
 
       <Portal>
         <Dialog visible={picking} onDismiss={() => setPicking(false)}>
@@ -452,13 +463,12 @@ export default function MapScreen() {
 }
 
 const styles = StyleSheet.create({
-  top: { position: "absolute", top: 0, left: 0, right: 0, padding: 12 },
+  bottom: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 12, gap: 12 },
+  fabs: { alignSelf: "flex-end", gap: 16 },
   panel: { borderRadius: 16, padding: 8, gap: 4 },
   dayRow: { flexDirection: "row", alignItems: "center" },
   legend: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingBottom: 4 },
   swatch: { width: 18, height: 4, borderRadius: 2, marginLeft: 6 },
-  fab: { position: "absolute", right: 16, bottom: 24 },
-  layersFab: { position: "absolute", right: 16, bottom: 80 },
   pickerArea: { maxHeight: 420, paddingHorizontal: 0 },
   pickerEmpty: { padding: 24 },
   pickerSwatch: { width: 14, height: 14, borderRadius: 7, alignSelf: "center", marginLeft: 16 },
