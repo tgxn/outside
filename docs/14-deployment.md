@@ -101,20 +101,19 @@ MQTT and Home Assistant connection details aren't environment variables. They're
 
 ## Releases
 
-Releases are cut by pushing a version tag. The tag is the only place a version is set ([ADR 0019](adr/0019-tag-driven-releases.md)):
+Merge into `main` as usual, then start a release by hand with its version. The version you give is the only place one is set, and the workflow creates the tag and the release ([ADR 0019](adr/0019-tag-driven-releases.md)):
 
-```sh
-git tag v0.2.0 && git push origin v0.2.0      # v0.2.0-rc.1 makes a pre-release
-```
+- **On GitHub:** Actions → **Release** → **Run workflow**, leave the branch on `main`, enter the version (`0.2.0`; `0.2.0-rc.1` makes a pre-release; a leading `v` is fine).
+- **From a terminal:** `gh workflow run release.yml -f version=0.2.0`.
 
-The committed `package.json` files all say `0.0.0-dev`. `.github/workflows/release.yml` then:
+The release is built from the commit `main` was at when the run started, and that's the commit tagged `v0.2.0`. The committed `package.json` files all say `0.0.0-dev`. `.github/workflows/release.yml` then:
 
-1. **Checks** the tag is a version and runs CI (the same workflow as pushes to `main` and pull requests: typecheck, lint, format and tests against Postgres + Redis).
+1. **Checks** the version, that the run is on `main` and that the tag `v0.2.0` doesn't exist yet (or is already on this commit, when re-running). Then it runs CI (the same workflow as pushes to `main` and pull requests: typecheck, lint, format and tests against Postgres + Redis).
 2. **Image:** stamps the version into every `package.json` (`scripts/set-version.mjs`), builds the Dockerfile with `APP_VERSION` set, and pushes `ghcr.io/tgxn/outside:0.2.0`, `:0.2` and `:latest` (a pre-release gets only its own tag).
 3. **APK:** stamps the version the same way, so `app.config.ts` gives the APK that versionName, then builds the EAS `production` profile. By default that's `eas build --local` on the GitHub runner (no EAS build minutes); with the repository variable `APK_BUILD_ON_EAS=true` it builds on EAS's servers instead. Either way EAS supplies the signing keystore and the next versionCode. The job then checks the APK's package name, versionName and signing certificate before it's published.
-4. **GitHub Release** with `outside-0.2.0.apk`, `compose.yml` and `env.example` (copies of `docker/compose.example.yml` and `docker/.env.example`; GitHub renames assets that start with a dot) and `SHA256SUMS`, plus notes on installing and upgrading, followed by the generated changelog.
+4. **Tag and GitHub Release:** tags the commit `v0.2.0` and creates the release with `outside-0.2.0.apk`, `compose.yml` and `env.example` (copies of `docker/compose.example.yml` and `docker/.env.example`; GitHub renames assets that start with a dot) and `SHA256SUMS`, plus notes on installing and upgrading, followed by the changelog generated since the previous release.
 
-If a job fails, re-run it from the Actions page. Re-running the release job on an existing release replaces its files.
+Nothing is tagged until the image and the APK have built, so a run that fails before the last job leaves no tag behind. Re-run it from the Actions page, or start a new run with the same version. Re-running the release job on an existing release replaces its files. Pushing a `v*` tag yourself no longer starts a release.
 
 One-time setup on GitHub:
 

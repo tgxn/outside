@@ -1,28 +1,39 @@
-# Publishes a release when a version tag is pushed (docs/14-deployment.md#releases):
+# Publishes a release, started by hand with its version (docs/14-deployment.md#releases): Actions →
+# Release → Run workflow on main, or
 #
-#   git tag v0.2.0 && git push origin v0.2.0
+#   gh workflow run release.yml -f version=0.2.0        # 0.2.0-rc.1 makes a pre-release
 #
-# The tag is the version: each build job stamps it into every package.json (scripts/set-version.mjs)
-# before building. The committed files stay at 0.0.0-dev.
+# The version is set only here: each build job stamps it into every package.json
+# (scripts/set-version.mjs) before building. The committed files stay at 0.0.0-dev.
 #
-# 1. checks the tag is a version (v1.2.3 or v1.2.3-rc.1) and runs CI;
+# Every job builds the commit main was at when the run started (github.sha), and that commit is tagged.
+#
+# 1. checks the version (1.2.3 or 1.2.3-rc.1; a leading v is fine), that the run is on main and that
+#    the tag v1.2.3 is free or already on this commit (a re-run), and runs CI;
 # 2. pushes the server image to ghcr.io/<owner>/<repo> (linux/amd64): :0.2.0, :0.2 and :latest;
 # 3. builds the Android APK with EAS (production profile) on this runner, signed with the EAS-held key;
-# 4. creates the GitHub Release with the APK, compose.yml, env.example and SHA256SUMS.
+# 4. tags the commit v0.2.0 and creates the GitHub Release with the APK, compose.yml, env.example and
+#    SHA256SUMS. Nothing is tagged until everything has built, so a failed run leaves no tag behind.
 #
 # Needs the EXPO_TOKEN secret. Optional variables: APK_CERT_SHA256 (expected signing certificate)
 # and APK_BUILD_ON_EAS=true (build the APK on EAS's servers instead of this runner).
 name: Release
+run-name: Release ${{ inputs.version }}
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.2.0 (0.2.0-rc.1 makes a pre-release). The commit is tagged v0.2.0."
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+# One release at a time.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
 
 jobs:
   version:
@@ -30,16 +41,36 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
       - id: version
+        env:
+          INPUT: ${{ inputs.version }}
         run: |
-          node scripts/set-version.mjs "$GITHUB_REF_NAME" # fails unless the tag is a version
-          version="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Releases are made from main, not $GITHUB_REF_NAME. Choose main under \"Use workflow from\"."
+            exit 1
+          fi
+          node scripts/set-version.mjs "$INPUT" # fails unless it's a version
+          version="${INPUT#v}"
+          tag="v$version"
+
+          # The tag must be free, or already on this commit (re-running a release). An annotated tag
+          # lists its commit on a second, ^{} line; a lightweight tag has only the one.
+          refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")
+          existing=$(tail -n 1 <<< "$refs" | cut -f 1)
+          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::$tag already exists, on commit $existing. Release a new version."
+            exit 1
+          fi
+
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
   ci:
     name: CI
@@ -52,23 +83,26 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - run: node scripts/set-version.mjs "$GITHUB_REF_NAME"
+      - run: node scripts/set-version.mjs "$VERSION"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # :0.2.0, :0.2 and :latest. A pre-release (v0.2.0-rc.1) gets only its own tag.
+      # :0.2.0, :0.2 and :latest. A pre-release (0.2.0-rc.1) gets only its own tag. The run is on a
+      # branch, not a tag, so each entry is given the version as its value.
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.version.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.version.outputs.version }}
       - uses: docker/build-push-action@v7
         with:
           context: .
@@ -90,6 +124,7 @@ jobs:
     # EXPO_TOKEN is given only to the steps that run eas, not to `yarn install`'s package scripts.
     env:
       ON_EAS: ${{ vars.APK_BUILD_ON_EAS == 'true' }}
+      VERSION: ${{ needs.version.outputs.version }}
       APK: outside-${{ needs.version.outputs.version }}.apk
     steps:
       - name: Check for EXPO_TOKEN
@@ -122,7 +157,7 @@ jobs:
       - run: npm install --global eas-cli@latest
       # app.config.ts takes versionName from apps/mobile/package.json. EAS builds the working tree,
       # uncommitted changes included (eas.json has no requireCommit), so the stamp reaches the build.
-      - run: node scripts/set-version.mjs "$GITHUB_REF_NAME"
+      - run: node scripts/set-version.mjs "$VERSION"
 
       # Either way the APK is signed with the keystore EAS holds for net.tgxn.outside (the one every
       # installed copy has), and EAS increments the versionCode. Same profile, same R8 settings.
@@ -139,7 +174,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           eas build --platform android --profile production --non-interactive --wait --json \
-            --message "Release $GITHUB_REF_NAME" > "$RUNNER_TEMP/build.json"
+            --message "Release v$VERSION" > "$RUNNER_TEMP/build.json"
           url=$(jq -r '.[0].artifacts.applicationArchiveUrl // .[0].artifacts.buildUrl' "$RUNNER_TEMP/build.json")
           curl -fsSL -o "$GITHUB_WORKSPACE/$APK" "$url"
 
@@ -147,7 +182,6 @@ jobs:
       - name: Check the APK
         id: check
         env:
-          VERSION: ${{ needs.version.outputs.version }}
           EXPECTED_CERT: ${{ vars.APK_CERT_SHA256 }}
         run: |
           bt=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
@@ -193,10 +227,10 @@ jobs:
           cp docker/compose.example.yml release/compose.yml
           cp docker/.env.example release/env.example
           (cd release && sha256sum -- *.apk compose.yml env.example > SHA256SUMS && cat SHA256SUMS)
-      - name: Create the release
+      - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
           VERSION_CODE: ${{ needs.apk.outputs.version-code }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
@@ -209,7 +243,9 @@ jobs:
             # A re-run after a partial failure: refresh the assets.
             gh release upload "$TAG" release/* --clobber
           else
-            args=(--title "Outside $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes --verify-tag)
+            # Creates the tag on the commit this run built (the version job checked it's free or
+            # already there). The changelog runs from the previous release.
+            args=(--target "$GITHUB_SHA" --title "Outside $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
             if [ "$PRERELEASE" = true ]; then args+=(--prerelease); fi
             gh release create "$TAG" release/* "${args[@]}"
           fi

@@ -63,7 +63,7 @@ Versions are "latest stable at scaffold time" unless pinned below. Where a choic
 | UI kit            | React Native Paper                                                                                                                                                            | Material look on Android, low effort                                                                                        |
 | QR scan           | `expo-camera`                                                                                                                                                                 | Pairing                                                                                                                     |
 | UUIDs             | `uuid` + an `expo-crypto` `getRandomValues` polyfill (`src/polyfills.ts`)                                                                                                     | Client-side UUIDv7                                                                                                          |
-| Builds            | **EAS Build** only (your paid runners); release APKs from a `v*` tag. No local `expo prebuild`, Gradle or emulator runs ([ADR 0010](adr/0010-android-expo-native-tracker.md)) |                                                                                                                             |
+| Builds            | **EAS Build** only (your paid runners); release APKs by a manual run. No local `expo prebuild`, Gradle or emulator runs ([ADR 0010](adr/0010-android-expo-native-tracker.md)) |                                                                                                                             |
 
 ## Shared packages
 
