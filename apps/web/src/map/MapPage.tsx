@@ -4,6 +4,7 @@
 // add. Panels dock to the screen's edges; the timeline bar runs along the bottom when tracks are shown.
 import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Tabs, Text } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
+import { collectionColor, collectionOnByDefault } from "@outside/map-styles";
 import { notifications } from "@mantine/notifications";
 import { type Collection, dayKey, dayRange, isDayKey, type Track } from "@outside/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,16 +26,13 @@ import { type DayRangeSel, dayKeyOf, dayNum, rangeAround, rangeUnit } from "../l
 import { Timeline } from "./Timeline";
 import { type ColorBy, elevationDomain, lineAltitudes } from "./trackColor";
 import { TrackRows } from "./TrackRows";
-import { collectionColor, POINTS_MAX_DAYS, useMapContent } from "./useMapContent";
+import { POINTS_MAX_DAYS, useMapContent } from "./useMapContent";
 import { VisitList } from "./VisitList";
 import { CollectionModal, myPlacesOf, NoteModal, PlaceModal } from "../collections/common";
 import { CollectionPicker } from "../collections/CollectionPicker";
 import { ItemActions } from "../collections/ItemActions";
 import { type ListedPlace, PlacesList, type ListedCollection } from "./PlacesList";
 import { useCollections, useTracks } from "../queries";
-
-/** Lists of favourites are on the map until you choose otherwise. */
-const STARRED_RE = /^(saved places|starred|favou?rites?)/i;
 
 const daySel = (ms: number, tz: string): DayRangeSel => {
   const n = dayNum(dayKey(ms, tz));
@@ -99,7 +97,7 @@ export function MapPage() {
   const allCollections = useMemo(() => collections.data?.collections ?? [], [collections.data]);
   const vis = useMemo<Record<string, boolean>>(() => {
     if (collectionVis) return collectionVis;
-    const defaults = allCollections.filter((m) => m.system === "my-places" || STARRED_RE.test(m.name));
+    const defaults = allCollections.filter(collectionOnByDefault);
     return Object.fromEntries(defaults.map((m) => [m.id, true]));
   }, [collectionVis, allCollections]);
   const added = allCollections.filter((m) => m.id in vis);

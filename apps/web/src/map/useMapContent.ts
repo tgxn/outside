@@ -10,6 +10,7 @@ import {
   type SegmentOut,
   type Track,
 } from "@outside/shared";
+import { collectionColor } from "@outside/map-styles";
 import { useQueries } from "@tanstack/react-query";
 import type { FeatureCollection } from "geojson";
 import { useMemo } from "react";
@@ -18,9 +19,6 @@ import { modeInfo, segmentMode } from "./activity";
 import type { TrackData } from "./MapView";
 import type { ColorBy } from "./trackColor";
 import { asCollection, segmentFeatures, type Overlay } from "./overlays";
-
-/** Collections without a colour of their own take one of these, by position. */
-const OVERLAY_COLORS = ["#e8590c", "#7048e8", "#0c8599", "#d6336c", "#2f9e44", "#f08c00"];
 
 /** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
 export const POINTS_MAX_DAYS = 3;
@@ -56,9 +54,6 @@ export interface MapContent {
   visitsAvailable: boolean;
   loading: boolean;
 }
-
-export const collectionColor = (m: Collection, i: number): string =>
-  m.color ?? OVERLAY_COLORS[i % OVERLAY_COLORS.length]!;
 
 export function useMapContent(
   /** Collections that are on, in panel order. */

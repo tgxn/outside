@@ -1,35 +1,29 @@
 // Marker images for collections' places and notes on the map. Each marker is painted the first time
 // the map asks for it (its missing-image resolver), at its final size and at the screen's pixel density, so the
 // map shows it 1:1: crisp, anti-aliased by the canvas. (Painting bigger and letting the map scale it
-// down aliased badly on 1× screens.) Ids are `outside-marker-<shape>-<rrggbb>-<size × 10>`; MapView
-// builds them from each feature's own style or its collection's. The shapes are in markerIcons.tsx.
-import { MARKER_ICONS } from "@outside/shared";
+// down aliased badly on 1× screens.) Ids are `outside-marker-<shape>-<rrggbb>-<size × 10>` (markerImageId in
+// @outside/map-styles); MapView builds them from each feature's own style or its collection's. The shapes
+// are in @outside/map-styles too, painted by collections/markerIcons.tsx.
+import { MARKER_PREFIX, MARKER_SIZE, parseMarkerImageId } from "@outside/map-styles";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { NOTE_MARKER, paintMarker, type Shape } from "../collections/markerIcons";
+import { paintMarker } from "../collections/markerIcons";
 
-export { NOTE_MARKER } from "../collections/markerIcons";
-
-/** Logical size of a marker at size 1 (the disc is 20/24 of it, so about 17 px across). */
-const SIZE = 21;
-const SHAPES: readonly string[] = [...MARKER_ICONS, NOTE_MARKER];
-
-export const MARKER_PREFIX = "outside-marker-";
+export { MARKER_PREFIX, NOTE_MARKER } from "@outside/map-styles";
 
 /** Device pixels per CSS pixel, at least 1 (and whole, so edges land on pixels). */
 const density = () => Math.max(1, Math.ceil(window.devicePixelRatio || 1));
 
 /** The image for `outside-marker-<shape>-<rrggbb>-<size×10>`, or null for an id that isn't ours. */
 function drawMarker(id: string, ratio: number): ImageData | null {
-  const m = new RegExp(`^${MARKER_PREFIX}([a-z]+)-([0-9a-f]{6})-(\\d+)$`).exec(id);
-  if (!m || !SHAPES.includes(m[1]!)) return null;
-  const size = Math.min(Math.max(Number(m[3]) / 10, 0.3), 3);
-  const px = Math.round(SIZE * size * ratio);
+  const m = parseMarkerImageId(id);
+  if (!m) return null;
+  const px = Math.round(MARKER_SIZE * m.size * ratio);
   const canvas = document.createElement("canvas");
   canvas.width = px;
   canvas.height = px;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
-  paintMarker(ctx, m[1] as Shape, `#${m[2]}`, px);
+  paintMarker(ctx, m.shape, m.color, px);
   return ctx.getImageData(0, 0, px, px);
 }
 

@@ -1,7 +1,9 @@
 import { notifications } from "@mantine/notifications";
 import {
   buildStyle,
+  DEFAULT_ITEM_STYLE,
   livePointPaint,
+  MARKER_ZOOM_SIZES,
   themeInfo,
   type ThemeId,
   trackLinePaint,
@@ -41,7 +43,6 @@ import {
 } from "./trackColor";
 import type { FeatureCollection } from "geojson";
 import { useMapConfig } from "./useMapConfig";
-import { DEFAULT_STYLE } from "../collections/style";
 import { NEUTRAL_GREY } from "../lib/colors";
 
 export interface TrackData {
@@ -101,14 +102,6 @@ type HoverFeature = {
 type Picked =
   | { kind: "point"; snap: Snap }
   | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown>; trackName?: string };
-
-/** Markers' size by zoom (from zoom, factor): smaller zoomed out, where many share the view. */
-const ZOOM_SIZES: [number, number][] = [
-  [0, 0.6],
-  [4, 0.75],
-  [8, 0.9],
-  [11, 1],
-];
 
 /** Wide, invisible lines over each track, so hovering doesn't need pixel-perfect aim at a thin line. */
 const HIT_PAINT: LinePaint = { "line-color": "#000", "line-width": 18, "line-opacity": 0 };
@@ -415,8 +408,8 @@ export function MapView({
           ? ["coalesce", ["get", "styleColor"], o.color]
           : ["coalesce", ["get", "color"], o.color];
         const opacity = ofCollection
-          ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_STYLE.opacity]
-          : (o.opacity ?? DEFAULT_STYLE.opacity);
+          ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_ITEM_STYLE.opacity]
+          : (o.opacity ?? DEFAULT_ITEM_STYLE.opacity);
         const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
         // Notes are a speech bubble unless they or their collection pick a marker.
         const icon = [
@@ -443,7 +436,7 @@ export function MapView({
                 "line-color": color as never,
                 // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
                 "line-width": (ofCollection
-                  ? ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_STYLE.width]
+                  ? ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_ITEM_STYLE.width]
                   : 2) as never,
                 "line-opacity": times(ofCollection ? 0.85 : 0.95) as never,
                 ...(ofCollection ? {} : { "line-dasharray": [0, 2] }),
@@ -478,7 +471,7 @@ export function MapView({
                   "icon-image": [
                     "step",
                     ["zoom"],
-                    ...ZOOM_SIZES.flatMap(([z, f], i) => [
+                    ...MARKER_ZOOM_SIZES.flatMap(([z, f], i) => [
                       ...(i === 0 ? [] : [z]),
                       [
                         "concat",
@@ -489,7 +482,10 @@ export function MapView({
                         "-",
                         [
                           "to-string",
-                          ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_STYLE.size]]],
+                          [
+                            "round",
+                            ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_ITEM_STYLE.size]],
+                          ],
                         ],
                       ],
                     ]),

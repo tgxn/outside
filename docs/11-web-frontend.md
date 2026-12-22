@@ -53,7 +53,7 @@ Pure helpers belong in `lib/` (with tests in `apps/web/test/`), not inside a com
 
 ### How layers are drawn
 
-`MapView` mounts its sources and layers with `react-map-gl`, which appends layers in mount order. So the `live` layer mounts first, then three invisible **slot layers** beneath it (`slot-lines`, `slot-tracks`, `slot-markers`); collections' lines and areas go before `slot-lines`, tracks before `slot-tracks`, markers and labels before `slot-markers`. Markers draw above tracks whatever mounts later. Marker images (a disc with a symbol, a pin or a dot, in each collection's colour) are drawn by the app at the screen's pixel density and loaded through MapLibre's missing-image resolver (`map/markers.ts`, `collections/markerIcons.tsx`). Every map is flat (`FLAT_MAP` in `map/maplibre.ts`, which also gives MapLibre its worker URL once).
+`MapView` mounts its sources and layers with `react-map-gl`, which appends layers in mount order. So the `live` layer mounts first, then three invisible **slot layers** beneath it (`slot-lines`, `slot-tracks`, `slot-markers`); collections' lines and areas go before `slot-lines`, tracks before `slot-tracks`, markers and labels before `slot-markers`. Markers draw above tracks whatever mounts later. Marker images (a disc with a symbol, a pin or a dot, in each collection's colour) are drawn by the app at the screen's pixel density and loaded through MapLibre's missing-image resolver (`map/markers.ts`, `collections/markerIcons.tsx`); their shapes, ids and sizes are `@outside/map-styles`' (`markers.ts`), shared with the phone ([12](12-maps-and-themes.md#markers)). Every map is flat (`FLAT_MAP` in `map/maplibre.ts`, which also gives MapLibre its worker URL once).
 
 ## Heatmap (planned, step 7)
 

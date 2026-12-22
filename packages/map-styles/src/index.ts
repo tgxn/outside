@@ -4,6 +4,8 @@ import { DARK, LIGHT, MUTED, OSM_RASTER, type Palette } from "./palette";
 import { buildVectorStyle } from "./vector";
 
 export * from "./config";
+export * from "./markers";
+export { encodePng, markerDataUri, markerPixels, rasterizeMarker } from "./markerRaster";
 export * from "./overlays";
 export type { Palette } from "./palette";
 
