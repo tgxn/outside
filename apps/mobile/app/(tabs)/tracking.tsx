@@ -76,7 +76,11 @@ function checks(s: TrackerStatus): Check[] {
       key: "service",
       ok: !s.enabled || s.running,
       title: "Recording service running",
-      hint: s.enabled ? "Tracking is on but the service isn't running" : "Tracking is off",
+      hint: !s.enabled
+        ? "Tracking is off"
+        : s.running
+          ? "Recording in the background"
+          : "Tracking is on but the service isn't running",
       fix: { label: "Restart", run: async () => void (await Tracker.start()) },
     },
     {
@@ -96,7 +100,9 @@ function checks(s: TrackerStatus): Check[] {
       key: "auth",
       ok: !s.authBlocked,
       title: "Device authorised",
-      hint: "The server refused this device's token; points keep queueing until you re-pair",
+      hint: s.authBlocked
+        ? "The server refused this device's token; points keep queueing until you re-pair"
+        : "The server accepts this device's token",
       fix: { label: "Re-pair", run: () => router.push("/pair") },
     },
   ];
