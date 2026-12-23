@@ -202,6 +202,8 @@ openBatteryOptimizationSettings(), openAppSettings(), openLocationSettings();
 addListener("onFix" | "onStatus" | "onUpload", cb);
 ```
 
+The tracker is the app's only location source. The map's location dot, its live speed, heading and altitude row, and its locate button read the tracker's latest fix through `src/location.ts`, which takes `getStatus().lastFix` and then follows `onFix` and `onStatus`. MapLibre's `UserLocation` isn't used: it ran a second high-accuracy GPS request once a second while the app was open, and its dot could be left at an old position after the app had been in the background. Screens follow the tracker's events only while the app is in the foreground (`useAppActive` in `src/hooks.ts`). In the background they ignore them, since the tracker keeps recording without them, and catch up when the app comes back.
+
 ## JS app data (expo-sqlite)
 
 A separate database from FixStore, in `outside.db` (0.3 and earlier used `outside-app.db`, with older column names; 0.4 doesn't read it, [ADR 0021](adr/0021-fresh-start.md)):
