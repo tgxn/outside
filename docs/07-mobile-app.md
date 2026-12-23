@@ -159,7 +159,7 @@ Upload policies (`config.upload.policy`):
 ### Restart and survival
 
 - **Boot:** `BootReceiver` handles `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED`, and restarts the service if `enabled` was true. Starting a location foreground service from the background needs `ACCESS_BACKGROUND_LOCATION` to be granted. **Verify** this against the target Android version (14/15 rules on starting foreground services in the background).
-- **Process death:** the service is `START_STICKY`. Its notification shows the activity, the last fix's coordinates and altitude, and the pending count, and has no Stop action: recording is stopped in the app.
+- **Process death:** the service is `START_STICKY`. Its notification shows the activity, the last fix's coordinates and accuracy (±m), and the pending count, and has no Stop action: recording is stopped in the app.
 - **Doze and OEM battery killers:** the battery optimisation exemption and the health checklist cover these. The reliability test plan includes Doze.
 
 ### Remote config

@@ -35,7 +35,7 @@ The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for te
    - background location: choose **"Allow all the time"**
    - notifications
    - battery optimisation off
-4. Turn **Recording** on. A recording notification appears: the activity, then coordinates, altitude and any pending count.
+4. Turn **Recording** on. A recording notification appears: the activity, then coordinates, accuracy (±m) and any pending count.
 
 ## 4. Quick smoke test
 
