@@ -26,8 +26,7 @@ function headingImages(): Record<string, ImageEntry> {
 export function LocationPuck() {
   const { fix, running, live } = usePhoneLocation();
   const point = useMemo<Feature<Point> | null>(
-    () =>
-      fix && { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [fix.lon, fix.lat] } },
+    () => fix && { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [fix.lon, fix.lat] } },
     [fix],
   );
   if (!running || !fix || !point) return null;

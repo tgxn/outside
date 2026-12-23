@@ -8,14 +8,7 @@
 // sits at the bottom with the buttons above it, leaving the top for the compass and attribution; it holds
 // the legend and the live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar
 // heatmap and histogram (src/daySheet.tsx).
-import {
-  Camera,
-  type CameraRef,
-  GeoJSONSource,
-  Images,
-  Layer,
-  Map as MapView,
-} from "@maplibre/maplibre-react-native";
+import { Camera, type CameraRef, GeoJSONSource, Images, Layer, Map as MapView } from "@maplibre/maplibre-react-native";
 import {
   buildStyle,
   DEFAULT_MAP_CONFIG,
