@@ -4,22 +4,23 @@
 // drag the date axis (or shift-drag) to pan. "Calendar" opens a month heatmap of the same days.
 import { ActionIcon, Box, Button, Group, Text, Tooltip } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import type { DayCount } from "@outside/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { NEUTRAL_GREY } from "../lib/colors";
 import {
   DAY_MS,
+  type DayCount,
   type DayRangeSel,
   dayKeyOf,
   dayNum,
   dayOf,
   formatDayNum,
+  nextRange,
   presetRange,
   type RangeUnit,
   rangeUnit,
   selectionLabel,
   stepRange,
-} from "../lib/days";
+} from "@outside/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { NEUTRAL_GREY } from "../lib/colors";
 import { CalendarButton } from "./CalendarButton";
 
 const BAR_H = 64;
@@ -257,10 +258,7 @@ export function Timeline({ days, colors, extent, selection, onSelect, onJump, to
               disabled={selection.to >= today}
               onClick={() => {
                 // Weeks and plain ranges stop at today; months and years may run past it.
-                const n = stepRange(selection, "next");
-                const unit = rangeUnit(selection);
-                const clamp = (unit === "week" || unit === "range") && n.to > today;
-                onSelect(clamp ? { from: today - (n.to - n.from), to: today } : n);
+                onSelect(nextRange(selection, today));
               }}>
               ›
             </ActionIcon>

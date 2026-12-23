@@ -2,10 +2,9 @@
 // shared date axis, coloured by group. Sources in a group share one track; any source can be moved
 // to another group, given its own track, or skipped.
 import { Badge, Box, Group, Paper, Select, Stack, Text, Tooltip } from "@mantine/core";
-import type { AnalysisSource, ImportAnalysis, Track } from "@outside/shared";
+import { type AnalysisSource, DAY_MS, dayOf, type ImportAnalysis, type Track } from "@outside/shared";
 import { formatCount } from "../lib/format";
 import { sampleColor } from "../lib/colors";
-import { DAY_MS, dayOf } from "../lib/days";
 import { TargetPicker, type TargetState } from "./targets";
 import { NEUTRAL_GREY } from "../lib/colors";
 

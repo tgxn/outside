@@ -6,7 +6,20 @@ import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Ta
 import { useLocalStorage } from "@mantine/hooks";
 import { collectionColor, collectionOnByDefault } from "@outside/map-styles";
 import { notifications } from "@mantine/notifications";
-import { type Collection, dayKey, dayRange, isDayKey, type Track } from "@outside/shared";
+import {
+  type Collection,
+  dayKey,
+  dayKeyOf,
+  dayNum,
+  dayRange,
+  type DayRangeSel,
+  isDayKey,
+  POINTS_MAX_DAYS,
+  rangeAround,
+  rangeUnit,
+  selectionRange,
+  type Track,
+} from "@outside/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -22,11 +35,10 @@ import { MapView } from "./MapView";
 import { featureBounds } from "../lib/geo";
 import { asCollection, type Overlay } from "./overlays";
 import { StyleModal, type StyleTarget } from "../collections/StyleModal";
-import { type DayRangeSel, dayKeyOf, dayNum, rangeAround, rangeUnit } from "../lib/days";
 import { Timeline } from "./Timeline";
 import { type ColorBy, elevationDomain, lineAltitudes } from "./trackColor";
 import { TrackRows } from "./TrackRows";
-import { POINTS_MAX_DAYS, useMapContent } from "./useMapContent";
+import { useMapContent } from "./useMapContent";
 import { VisitList } from "./VisitList";
 import { CollectionModal, myPlacesOf, NoteModal, PlaceModal } from "../collections/common";
 import { CollectionPicker } from "../collections/CollectionPicker";
@@ -295,7 +307,7 @@ export function MapPage() {
   const [jumping, setJumping] = useState(false);
   async function jump(dir: "prev" | "next") {
     if (content.trackIds.length === 0) return;
-    const r = { from: dayRange(dayKeyOf(selection.from), tz).from, to: dayRange(dayKeyOf(selection.to), tz).to };
+    const r = selectionRange(selection, tz);
     setJumping(true);
     try {
       const res =
