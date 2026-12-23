@@ -1,27 +1,31 @@
-// The map's bottom sheet: the day selector, then whatever the map passes in (the legend and the
-// live row). Drag it up, or tap its handle, to open the calendar and histogram (src/dayCalendar.tsx);
-// picking a day there shows it and closes the sheet. Back closes it too. Plain PanResponder + Animated,
+// The map's bottom sheet: the days shown (a day, week, month, year or any range of days), with arrows that
+// step by the same unit and jump to the previous/next one with data, then whatever the map passes in (the
+// legend and the live row). Drag it up, or tap its handle or the title, to open the presets, calendar and
+// histogram (src/dayCalendar.tsx); picking there shows it and closes the sheet. Back closes it too. Plain PanResponder + Animated,
 // so no native gesture library: the sheet slides on the native driver, the drag runs in JS. It sits above the
 // system navigation bar, whose strip is filled in the sheet's colour (over the calendar waiting below).
-import { addDays } from "@outside/shared";
+import { type DayRangeSel, nextRange, rangeUnit, stepRange } from "@outside/shared";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, StyleSheet, View } from "react-native";
 import { IconButton, Surface, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CALENDAR_H, DayCalendar } from "./dayCalendar";
+import { rangeTitle } from "./lib/rangeTitle";
 
 /** A flick faster than this (px/ms) opens or closes the sheet whatever the distance dragged. */
 const FLICK = 0.3;
 
 interface Props {
-  day: string;
-  today: string;
+  /** The days the map shows. */
+  sel: DayRangeSel;
+  /** Today's day number. */
+  today: number;
   tz: string;
   trackIds: string[];
   trackColors: Map<string, string>;
-  onDay: (day: string) => void;
-  /** Previous or next day with data. */
-  onJump: (dir: -1 | 1) => void;
+  onSelect: (sel: DayRangeSel) => void;
+  /** The previous or next day, week, month… (the selection's unit) with data. */
+  onJump: (dir: "prev" | "next") => void;
   /** Buttons that ride above the sheet (the map's FABs). */
   buttons: ReactNode;
   /** The closed sheet's height, which the map keeps the day's tracks clear of. */
@@ -30,12 +34,12 @@ interface Props {
 }
 
 export function DaySheet({
-  day,
+  sel,
   today,
   tz,
   trackIds,
   trackColors,
-  onDay,
+  onSelect,
   onJump,
   buttons,
   onClosedHeight,
@@ -43,6 +47,9 @@ export function DaySheet({
 }: Props) {
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
+  const { title, sub } = rangeTitle(sel, today);
+  const unit = rangeUnit(sel);
+  const atToday = sel.to >= today;
   // translateY: CALENDAR_H when closed (the calendar below the screen's edge), 0 when open.
   const pos = useRef(new Animated.Value(CALENDAR_H)).current;
   const [open, setOpen] = useState(false);
@@ -107,25 +114,55 @@ export function DaySheet({
             <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
           </Pressable>
           <View style={styles.dayRow}>
-            <IconButton icon="chevron-double-left" size={20} onPress={() => onJump(-1)} />
-            <IconButton icon="chevron-left" size={20} onPress={() => onDay(addDays(day, -1))} />
+            <IconButton
+              icon="chevron-double-left"
+              size={20}
+              accessibilityLabel={`Previous ${unit} with data`}
+              onPress={() => onJump("prev")}
+            />
+            <IconButton
+              icon="chevron-left"
+              size={20}
+              accessibilityLabel={`Previous ${unit}`}
+              onPress={() => onSelect(stepRange(sel, "prev"))}
+            />
             <Pressable style={styles.dayLabel} onPress={() => snap(!open)}>
-              <Text variant="titleSmall">{day === today ? "Today" : day}</Text>
+              <Text variant="titleSmall" numberOfLines={1} adjustsFontSizeToFit>
+                {title}
+              </Text>
+              {sub && (
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  {sub}
+                </Text>
+              )}
             </Pressable>
-            <IconButton icon="chevron-right" size={20} disabled={day >= today} onPress={() => onDay(addDays(day, 1))} />
-            <IconButton icon="chevron-double-right" size={20} disabled={day >= today} onPress={() => onJump(1)} />
+            <IconButton
+              icon="chevron-right"
+              size={20}
+              accessibilityLabel={`Next ${unit}`}
+              disabled={atToday}
+              onPress={() => onSelect(nextRange(sel, today))}
+            />
+            <IconButton
+              icon="chevron-double-right"
+              size={20}
+              accessibilityLabel={`Next ${unit} with data`}
+              disabled={atToday}
+              onPress={() => onJump("next")}
+            />
           </View>
           <View style={styles.extra}>{children}</View>
           <View style={{ height: CALENDAR_H }}>
             {used && (
               <DayCalendar
-                day={day}
+                sel={sel}
                 today={today}
                 tz={tz}
                 trackIds={trackIds}
                 trackColors={trackColors}
-                onPick={(d) => {
-                  onDay(d);
+                open={open}
+                onPick={(s) => {
+                  onSelect(s);
                   snap(false);
                 }}
               />
@@ -149,6 +186,6 @@ const styles = StyleSheet.create({
   handleArea: { alignItems: "center", paddingTop: 8, paddingBottom: 2 },
   handle: { width: 36, height: 4, borderRadius: 2, opacity: 0.6 },
   dayRow: { flexDirection: "row", alignItems: "center" },
-  dayLabel: { flex: 1, alignItems: "center", paddingVertical: 8 },
+  dayLabel: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 48 },
   extra: { paddingBottom: 8 },
 });

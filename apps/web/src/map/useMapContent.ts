@@ -3,12 +3,16 @@
 // collections that are on is drawn once, by the first of them.
 import {
   type Collection,
-  dayRange,
+  dayNum,
   type GeoFeatureCollection,
   type LinesResponse,
   type Lod,
+  POINTS_MAX_DAYS,
   type SegmentOut,
+  selectionRange,
+  spanLod,
   type Track,
+  yearChunks,
 } from "@outside/shared";
 import { collectionColor } from "@outside/map-styles";
 import { useQueries } from "@tanstack/react-query";
@@ -20,8 +24,6 @@ import type { TrackData } from "./MapView";
 import type { ColorBy } from "./trackColor";
 import { asCollection, segmentFeatures, type Overlay } from "./overlays";
 
-/** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
-export const POINTS_MAX_DAYS = 3;
 /** Visits and trips are shown for spans up to this many days. */
 const SEGMENTS_MAX_DAYS = 31;
 
@@ -68,7 +70,7 @@ export function useMapContent(
   tz: string,
 ): MapContent {
   const range = useMemo(
-    () => ({ from: dayRange(sel.fromDay, tz).from, to: dayRange(sel.toDay, tz).to }),
+    () => selectionRange({ from: dayNum(sel.fromDay), to: dayNum(sel.toDay) }, tz),
     [sel.fromDay, sel.toDay, tz],
   );
   const rangeKey = `${sel.fromDay}_${sel.toDay}`;
@@ -85,19 +87,11 @@ export function useMapContent(
   });
 
   // Longer spans: day lines, one request per calendar year so big ranges draw progressively.
-  const lod: Lod = sel.days <= 7 ? "hi" : sel.days <= 120 ? "mid" : "lo";
-  const chunks = useMemo(() => {
-    if (usePoints) return [];
-    const out: { from: number; to: number }[] = [];
-    const firstY = Number(sel.fromDay.slice(0, 4));
-    const lastY = Number(sel.toDay.slice(0, 4));
-    for (let y = firstY; y <= lastY; y++) {
-      const a = y === firstY ? sel.fromDay : `${y}-01-01`;
-      const b = y === lastY ? sel.toDay : `${y}-12-31`;
-      out.push({ from: dayRange(a, tz).from, to: dayRange(b, tz).to });
-    }
-    return out;
-  }, [usePoints, sel.fromDay, sel.toDay, tz]);
+  const lod = spanLod(sel.days);
+  const chunks = useMemo(
+    () => (usePoints ? [] : yearChunks({ from: dayNum(sel.fromDay), to: dayNum(sel.toDay) }, tz)),
+    [usePoints, sel.fromDay, sel.toDay, tz],
+  );
   const lineChunks = useQueries({
     queries:
       trackIds.length === 0

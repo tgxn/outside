@@ -1,17 +1,24 @@
-// The day sheet's open part (src/daySheet.tsx): a month as a calendar heatmap, each day coloured by its
+// The day sheet's open part (src/daySheet.tsx): presets for a day, week, month or year (ending on the
+// selection's last day, like the web's timeline), a month as a calendar heatmap, each day coloured by its
 // distance or points (quartiles of the year's days with data; @outside/shared calendar), and the year's
 // histogram by week below it, stacked per track for points like the web's timeline. Tap a day to show
-// it on the map; tap the histogram to show that week's month. Data: GET /days for the calendar year.
+// it on the map; long-press a day, then tap another, to show the days from one to the other. The days
+// shown are outlined. Tap the histogram to show that week's month. Data: GET /days for the calendar year.
 import {
   addDays,
   addMonths,
   type DayCount,
+  dayKeyOf,
+  dayNum,
   dayRange,
+  type DayRangeSel,
   HEAT_OPACITY,
   type HeatMetric,
   heatLevel,
   heatThresholds,
   monthWeeks,
+  presetRange,
+  rangeUnit,
 } from "@outside/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
@@ -30,7 +37,11 @@ const BARS_H = 44;
 const MONTHS_H = 14;
 const GAP = 8;
 /** The open part's height: fixed (six week rows every month), so the sheet knows how far to open. */
-export const CALENDAR_H = HEADER_H + WEEKDAYS_H + 6 * CELL_H + GAP + TOGGLE_H + GAP + BARS_H + MONTHS_H + GAP;
+export const CALENDAR_H =
+  HEADER_H + GAP + TOGGLE_H + GAP + WEEKDAYS_H + 6 * CELL_H + GAP + TOGGLE_H + GAP + BARS_H + MONTHS_H + GAP;
+
+const PRESETS = ["day", "week", "month", "year"] as const;
+const PRESET_LABELS = { day: "Day", week: "Week", month: "Month", year: "Year" };
 
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
 const MONTH_LETTERS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
@@ -46,21 +57,39 @@ const monthLabel = (month: string) =>
 const formatKm = (m: number) => `${(m / 1000).toFixed(m < 10_000 ? 1 : 0)} km`;
 
 interface Props {
-  /** The day the map shows. */
-  day: string;
-  today: string;
+  /** The days the map shows. */
+  sel: DayRangeSel;
+  /** Today's day number. */
+  today: number;
   tz: string;
   trackIds: string[];
   trackColors: Map<string, string>;
-  onPick: (day: string) => void;
+  /** Whether the sheet is open: closing it drops a range that was half picked. */
+  open: boolean;
+  onPick: (sel: DayRangeSel) => void;
 }
 
-export function DayCalendar({ day, today, tz, trackIds, trackColors, onPick }: Props) {
+export function DayCalendar({ sel, today: todayNum, tz, trackIds, trackColors, open, onPick }: Props) {
   const { api } = usePaired();
   const theme = useTheme();
   const accent = theme.colors.primary;
-  const [month, setMonth] = useState(day.slice(0, 7));
-  useEffect(() => setMonth(day.slice(0, 7)), [day]);
+  const today = dayKeyOf(todayNum);
+  const fromKey = dayKeyOf(sel.from);
+  const toKey = dayKeyOf(sel.to);
+  // The calendar shows the month the selection ends in.
+  const [month, setMonth] = useState(toKey.slice(0, 7));
+  useEffect(() => setMonth(toKey.slice(0, 7)), [toKey]);
+  // A long-pressed day, waiting for a tap on the range's other end.
+  const [anchor, setAnchor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) setAnchor(null);
+  }, [open]);
+  const pickDay = (key: string) => {
+    const a = anchor ?? key;
+    setAnchor(null);
+    onPick({ from: dayNum(a < key ? a : key), to: dayNum(a < key ? key : a) });
+  };
+  const unit = rangeUnit(sel);
   const [metric, setMetricState] = useState<HeatMetric>(() =>
     getMeta(METRIC_KEY) === "points" ? "points" : "distance",
   );
@@ -91,9 +120,11 @@ export function DayCalendar({ day, today, tz, trackIds, trackColors, onPick }: P
   // The month's summary: total and days with data.
   const inMonth = items.filter((d) => d.day.startsWith(month));
   const total = inMonth.reduce((a, d) => a + (metric === "points" ? d.count : (d.distanceM ?? 0)), 0);
-  const summary = days.isLoading
-    ? "Loading…"
-    : `${metric === "points" ? `${formatCount(total)} points` : formatKm(total)} · ${inMonth.length} days`;
+  const summary = anchor
+    ? "Tap the range's other end"
+    : days.isLoading
+      ? "Loading…"
+      : `${metric === "points" ? `${formatCount(total)} points` : formatKm(total)} · ${inMonth.length} days`;
 
   const [barsWidth, setBarsWidth] = useState(1);
 
@@ -115,7 +146,16 @@ export function DayCalendar({ day, today, tz, trackIds, trackColors, onPick }: P
         />
       </View>
 
-      <View style={styles.weekdays}>
+      <View style={styles.toggle}>
+        <SegmentedButtons
+          density="small"
+          value={unit === "range" ? "" : unit}
+          onValueChange={(v) => onPick(presetRange(v as (typeof PRESETS)[number], sel, null))}
+          buttons={PRESETS.map((k) => ({ value: k, label: PRESET_LABELS[k] }))}
+        />
+      </View>
+
+      <View style={[styles.weekdays, { marginTop: GAP }]}>
         {WEEKDAYS.map((w, i) => (
           <Text key={i} variant="labelSmall" style={[styles.weekday, { color: theme.colors.onSurfaceVariant }]}>
             {w}
@@ -128,13 +168,16 @@ export function DayCalendar({ day, today, tz, trackIds, trackColors, onPick }: P
             if (!key) return <View key={c} style={styles.cell} />;
             const level = heatLevel(byDay.get(key), metric, thresholds);
             const future = key > today;
+            const shown = key >= fromKey && key <= toKey;
             return (
               <Pressable
                 key={c}
                 style={styles.cell}
                 disabled={future}
-                onPress={() => onPick(key)}
-                accessibilityLabel={key}>
+                onPress={() => pickDay(key)}
+                onLongPress={() => setAnchor(key)}
+                accessibilityLabel={key}
+                accessibilityHint="Long-press to start a range of days">
                 <View
                   style={[
                     styles.fill,
@@ -143,7 +186,15 @@ export function DayCalendar({ day, today, tz, trackIds, trackColors, onPick }: P
                       : { backgroundColor: theme.colors.surfaceVariant, opacity: 0.5 },
                   ]}
                 />
-                {key === day && <View style={[styles.fill, styles.outline, { borderColor: theme.colors.onSurface }]} />}
+                {(anchor ? key === anchor : shown) && (
+                  <View
+                    style={[
+                      styles.fill,
+                      styles.outline,
+                      { borderColor: anchor ? theme.colors.primary : theme.colors.onSurface },
+                    ]}
+                  />
+                )}
                 <Text
                   variant="labelMedium"
                   style={{

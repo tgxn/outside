@@ -11,9 +11,12 @@ import {
   heatLevel,
   heatThresholds,
   monthWeeks,
+  type DayRangeSel,
+  dayKeyOf,
+  dayNum,
+  formatDayNum,
 } from "@outside/shared";
 import { useMemo, useState } from "react";
-import { type DayRangeSel, dayKeyOf, dayNum, formatDayNum } from "../lib/days";
 import { formatCount, formatDistance } from "../lib/format";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
