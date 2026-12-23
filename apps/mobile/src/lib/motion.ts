@@ -1,4 +1,5 @@
-// Speed, heading and altitude for the map's live row (src/liveStats.tsx), from the phone's position.
+// Speed, heading and altitude for the map's live row (src/liveStats.tsx) and its location dot
+// (src/locationPuck.tsx), from the tracker's fixes.
 
 /** Below this speed (m/s) the phone counts as still: a bearing there is noise, so no heading is shown. */
 export const STILL_SPEED = 0.5;
@@ -18,6 +19,11 @@ export function compassPoint(deg: number): CompassPoint {
 export function formatSpeed(mps: number): string {
   const kmh = Math.max(0, mps) * 3.6;
   return `${kmh < 10 ? kmh.toFixed(1) : Math.round(kmh)} km/h`;
+}
+
+/** The direction of travel to show: the bearing while moving, else null (a still phone's bearing is noise). */
+export function movingHeading(speed: number | null, bearing: number | null): number | null {
+  return bearing !== null && (speed === null || speed >= STILL_SPEED) ? bearing : null;
 }
 
 /** "SW 224°". */

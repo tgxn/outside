@@ -3,8 +3,9 @@
 // track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
 // the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
 // Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
-// The location dot, drawn above everything, carries an arrow for the direction of travel. The top corners
-// open the Settings (left) and Notes & Places (right) panels, with the credits and compass beneath them
+// The location dot, drawn above everything, is the tracker's latest fix with an arrow for the direction of
+// travel (src/locationPuck.tsx; the tracker is the app's only location source). The top corners open the
+// Settings (left) and Notes & Places (right) panels, with the credits and compass beneath them
 // (src/mapControls.tsx). The day sheet sits at the bottom with the buttons above it; it holds the legend and the
 // live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar heatmap and histogram
 // (src/daySheet.tsx). Two fingers rotate the map but don't tilt it. The map runs under the status bar, so while
@@ -17,7 +18,6 @@ import {
   Layer,
   Map as MapView,
   type MapRef,
-  UserLocation,
 } from "@maplibre/maplibre-react-native";
 import {
   buildStyle,
@@ -41,8 +41,11 @@ import { type StoredFix, Tracker } from "../../modules/outside-tracker";
 import { listCollections, listNotes, listPlaces, useDataVersion } from "../../src/content";
 import { DaySheet } from "../../src/daySheet";
 import { getMeta, setMeta } from "../../src/db";
+import { useAppActive } from "../../src/hooks";
 import { LiveStats } from "../../src/liveStats";
 import { type MapItem, markerFeatures, shownCollections, shownColor } from "../../src/lib/mapMarkers";
+import { usePhoneLocation } from "../../src/location";
+import { LocationPuck } from "../../src/locationPuck";
 import { BearingFeed, CONTROLS_HEIGHT, MapControls } from "../../src/mapControls";
 import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
@@ -117,6 +120,8 @@ export default function MapScreen() {
   const [pending, setPending] = useState<{ lon: number; lat: number } | null>(null);
   const [localFixes, setLocalFixes] = useState<StoredFix[]>([]);
   const version = useDataVersion();
+  const phone = usePhoneLocation();
+  const active = useAppActive();
 
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.auth.me() });
   const tz = me.data?.user.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -161,9 +166,15 @@ export default function MapScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void loadLocal();
       void queryClient.invalidateQueries({ queryKey: ["points"] });
       void queryClient.invalidateQueries({ queryKey: ["days"] });
+    }, [queryClient]),
+  );
+  // This phone's fixes, followed while the tab shows and the app is in the foreground; caught up on return.
+  useFocusEffect(
+    useCallback(() => {
+      if (!active) return;
+      void loadLocal();
       const subs = [
         Tracker.addListener("onFix", () => void loadLocal()),
         // An upload moves fixes from unsent to the server line.
@@ -173,7 +184,7 @@ export default function MapScreen() {
         }),
       ];
       return () => subs.forEach((s) => s.remove());
-    }, [loadLocal, queryClient, creds.trackId]),
+    }, [active, loadLocal, queryClient, creds.trackId]),
   );
 
   const style = useMemo(() => buildStyle(theme, mapConfig.data ?? DEFAULT_MAP_CONFIG), [theme, mapConfig.data]);
@@ -377,7 +388,7 @@ export default function MapScreen() {
           />
         </GeoJSONSource>
         {/* Last, so the dot and its heading arrow draw above the lines and markers. */}
-        <UserLocation heading />
+        <LocationPuck />
       </MapView>
 
       <MapControls
@@ -404,10 +415,9 @@ export default function MapScreen() {
             <FAB
               icon="crosshairs-gps"
               size="small"
-              onPress={async () => {
-                const s = await Tracker.getStatus();
-                if (s.lastFix)
-                  camera.current?.flyTo({ center: [s.lastFix.lon, s.lastFix.lat], zoom: 16, duration: 600 });
+              onPress={() => {
+                const f = phone.fix;
+                if (f) camera.current?.flyTo({ center: [f.lon, f.lat], zoom: 16, duration: 600 });
               }}
             />
           </>

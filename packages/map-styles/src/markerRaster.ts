@@ -702,3 +702,32 @@ export function markerDataUri(shape: MarkerShape, color: string, size: number, p
   const px = markerPixels(size, pixelRatio);
   return `data:image/png;base64,${base64(encodePng(rasterizeMarker(shape, color, px), px, px))}`;
 }
+
+// ---------- the phone's location dot ----------
+
+/** The heading wedge's image size in logical pixels, centred on the location dot. */
+export const HEADING_ARROW_SIZE = 36;
+/** A wedge pointing up (north) from the centre; the dot's ring covers its base, so a cone shows past the dot. */
+const HEADING_ARROW = "M18 1L28 18H8Z";
+
+/** The heading wedge as straight-alpha RGBA pixels, `px` square, in `color` (`#rrggbb`). */
+export function rasterizeHeadingArrow(color: string, px: number): Uint8Array {
+  const cov = fillCoverage(flattenPath(HEADING_ARROW, px / HEADING_ARROW_SIZE), px);
+  const [r, g, b] = rgbOf(color);
+  const out = new Uint8Array(px * px * 4);
+  for (let k = 0; k < px * px; k++) {
+    const a = cov[k]!;
+    if (a <= 0) continue;
+    out.set([r, g, b, Math.round(a * 255)], k * 4);
+  }
+  return out;
+}
+
+/**
+ * The heading wedge as a PNG data: URI, drawn at `pixelRatio` pixels per logical pixel (pass the same ratio to
+ * the map). The map rotates it by the bearing.
+ */
+export function headingArrowDataUri(color: string, pixelRatio: number): string {
+  const px = Math.max(1, Math.round(HEADING_ARROW_SIZE * pixelRatio));
+  return `data:image/png;base64,${base64(encodePng(rasterizeHeadingArrow(color, px), px, px))}`;
+}

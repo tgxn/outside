@@ -35,7 +35,7 @@ packages/map-styles/src/
   vector.ts                # ONE OpenMapTiles-schema layer builder: buildVectorStyle(name, palette, config)
   overlays.ts              # paint helpers for Outside data layers (track line/casing, points, live, flag colours)
   markers.ts               # marker shapes and symbols, image ids, sizes by zoom, collection colours, what's on by default
-  markerRaster.ts          # markers as PNGs without a canvas (the phone's): rasteriser + PNG encoder, pure TS
+  markerRaster.ts          # markers (and the phone's heading wedge) as PNGs without a canvas: rasteriser + PNG encoder, pure TS
   index.ts                 # THEMES, buildStyle(themeId, config), OSM Standard raster style
 test/styles.test.ts        # every theme passes MapLibre's validateStyleMin; vector themes share one layer list
 test/markers.test.ts       # marker ids, default collections, every path parses, PNGs decode

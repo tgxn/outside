@@ -6,6 +6,7 @@ import {
   compassPoint,
   formatHeading,
   formatSpeed,
+  movingHeading,
   TREND_WINDOW_MS,
 } from "../src/lib/motion";
 
@@ -31,6 +32,18 @@ describe("compassPoint", () => {
     expect(compassPoint(338)).toBe("N");
     expect(compassPoint(360)).toBe("N");
     expect(compassPoint(-90)).toBe("W");
+  });
+});
+
+describe("movingHeading", () => {
+  it("shows the bearing while moving", () => {
+    expect(movingHeading(1.2, 90)).toBe(90);
+    expect(movingHeading(null, 0)).toBe(0);
+  });
+
+  it("hides it when still or unknown", () => {
+    expect(movingHeading(0.2, 90)).toBeNull();
+    expect(movingHeading(5, null)).toBeNull();
   });
 });
 

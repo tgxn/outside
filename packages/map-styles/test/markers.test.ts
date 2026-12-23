@@ -3,6 +3,8 @@ import {
   collectionColor,
   collectionOnByDefault,
   COLLECTION_COLORS,
+  HEADING_ARROW_SIZE,
+  headingArrowDataUri,
   MARKER_GLYPHS,
   MARKER_SHAPES,
   markerAnchor,
@@ -11,6 +13,7 @@ import {
   markerOutline,
   markerPixels,
   parseMarkerImageId,
+  rasterizeHeadingArrow,
   rasterizeMarker,
 } from "../src";
 import { adler32, base64, crc32, encodePng, flattenPath } from "../src/markerRaster";
@@ -156,6 +159,24 @@ describe("marker images", () => {
   it("sizes images by marker size and pixel ratio", () => {
     expect(markerPixels(1, 3)).toBe(63);
     expect(markerPixels(1.5, 2.625)).toBe(83);
+  });
+});
+
+describe("heading arrow", () => {
+  const px = HEADING_ARROW_SIZE * 2;
+  const img = rasterizeHeadingArrow("#33b5e5", px);
+  const alpha = (x: number, y: number) => img[(y * px + x) * 4 + 3]!;
+
+  it("points up from the centre, in the colour given", () => {
+    const tipward = (Math.round(px * 0.2) * px + px / 2) * 4;
+    expect([...img.slice(tipward, tipward + 4)]).toEqual([0x33, 0xb5, 0xe5, 255]);
+    expect(alpha(px / 2, Math.round(px * 0.75))).toBe(0); // nothing below the centre
+    expect(alpha(2, 2)).toBe(0);
+    expect(alpha(px - 3, 2)).toBe(0);
+  });
+
+  it("makes a data: URI at the pixel ratio", () => {
+    expect(headingArrowDataUri("#33b5e5", 2)).toBe(`data:image/png;base64,${base64(encodePng(img, px, px))}`);
   });
 });
 
