@@ -184,7 +184,7 @@ class TrackerService : Service() {
   }
 
   /**
-   * Title is the activity; text is the last fix's coordinates and altitude, plus the pending count when
+   * Title is the activity; text is the last fix's coordinates and accuracy, plus the pending count when
    * there is one. No Stop action: recording is stopped in the app. The timestamp is the last fix's.
    */
   private fun buildNotification(): Notification {
@@ -201,9 +201,9 @@ class TrackerService : Service() {
       else -> "Recording"
     }
     val coords = fix?.let { String.format(Locale.US, "%.5f, %.5f", it.lat, it.lon) }
-    val alt = fix?.alt?.let { "${it.roundToInt()} m" }
+    val acc = fix?.acc?.let { "±${it.roundToInt()} m" }
     val pending = unsent.takeIf { it > 0 }?.let { "$it pending" }
-    val text = listOfNotNull(coords ?: "Waiting for a fix", alt, pending).joinToString(" · ")
+    val text = listOfNotNull(coords ?: "Waiting for a fix", acc, pending).joinToString(" · ")
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       // White-on-transparent silhouette in res/drawable-*dpi (Android tints it; colour icons render as a blob).
