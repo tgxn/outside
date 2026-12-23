@@ -58,7 +58,8 @@ export default function PairScreen() {
     await Tracker.setConfig(JSON.stringify(r.config), r.configRev);
     startSyncFor(r.deviceId);
     await refresh();
-    router.replace("/(tabs)/tracking");
+    // Settings, over the map, to switch tracking on and grant its permissions.
+    router.replace("/settings", { withAnchor: true });
   }
 
   async function run(fn: () => Promise<void>) {

@@ -35,7 +35,7 @@ outside/
 │  │     layout/  components/  lib/ (pure helpers)  api.ts (client, query keys)  queries.ts  live.ts
 │  └─ mobile/
 │     ├─ app.config.ts  eas.json
-│     ├─ app/                   # Expo Router: (tabs)/map, notes, tracking, settings; pair, edit, debug
+│     ├─ app/                   # Expo Router: (paired)/map, settings, places; pair, edit, debug
 │     ├─ src/                   # db.ts, content.ts (local CRUD + outbox), sync.ts, session.tsx, …
 │     ├─ plugins/               # config plugin (network security config, permissions)
 │     └─ modules/outside-tracker/

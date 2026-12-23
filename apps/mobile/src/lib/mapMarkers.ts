@@ -1,4 +1,4 @@
-// Which collections the Map tab shows, and each of their places' and notes' marker, the same as the web
+// Which collections the map shows, and each of their places' and notes' marker, the same as the web
 // (apps/web/src/map/useMapContent.ts and MapView.tsx; docs/12-maps-and-themes.md#markers): an item's own style
 // first, then its collection's, colours by position for collections without one, and a place or note in two
 // shown collections drawn once, by the first. Pure, for tests.
