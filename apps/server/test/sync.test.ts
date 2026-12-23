@@ -134,19 +134,22 @@ describe("sync", () => {
   it("leaves what only the web edits alone, and keeps a phone's empty list on update", async () => {
     await alice.patch(`${API}/collections/${ids.collection}`, { description: "Good coffee", style: { size: 1.5 } });
     await alice.patch(`${API}/places/${ids.place}`, { style: { color: "#123456" } });
+    // The phone's edits must be newer than the web's. Those are stamped by Postgres's now() and read back rounded
+    // to the millisecond, so this test's own Date.now() can tie with them, and a tie is stale. A second clear.
+    const later = Date.now() + 1000;
     const res = await push(alice, [
       {
         entity: "collection",
         id: ids.collection,
         op: "upsert",
-        updatedAt: Date.now(),
+        updatedAt: later,
         data: { name: "Cafés", folderId: ids.folder },
       },
       {
         entity: "place",
         id: ids.place,
         op: "upsert",
-        updatedAt: Date.now(),
+        updatedAt: later,
         data: { name: "Home 3", geom: point(151.2, -33.87), collectionIds: [] },
       },
     ]);
