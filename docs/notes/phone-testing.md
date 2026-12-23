@@ -42,7 +42,7 @@ The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for te
 - Walk around for a few minutes in **Precise** mode.
 - **Tracking:** "Last fix" updates, and "Upload queue" drains after about a minute.
 - **Web map:** your track appears for today and updates live.
-- **Map tab** on the phone: today's line, with any unsent tail in the same colour but faded.
+- **The map** on the phone: today's line, with any unsent tail in the same colour but faded.
 - **Notes:** long-press the map → Note → save. It syncs and appears in the server data (`GET /api/v1/sync`).
 - **Settings → Debug log:** shows tracker events, and uploads with HTTP 200.
 

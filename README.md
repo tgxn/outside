@@ -2,6 +2,8 @@
 
 Outside is a self-hosted system for recording, cleaning and exploring where you've been.
 
+> Note: This project was developed heavily with the use of Claude, though all design decisions (Tech Stack, Architecture and UX Design) were made by a human.
+
 - **Android app.** Records location reliably and never drops a point. It holds every fix until the server can be reached. The app is map-first, with location notes and places that work offline.
 - **Server.** Express and TypeScript, backed by Postgres + PostGIS, with Redis for sessions, job queues and live data. It stores raw points durably and refines each track in the background. It serves fast queries over a day, a month or several years.
 - **Web app.** React, Vite and MapLibre. It shows your tracks over any range, coloured by speed, elevation or activity, and your collections of places, notes, lines and areas. It's also where you import data and tune the processing. Playback, a heatmap and fog of war are planned.

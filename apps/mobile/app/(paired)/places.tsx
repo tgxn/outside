@@ -1,9 +1,10 @@
-// Notes & Places: offline-first list with sync state (docs/07-mobile-app.md#app-structure-expo-router-tabs).
+// Notes & Places panel, sliding in from the right over the map (docs/07-mobile-app.md#app-structure): offline-first
+// lists with sync state.
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
-import { FAB, List, SegmentedButtons, Snackbar, Text } from "react-native-paper";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Appbar, FAB, List, SegmentedButtons, Snackbar, Text } from "react-native-paper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tracker } from "../../modules/outside-tracker";
 import { listNotes, listPlaces, type SyncState, useDataVersion } from "../../src/content";
 import { formatDateTime } from "../../src/format";
@@ -15,7 +16,10 @@ const SYNC_ICON: Record<SyncState, string> = {
   conflict: "alert-circle-outline",
 };
 
-export default function NotesScreen() {
+export default function PlacesScreen() {
+  const insets = useSafeAreaInsets();
+  // Room at the end of a list for the + button, above the navigation bar.
+  const listEnd = { paddingBottom: insets.bottom + 88 };
   const [tab, setTab] = useState<"notes" | "places">("notes");
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -48,7 +52,12 @@ export default function NotesScreen() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1 }} edges={["top"]}>
+    <View style={{ flex: 1 }}>
+      <Appbar.Header>
+        {/* On the map's side of the panel. */}
+        <Appbar.Action icon="close" accessibilityLabel="Close" onPress={() => router.back()} />
+        <Appbar.Content title="Notes & places" />
+      </Appbar.Header>
       <View style={styles.header}>
         <SegmentedButtons
           value={tab}
@@ -63,6 +72,7 @@ export default function NotesScreen() {
         <FlatList
           data={notes}
           keyExtractor={(n) => n.id}
+          contentContainerStyle={listEnd}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
           ListEmptyComponent={<Text style={styles.empty}>No notes yet. Tap + to note something here.</Text>}
           renderItem={({ item }) => (
@@ -78,6 +88,7 @@ export default function NotesScreen() {
         <FlatList
           data={places}
           keyExtractor={(p) => p.id}
+          contentContainerStyle={listEnd}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
           ListEmptyComponent={<Text style={styles.empty}>No places yet. Tap + to save where you are.</Text>}
           renderItem={({ item }) => (
@@ -90,16 +101,16 @@ export default function NotesScreen() {
           )}
         />
       )}
-      <FAB icon="plus" style={styles.fab} onPress={() => void addHere()} />
+      <FAB icon="plus" style={[styles.fab, { bottom: 24 + insets.bottom }]} onPress={() => void addHere()} />
       <Snackbar visible={message !== null} onDismiss={() => setMessage(null)} duration={3500}>
         {message ?? ""}
       </Snackbar>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { padding: 12 },
+  header: { paddingHorizontal: 12, paddingBottom: 12 },
   empty: { padding: 24, opacity: 0.6, textAlign: "center" },
-  fab: { position: "absolute", right: 16, bottom: 24 },
+  fab: { position: "absolute", right: 16 },
 });

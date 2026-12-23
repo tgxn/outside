@@ -54,7 +54,7 @@ export default function RootLayout() {
               <SyncTriggers />
               <StatusBar style={theme.paper.dark ? "light" : "dark"} />
               <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="(paired)" />
                 <Stack.Screen name="pair" options={{ presentation: "modal" }} />
                 <Stack.Screen name="edit" options={{ presentation: "modal" }} />
                 <Stack.Screen name="debug" options={{ headerShown: true, title: "Debug log" }} />

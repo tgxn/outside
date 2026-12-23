@@ -1,11 +1,13 @@
-// The map's bottom sheet (map tab): the day selector, then whatever the map passes in (the legend and the
+// The map's bottom sheet: the day selector, then whatever the map passes in (the legend and the
 // live row). Drag it up, or tap its handle, to open the calendar and histogram (src/dayCalendar.tsx);
 // picking a day there shows it and closes the sheet. Back closes it too. Plain PanResponder + Animated,
-// so no native gesture library: the sheet slides on the native driver, the drag runs in JS.
+// so no native gesture library: the sheet slides on the native driver, the drag runs in JS. It sits above the
+// system navigation bar, whose strip is filled in the sheet's colour (over the calendar waiting below).
 import { addDays } from "@outside/shared";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, StyleSheet, View } from "react-native";
 import { IconButton, Surface, Text, useTheme } from "react-native-paper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CALENDAR_H, DayCalendar } from "./dayCalendar";
 
 /** A flick faster than this (px/ms) opens or closes the sheet whatever the distance dragged. */
@@ -40,6 +42,7 @@ export function DaySheet({
   children,
 }: Props) {
   const theme = useTheme();
+  const { bottom } = useSafeAreaInsets();
   // translateY: CALENDAR_H when closed (the calendar below the screen's edge), 0 when open.
   const pos = useRef(new Animated.Value(CALENDAR_H)).current;
   const [open, setOpen] = useState(false);
@@ -86,54 +89,61 @@ export function DaySheet({
   }, [open, snap]);
 
   return (
-    <Animated.View pointerEvents="box-none" style={[styles.wrap, { transform: [{ translateY: pos }] }]}>
-      <View pointerEvents="box-none" style={styles.buttons}>
-        {buttons}
-      </View>
-      <Surface
-        style={styles.sheet}
-        elevation={3}
-        onLayout={(e) => onClosedHeight(e.nativeEvent.layout.height - CALENDAR_H)}
-        {...pan.panHandlers}>
-        <Pressable
-          style={styles.handleArea}
-          onPress={() => snap(!open)}
-          accessibilityRole="button"
-          accessibilityLabel={open ? "Close the calendar" : "Open the calendar"}>
-          <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
-        </Pressable>
-        <View style={styles.dayRow}>
-          <IconButton icon="chevron-double-left" size={20} onPress={() => onJump(-1)} />
-          <IconButton icon="chevron-left" size={20} onPress={() => onDay(addDays(day, -1))} />
-          <Pressable style={styles.dayLabel} onPress={() => snap(!open)}>
-            <Text variant="titleSmall">{day === today ? "Today" : day}</Text>
+    <>
+      <Animated.View pointerEvents="box-none" style={[styles.wrap, { bottom, transform: [{ translateY: pos }] }]}>
+        <View pointerEvents="box-none" style={styles.buttons}>
+          {buttons}
+        </View>
+        <Surface
+          style={styles.sheet}
+          elevation={3}
+          onLayout={(e) => onClosedHeight(e.nativeEvent.layout.height - CALENDAR_H + bottom)}
+          {...pan.panHandlers}>
+          <Pressable
+            style={styles.handleArea}
+            onPress={() => snap(!open)}
+            accessibilityRole="button"
+            accessibilityLabel={open ? "Close the calendar" : "Open the calendar"}>
+            <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
           </Pressable>
-          <IconButton icon="chevron-right" size={20} disabled={day >= today} onPress={() => onDay(addDays(day, 1))} />
-          <IconButton icon="chevron-double-right" size={20} disabled={day >= today} onPress={() => onJump(1)} />
-        </View>
-        <View style={styles.extra}>{children}</View>
-        <View style={{ height: CALENDAR_H }}>
-          {used && (
-            <DayCalendar
-              day={day}
-              today={today}
-              tz={tz}
-              trackIds={trackIds}
-              trackColors={trackColors}
-              onPick={(d) => {
-                onDay(d);
-                snap(false);
-              }}
-            />
-          )}
-        </View>
-      </Surface>
-    </Animated.View>
+          <View style={styles.dayRow}>
+            <IconButton icon="chevron-double-left" size={20} onPress={() => onJump(-1)} />
+            <IconButton icon="chevron-left" size={20} onPress={() => onDay(addDays(day, -1))} />
+            <Pressable style={styles.dayLabel} onPress={() => snap(!open)}>
+              <Text variant="titleSmall">{day === today ? "Today" : day}</Text>
+            </Pressable>
+            <IconButton icon="chevron-right" size={20} disabled={day >= today} onPress={() => onDay(addDays(day, 1))} />
+            <IconButton icon="chevron-double-right" size={20} disabled={day >= today} onPress={() => onJump(1)} />
+          </View>
+          <View style={styles.extra}>{children}</View>
+          <View style={{ height: CALENDAR_H }}>
+            {used && (
+              <DayCalendar
+                day={day}
+                today={today}
+                tz={tz}
+                trackIds={trackIds}
+                trackColors={trackColors}
+                onPick={(d) => {
+                  onDay(d);
+                  snap(false);
+                }}
+              />
+            )}
+          </View>
+        </Surface>
+      </Animated.View>
+      <View
+        pointerEvents="none"
+        style={[styles.navBar, { height: bottom, backgroundColor: theme.colors.elevation.level3 }]}
+      />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  wrap: { position: "absolute", left: 0, right: 0 },
+  navBar: { position: "absolute", left: 0, right: 0, bottom: 0 },
   buttons: { alignSelf: "flex-end", gap: 16, padding: 12 },
   sheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 8 },
   handleArea: { alignItems: "center", paddingTop: 8, paddingBottom: 2 },
