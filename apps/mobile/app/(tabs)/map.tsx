@@ -7,7 +7,8 @@
 // travel (src/locationPuck.tsx; the tracker is the app's only location source). The day sheet
 // sits at the bottom with the buttons above it, leaving the top for the compass and attribution; it holds
 // the legend and the live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar
-// heatmap and histogram (src/daySheet.tsx).
+// heatmap and histogram (src/daySheet.tsx). The map runs under the status bar, so while this tab shows, the
+// bar's icons follow the map theme (dark icons on a light map) rather than the phone's light/dark mode.
 import { Camera, type CameraRef, GeoJSONSource, Images, Layer, Map as MapView } from "@maplibre/maplibre-react-native";
 import {
   buildStyle,
@@ -20,7 +21,8 @@ import {
 } from "@outside/map-styles";
 import { dayKey, dayRange, isLineBreak, type PointOut } from "@outside/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useIsFocused } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import type { Feature, FeatureCollection, LineString } from "geojson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
@@ -99,6 +101,8 @@ export default function MapScreen() {
   const [mapReady, setMapReady] = useState(false);
   // Follows the system colour scheme; each scheme's theme is picked in Settings → Map.
   const theme = useMapTheme();
+  // Mounted only while focused: the latest-mounted StatusBar wins, and the root's takes over again on blur.
+  const focused = useIsFocused();
   const [pending, setPending] = useState<{ lon: number; lat: number } | null>(null);
   const [localFixes, setLocalFixes] = useState<StoredFix[]>([]);
   const version = useDataVersion();
@@ -288,6 +292,7 @@ export default function MapScreen() {
   return (
     // overflow hidden: the closed sheet's calendar waits below the screen's edge.
     <View style={{ flex: 1, overflow: "hidden" }}>
+      {focused && <StatusBar style={palette.dark ? "light" : "dark"} />}
       <MapView
         style={StyleSheet.absoluteFill}
         mapStyle={styleJson}
