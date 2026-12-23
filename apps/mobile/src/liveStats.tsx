@@ -1,14 +1,14 @@
 // The map's live row, under the day controls: the phone's speed, heading and altitude, and whether it's
-// climbing. It uses the map's own location updates (about once a second while the map is open), the same
-// ones that place the location dot and its heading arrow, so the two agree. Heading is the direction of
-// travel (GPS bearing), so it shows only while moving. Altitude is what Android reports, as the tracker
-// records it.
+// climbing. It reads the tracker's latest fix (src/location.ts), the same one that places the location dot and
+// its heading arrow, so the two agree. Shown while tracking is on. Speed and heading are live only while fixes
+// keep coming (the tracker sends none while the phone is still); heading is the direction of travel (GPS
+// bearing), so it shows only while moving. Altitude is what Android reports, as the tracker records it.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
-import { type GeolocationPosition, LocationManager } from "@maplibre/maplibre-react-native";
-import { type ComponentProps, useEffect, useState } from "react";
+import type { ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
-import { addAltSample, type AltSample, altitudeTrend, formatHeading, formatSpeed, STILL_SPEED } from "./lib/motion";
+import { altitudeTrend, formatHeading, formatSpeed, movingHeading } from "./lib/motion";
+import { usePhoneLocation } from "./location";
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 
@@ -32,32 +32,21 @@ function Stat({ icon, rotate, dim, text }: { icon: IconName; rotate?: number; di
 }
 
 export function LiveStats() {
-  const [live, setLive] = useState<{ pos: GeolocationPosition; alts: AltSample[] } | null>(null);
-
-  useEffect(() => {
-    const onPosition = (pos: GeolocationPosition) =>
-      setLive((prev) => {
-        const alts = prev?.alts ?? [];
-        const alt = pos.coords.altitude;
-        return { pos, alts: alt === null ? alts : addAltSample(alts, { ts: pos.timestamp, alt }) };
-      });
-    LocationManager.addListener(onPosition);
-    return () => LocationManager.removeListener(onPosition);
-  }, []);
-
-  if (!live) return null;
-  const { speed, heading, altitude } = live.pos.coords;
-  const moving = heading !== null && (speed === null || speed >= STILL_SPEED);
-  const trend = altitudeTrend(live.alts);
+  const { fix, running, live, alts } = usePhoneLocation();
+  if (!running || !fix) return null;
+  const speed = live ? fix.spd : null;
+  const heading = live ? movingHeading(fix.spd, fix.brg) : null;
+  const trend = live ? altitudeTrend(alts) : null;
+  const altitude = fix.alt;
 
   return (
     <View style={styles.row}>
       <Stat icon="speedometer" dim={speed === null} text={speed === null ? "–" : formatSpeed(speed)} />
       <Stat
         icon="navigation"
-        rotate={moving ? heading : undefined}
-        dim={!moving}
-        text={moving ? formatHeading(heading) : "–"}
+        rotate={heading ?? undefined}
+        dim={heading === null}
+        text={heading === null ? "–" : formatHeading(heading)}
       />
       <Stat
         icon={TREND_ICON[trend ?? "level"]}
