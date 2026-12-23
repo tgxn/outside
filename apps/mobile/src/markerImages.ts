@@ -1,4 +1,4 @@
-// Marker images for the Map tab. React Native has no canvas, so @outside/map-styles draws each marker
+// Marker images for the map. React Native has no canvas, so @outside/map-styles draws each marker
 // itself (the web's shapes, painted the same way) as a PNG data: URI, at the screen's pixel ratio so the map
 // shows it 1:1. Each is drawn once per app run, a few at a time between frames so the UI stays responsive:
 // a marker shows up as soon as its image is ready.

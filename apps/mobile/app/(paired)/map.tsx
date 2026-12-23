@@ -1,15 +1,24 @@
-// Map tab: the day's tracks from the server (every track you can read: your devices, imports and
+// The map, the app's home screen: the day's tracks from the server (every track you can read: your devices, imports and
 // tracks shared with you, each in its colour) + this phone's fixes not yet uploaded (the same line in this
 // track's colour, faded to UNSENT_OPACITY), and the places and notes of the collections that are on, with
 // the web's markers (My places and lists of favourites until you pick others; src/lib/mapMarkers.ts).
 // Long-press to add a note or place. Themes and markers come from @outside/map-styles (same as the web).
 // The location dot, drawn above everything, is the tracker's latest fix with an arrow for the direction of
-// travel (src/locationPuck.tsx; the tracker is the app's only location source). The day sheet
-// sits at the bottom with the buttons above it, leaving the top for the compass and attribution; it holds
-// the legend and the live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar
-// heatmap and histogram (src/daySheet.tsx). The map runs under the status bar, so while this tab shows, the
-// bar's icons follow the map theme (dark icons on a light map) rather than the phone's light/dark mode.
-import { Camera, type CameraRef, GeoJSONSource, Images, Layer, Map as MapView } from "@maplibre/maplibre-react-native";
+// travel (src/locationPuck.tsx; the tracker is the app's only location source). The top corners open the
+// Settings (left) and Notes & Places (right) panels, with the credits and compass beneath them
+// (src/mapControls.tsx). The day sheet sits at the bottom with the buttons above it; it holds the legend and the
+// live speed, heading and altitude (src/liveStats.tsx), and drags up into a calendar heatmap and histogram
+// (src/daySheet.tsx). Two fingers rotate the map but don't tilt it. The map runs under the status bar, so while
+// it shows, the bar's icons follow the map theme (dark icons on a light map) rather than the phone's mode.
+import {
+  Camera,
+  type CameraRef,
+  GeoJSONSource,
+  Images,
+  Layer,
+  Map as MapView,
+  type MapRef,
+} from "@maplibre/maplibre-react-native";
 import {
   buildStyle,
   DEFAULT_MAP_CONFIG,
@@ -37,6 +46,7 @@ import { LiveStats } from "../../src/liveStats";
 import { type MapItem, markerFeatures, shownCollections, shownColor } from "../../src/lib/mapMarkers";
 import { usePhoneLocation } from "../../src/location";
 import { LocationPuck } from "../../src/locationPuck";
+import { BearingFeed, CONTROLS_HEIGHT, MapControls } from "../../src/mapControls";
 import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
 import { usePaired } from "../../src/session";
@@ -91,12 +101,16 @@ const MARKER_SIZE_BY_ZOOM = ["step", ["zoom"], ...MARKER_ZOOM_SIZES.flatMap(([z,
 export default function MapScreen() {
   const { api, creds } = usePaired();
   const camera = useRef<CameraRef>(null);
+  const map = useRef<MapRef>(null);
+  // The camera's centre, for the compass to turn the map north about it, and its bearing for the compass.
+  const center = useRef<[number, number]>([134, -26]);
+  const bearing = useMemo(() => new BearingFeed(), []);
   const fittedDay = useRef<string | null>(null);
   // The closed day sheet's height, so the fit keeps the day's tracks clear of it.
   const panelHeight = useRef(0);
-  // The map runs under the status bar, so the compass and attribution are placed below it.
+  // The map runs under the status bar, so the top controls are placed below it.
   const insets = useSafeAreaInsets();
-  const ornamentTop = Math.round(insets.top) + 8;
+  const controlsTop = Math.round(insets.top) + 8;
   // Camera commands sent before the native map has loaded are dropped, so the fit waits for it.
   const [mapReady, setMapReady] = useState(false);
   // Follows the system colour scheme; each scheme's theme is picked in Settings → Map.
@@ -282,7 +296,7 @@ export default function MapScreen() {
       hy = Math.max(n - s, MIN_FIT_DEG) / 2;
     fittedDay.current = day;
     camera.current?.fitBounds([cx - hx, cy - hy, cx + hx, cy + hy], {
-      padding: { top: ornamentTop + 40, right: 64, bottom: panelHeight.current + 24, left: 40 },
+      padding: { top: controlsTop + CONTROLS_HEIGHT + 16, right: 64, bottom: panelHeight.current + 24, left: 40 },
       duration: 500,
     });
     // serverByTrack is rebuilt each render; serverCount + loading say when its points changed.
@@ -294,12 +308,21 @@ export default function MapScreen() {
     <View style={{ flex: 1, overflow: "hidden" }}>
       {focused && <StatusBar style={palette.dark ? "light" : "dark"} />}
       <MapView
+        ref={map}
         style={StyleSheet.absoluteFill}
         mapStyle={styleJson}
-        attribution
-        attributionPosition={{ top: ornamentTop, left: 8 }}
-        compassPosition={{ top: ornamentTop, right: 8 }}
+        attribution={false}
+        compass={false}
         logo={false}
+        touchPitch={false}
+        onRegionIsChanging={(e) => {
+          center.current = e.nativeEvent.center;
+          bearing.set(e.nativeEvent.bearing);
+        }}
+        onRegionDidChange={(e) => {
+          center.current = e.nativeEvent.center;
+          bearing.set(e.nativeEvent.bearing);
+        }}
         onDidFinishLoadingMap={() => setMapReady(true)}
         onLongPress={(e) => {
           const [lon, lat] = e.nativeEvent.lngLat;
@@ -367,6 +390,15 @@ export default function MapScreen() {
         {/* Last, so the dot and its heading arrow draw above the lines and markers. */}
         <LocationPuck />
       </MapView>
+
+      <MapControls
+        top={controlsTop}
+        bearing={bearing}
+        onSettings={() => router.push("/settings")}
+        onPlaces={() => router.push("/places")}
+        onCredits={() => void map.current?.showAttribution()}
+        onNorth={() => camera.current?.easeTo({ center: center.current, bearing: 0, duration: 300 })}
+      />
 
       <DaySheet
         day={day}
