@@ -52,7 +52,7 @@ import { StatusBar } from "expo-status-bar";
 import type { Feature, FeatureCollection, LineString } from "geojson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Button, Dialog, FAB, Portal, Text } from "react-native-paper";
+import { Button, Dialog, Portal, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type StoredFix, Tracker } from "../../modules/outside-tracker";
 import { listNotes, listPlaces, useDataVersion } from "../../src/content";
@@ -64,7 +64,7 @@ import { continueLine, lastOf, lineFeatures, linesParts, splitLine } from "../..
 import { usePhoneLocation } from "../../src/location";
 import { LocationPuck } from "../../src/locationPuck";
 import { useMapCollections } from "../../src/mapCollections";
-import { BearingFeed, CONTROLS_HEIGHT, MapControls } from "../../src/mapControls";
+import { BearingFeed, CONTROLS_HEIGHT, MapButton, MapControls } from "../../src/mapControls";
 import { useMarkerImages } from "../../src/markerImages";
 import { useMapTheme } from "../../src/mapTheme";
 import { usePaired } from "../../src/session";
@@ -446,9 +446,9 @@ export default function MapScreen() {
         onJump={(dir) => void jump(dir)}
         onClosedHeight={(h) => (panelHeight.current = h)}
         buttons={
-          <FAB
+          <MapButton
             icon="crosshairs-gps"
-            size="small"
+            accessibilityLabel="Go to my location"
             onPress={() => {
               const f = phone.fix;
               if (f) camera.current?.flyTo({ center: [f.lon, f.lat], zoom: 16, duration: 600 });
