@@ -1,7 +1,7 @@
-// The map's top corners: Settings (the left panel) and Notes & Places (the right), with the map's credits and
-// compass beneath them, all the same small buttons as the rest of the map's (MapLibre's own ornaments are off).
-// Credits opens MapLibre's attribution dialog. The compass shows only while the map is rotated, its arrow
-// pointing north; tap it to turn north back up.
+// The map's top corners: Settings (the left panel) with the map's credits beneath it, and Notes & Places and Map
+// layers (the right-hand panels) with the compass beneath them, all the same small buttons as the rest of the
+// map's (MapLibre's own ornaments are off). Credits opens MapLibre's attribution dialog. The compass shows only
+// while the map is rotated, its arrow pointing north; tap it to turn north back up.
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -58,11 +58,12 @@ interface Props {
   bearing: BearingFeed;
   onSettings: () => void;
   onPlaces: () => void;
+  onLayers: () => void;
   onCredits: () => void;
   onNorth: () => void;
 }
 
-export function MapControls({ top, bearing, onSettings, onPlaces, onCredits, onNorth }: Props) {
+export function MapControls({ top, bearing, onSettings, onPlaces, onLayers, onCredits, onNorth }: Props) {
   return (
     <View pointerEvents="box-none" style={[styles.bar, { top }]}>
       <View pointerEvents="box-none" style={styles.column}>
@@ -71,6 +72,7 @@ export function MapControls({ top, bearing, onSettings, onPlaces, onCredits, onN
       </View>
       <View pointerEvents="box-none" style={styles.column}>
         <FAB icon="map-marker-multiple-outline" size="small" accessibilityLabel="Notes and places" onPress={onPlaces} />
+        <FAB icon="layers-outline" size="small" accessibilityLabel="Map layers" onPress={onLayers} />
         <Compass feed={bearing} onPress={onNorth} />
       </View>
     </View>

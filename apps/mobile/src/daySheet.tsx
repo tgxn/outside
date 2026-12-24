@@ -3,7 +3,9 @@
 // legend and the live row). Drag it up, or tap its handle or the title, to open the presets, calendar and
 // histogram (src/dayCalendar.tsx); picking there shows it and closes the sheet. Back closes it too. Plain PanResponder + Animated,
 // so no native gesture library: the sheet slides on the native driver, the drag runs in JS. It sits above the
-// system navigation bar, whose strip is filled in the sheet's colour (over the calendar waiting below).
+// system navigation bar, whose strip is filled in the sheet's colour (over the calendar waiting below). The strip
+// takes the touches that land on it, so a swipe up from the bottom edge to go home or switch apps never reaches
+// the sheet, and a drag the system takes over anyway (it cancels the touch) puts the sheet back where it was.
 import { type DayRangeSel, nextRange, rangeUnit, stepRange } from "@outside/shared";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, StyleSheet, View } from "react-native";
@@ -82,7 +84,8 @@ export function DaySheet({
       },
       onPanResponderMove: (_, g) => pos.setValue(clamp(start + g.dy)),
       onPanResponderRelease: (_, g) => release(g.dy, g.vy),
-      onPanResponderTerminate: (_, g) => release(g.dy, g.vy),
+      // Taken away (by the system's gesture navigation, or a scroll inside): not a release, so undo the drag.
+      onPanResponderTerminate: () => snap(target.current === 0),
     });
   }, [pos, snap]);
 
@@ -170,10 +173,9 @@ export function DaySheet({
           </View>
         </Surface>
       </Animated.View>
-      <View
-        pointerEvents="none"
-        style={[styles.navBar, { height: bottom, backgroundColor: theme.colors.elevation.level3 }]}
-      />
+      {/* Not pointerEvents="none": the closed sheet's calendar lies beneath, and the system's home and app-switch
+          swipes start here. Touches that land on the strip stop here. */}
+      <View style={[styles.navBar, { height: bottom, backgroundColor: theme.colors.elevation.level3 }]} />
     </>
   );
 }
