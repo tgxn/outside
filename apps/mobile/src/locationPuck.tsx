@@ -35,10 +35,14 @@ export function LocationPuck() {
   return (
     <>
       <Images images={headingImages()} />
+      {/* Keyed: GeoJSONSource drops falsy children before cloning them, so without keys the layers' positions
+          shift as the heading comes and goes, React hands one layer's instance another's id, and MapLibre RN
+          throws "`id` cannot be changed". */}
       <GeoJSONSource id="location" data={point}>
         {/* Beneath the ring, so only the tip shows past the dot. */}
         {heading !== null && (
           <Layer
+            key="location-heading"
             id="location-heading"
             type="symbol"
             beforeId="location-ring"
@@ -53,11 +57,13 @@ export function LocationPuck() {
           />
         )}
         <Layer
+          key="location-ring"
           id="location-ring"
           type="circle"
           paint={{ "circle-radius": RING, "circle-color": "#ffffff", "circle-pitch-alignment": "map" }}
         />
         <Layer
+          key="location-dot"
           id="location-dot"
           type="circle"
           paint={{ "circle-radius": DOT, "circle-color": BLUE, "circle-pitch-alignment": "map" }}
