@@ -39,13 +39,14 @@ function Compass({ feed, onPress }: { feed: BearingFeed; onPress: () => void }) 
       size="small"
       accessibilityLabel="Turn the map north up"
       onPress={onPress}
+      // Not animated: Paper cross-fades (and spins) the icon whenever it changes, which is every bearing update.
+      animated={false}
       icon={({ size, color }) => (
-        <MaterialCommunityIcons
-          name="navigation"
-          size={size}
-          color={color}
-          style={{ transform: [{ rotate: `${-deg}deg` }] }}
-        />
+        // Turned as a square box about its centre. The glyph gets lineHeight = size, as Paper's own icons do;
+        // without it the text box is taller than wide, so the arrow sits low and wobbles as it turns.
+        <View style={{ width: size, height: size, transform: [{ rotate: `${-deg}deg` }] }}>
+          <MaterialCommunityIcons name="navigation" size={size} color={color} style={{ lineHeight: size }} />
+        </View>
       )}
     />
   );
