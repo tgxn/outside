@@ -54,7 +54,7 @@ Differences from the plan ([07](07-mobile-app.md#outside-tracker-native-module))
 - `SQLiteOpenHelper` instead of Room, and `HttpURLConnection` instead of OkHttp.
 - Keystore AES-GCM instead of the deprecated EncryptedSharedPreferences.
 - TOFU certificate pinning is deferred. Install the CA instead; cleartext HTTP is allowed for LAN testing.
-- Collections had no UI on the phone at first: they were synced and stored. The phone catch-up adds them, starting with their markers on the map (2026-12-22).
+- Collections had no UI on the phone at first: they were synced and stored. The phone catch-up adds them, starting with their markers on the map (2026-12-22), picked in a Map layers panel that slides in from the right like Notes & Places (2026-12-24).
 
 Planned scope:
 

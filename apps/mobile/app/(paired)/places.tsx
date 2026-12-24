@@ -1,13 +1,14 @@
-// Notes & Places panel, sliding in from the right over the map (docs/07-mobile-app.md#app-structure): offline-first
-// lists with sync state.
+// Notes & Places panel, sliding in from the right over the map (docs/07-mobile-app.md#app-structure; src/sidePanel.tsx):
+// offline-first lists with sync state.
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
-import { Appbar, FAB, List, SegmentedButtons, Snackbar, Text } from "react-native-paper";
+import { FAB, List, SegmentedButtons, Snackbar, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tracker } from "../../modules/outside-tracker";
 import { listNotes, listPlaces, type SyncState, useDataVersion } from "../../src/content";
 import { formatDateTime } from "../../src/format";
+import { SidePanel } from "../../src/sidePanel";
 import { syncNow } from "../../src/sync";
 
 const SYNC_ICON: Record<SyncState, string> = {
@@ -52,12 +53,7 @@ export default function PlacesScreen() {
   }
 
   return (
-    <View style={{ flex: 1 }}>
-      <Appbar.Header>
-        {/* On the map's side of the panel. */}
-        <Appbar.Action icon="close" accessibilityLabel="Close" onPress={() => router.back()} />
-        <Appbar.Content title="Notes & places" />
-      </Appbar.Header>
+    <SidePanel title="Notes & places">
       <View style={styles.header}>
         <SegmentedButtons
           value={tab}
@@ -105,7 +101,7 @@ export default function PlacesScreen() {
       <Snackbar visible={message !== null} onDismiss={() => setMessage(null)} duration={3500}>
         {message ?? ""}
       </Snackbar>
-    </View>
+    </SidePanel>
   );
 }
 
