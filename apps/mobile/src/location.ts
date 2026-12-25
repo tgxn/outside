@@ -1,5 +1,5 @@
 // The phone's location for the UI: the tracker's latest fix. The tracker (modules/outside-tracker) is the app's
-// one location source. The Map tab's dot, its live row and its locate button read it here, so nothing else asks
+// one location source. The map's dot, its live row and its locate button read it here, so nothing else asks
 // Android for location (MapLibre's own UserLocation would run a second, once-a-second GPS request, and its dot
 // could be left behind after the app was in the background).
 // In the foreground this follows the tracker's fixes as they come. In the background it ignores them, and it

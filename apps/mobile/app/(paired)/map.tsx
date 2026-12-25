@@ -331,7 +331,8 @@ export default function MapScreen() {
       hy = Math.max(n - s, MIN_FIT_DEG) / 2;
     fittedSel.current = selKey;
     camera.current?.fitBounds([cx - hx, cy - hy, cx + hx, cy + hy], {
-      padding: { top: controlsTop + CONTROLS_HEIGHT + 16, right: 64, bottom: panelHeight.current + 24, left: 40 },
+      // The sides clear the columns of buttons in the top corners.
+      padding: { top: controlsTop + CONTROLS_HEIGHT + 16, right: 64, bottom: panelHeight.current + 24, left: 64 },
       duration: 500,
     });
     // serverByTrack is rebuilt each render; serverCount + loading say when its points changed.

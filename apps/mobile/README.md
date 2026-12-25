@@ -48,7 +48,7 @@ Plain `http://` works; the app shows an "unencrypted" warning.
 
 2. When it finishes, the terminal prints a link and a QR code (also on expo.dev under the project's Builds). Open it on the phone, download the APK and install it. Allow "install from this source" when Android asks.
 3. Pair it. On the web app go to **Devices → Add device** and name it. In the app, tap **Scan QR** and scan the code. If the QR's URL isn't reachable from the phone, use **Code** (type the server URL and the code) or **Log in**.
-4. On the **Tracking** tab, work through the health checklist until it's all green. For background location choose **Allow all the time**. Then turn **Recording** on.
+4. The app opens **Settings** over the map. Work through **Permissions & health** (it opens by itself while something needs attention) until it says OK. For background location choose **Allow all the time**. Then turn recording on with the switch at the top.
 
 To update later, run step 1 again and install the new APK over the old one. Never uninstall first.
 
@@ -102,7 +102,7 @@ After changing Kotlin, `app.config.ts`, plugins or native dependencies:
 
 1. Run the cheap checks from [section 4](#4-day-to-day-js-development) (typecheck, lint, bundle).
 2. `yarn workspace @outside/mobile build:preview`, and install it over the existing app, ideally on a spare phone first.
-3. Check that it opens, the recording notification appears, and points upload (the Tracking tab queue drains, and the track shows on the web map).
+3. Check that it opens, the recording notification appears, and points upload (**Settings → Uploads** drains, and the track shows on the web map).
 
 **If a preview build crashes on launch**, the usual cause is R8. Preview builds are release builds, minified by R8; dev client builds aren't, so a change can work in the dev client and still crash in preview. Build 3 crashed this way. Plug the phone in over USB and run `adb logcat` (needs only Android platform-tools) to find the missing class. Then add a keep rule in `modules/outside-tracker/android/proguard-rules.pro` and build again. Points already queued on the phone are safe; recording just stops until the fixed build is installed.
 

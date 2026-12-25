@@ -35,7 +35,7 @@ class OutsideTrackerModule : Module() {
       UploadScheduler.ensurePeriodic(context)
       if (!TrackerService.start(context)) {
         p.enabled = false
-        throw CodedException("ERR_PERMISSION", "Allow location access first (Tracking → health checklist)", null)
+        throw CodedException("ERR_PERMISSION", "Allow location access first (Settings → Permissions & health)", null)
       }
       store().log("info", "module", "start (mode=${p.mode})")
       status()

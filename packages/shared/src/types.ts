@@ -8,7 +8,8 @@ export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passi
 export type NetworkType = "wifi" | "cell" | "none";
 export type TrackAccess = "owner" | "write" | "read";
 export type TrackerMode = "off" | "significant" | "move" | "auto";
-export type UploadPolicy = "auto" | "interval" | "wifi" | "charging" | "manual";
+/** When the phone uploads (docs/07-mobile-app.md#upload). `daily`: once a day, not after each fix. */
+export type UploadPolicy = "auto" | "daily" | "wifi" | "charging" | "manual";
 
 export type ApiErrorCode =
   | "validation_failed"

@@ -1,4 +1,4 @@
-// The phone's location on the Map tab, from the tracker's latest fix (src/location.ts): a blue dot in a white
+// The phone's location on the map, from the tracker's latest fix (src/location.ts): a blue dot in a white
 // ring, as MapLibre draws it, with a wedge for the direction of travel while moving. Shown while tracking is
 // on. It moves when the tracker records a fix (every few seconds on the move); it doesn't animate between
 // them, which would redraw the map every frame.
