@@ -14,12 +14,28 @@ Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built; 3e was
    3. Google's visited places hidden from the Notes & Places list, as on the web.
    4. A collection picker and favourite in the place and note editors.
 2. **Clean-up:**
-   1. Remove what isn't used: Google's imported trips, the workout importers and their table, colouring by activity. To be agreed before anything stored is deleted. Google's visits stay until visits to your places work; stay and move detection stays for good, because cleaning and those visits use it.
-   2. `server_modules`: server modules by domain (collections, tracks).
-   3. `web_split_pages`: the big pages and the map view in pieces, one confirm dialog, loading and error states.
+   1. Remove what isn't used (agreed 2026-12-26; nothing you imported is deleted):
+      - everything that shows Google's visits and trips: drawing them on the map, the Visits & trips tab and switch, their popups, and colouring by activity (the importer still stores them, for fitting into our own later);
+      - unused columns and routes: a track's icon, a note's place, a day's moving time and travel modes, `POST /tracks`;
+      - Home Assistant placeholders: `ha_publish`, the `ha` and `vehicle` track types;
+      - the `/places` and `/library` redirects, and what's left of names and handling for 0.3 and older apps.
+
+      Stays: every importer, with the workouts table, `watch` preset, cadence and power that Strava, FIT and TCX need; processing and its editor; track export and import.
+
+   2. One set of names: "visits" and "trips" in the app and docs, for what the code calls stays, moves and segments.
+   3. `server_modules`: server modules by domain (collections, tracks).
+   4. `web_split_pages`: the big pages and the map view in pieces, one confirm dialog, loading and error states.
 3. **New features:**
    1. Drawing on the web: lines, areas and circles (moved from step 7), and renaming them.
-   2. Visits to your places (user's idea, 2026-12-26): name a circle ("Sam's house", "The pub") and the time spent inside shows as a visit ("At the pub, 19:10–22:40"). Processing already matches stays to the nearest place within its `radius_m`. To build: the visits list showing these, with Google's only where there are too few points to find a stay; matching past stays again when a circle is added or changed; and only circles you drew counting, so an imported saved place you happened to stop near doesn't. Place names also need hiding on shared tracks: `visibleSegment` passes them through today.
+   2. Place detection (user's idea, 2026-12-26): circles for places you know ("Sam's house", "The pub"), kept in **one built-in collection per user** called Place detection (`collections.system`, like My places). It holds only these circles, and they're separate from ordinary places: the pub's marker in a collection is a point, its detection circle is an area. Time spent inside a circle shows as a visit ("At the pub, 19:10–22:40"). To build:
+      - drawing, moving and resizing circles on the web, drawn as areas rather than markers;
+      - matching stays only against these circles (processing now matches any place within its `radius_m`), and again over past days when a circle is added or changed;
+      - a visits list from our own stays;
+      - the radius gone from ordinary places, which no longer need one;
+      - circle names hidden on shared tracks (`visibleSegment` passes place names through today).
+
+      Future: circles from Home Assistant zones, Google's visited places or OwnTracks regions; our own activity detection.
+
    3. Pictures and voice notes: a long-press note on the phone can take pictures and record audio, offline too, and both show on the web. Files go under `DATA_DIR/media`. Needs a design first: upload and offline queue, size limits, and who can read a file.
 
 **Later:** copying some data to Home Assistant over MQTT ([step 6](#6-home-assistant)), once points and metrics have settled; steps 5 and 7.
