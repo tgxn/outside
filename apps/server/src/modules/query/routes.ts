@@ -15,6 +15,7 @@ import { queryInt, queryStr } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid } from "../../lib/ids";
 import { requireTrackAccess } from "../tracks/service";
+import { visibleDetail, visibleFlags, visiblePoints, visibleRawPoints, visibleReading } from "../tracks/visibility";
 import { atMs, msOf } from "../../db/sql";
 
 // The battery is the reading taken with the fix (docs/adr/0022-fixes-readings-and-health.md).
@@ -64,7 +65,7 @@ export function queryRoutes(ctx: AppContext): Router {
     const trackId = queryStr(req, "track");
     if (!isUuid(trackId)) throw notFound("Track");
     const ts = queryInt(req, "ts", true);
-    const { track, access } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { track, visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
     const near = await ctx.pool.query<{ ts: string }>(
       `SELECT ts::text FROM points WHERE track_id = $1 AND ts BETWEEN ${atMs("$2")} AND ${atMs("$3")}
         ORDER BY abs(extract(epoch FROM ts - ${atMs("$4")})) LIMIT 1`,
@@ -128,7 +129,7 @@ export function queryRoutes(ctx: AppContext): Router {
         [trackId, at],
       ),
       // Your own only: a track's viewers never see its owner's health data.
-      access === "owner"
+      visible === null
         ? ctx.pool.query<PointDetail["health"][number]>(
             `SELECT DISTINCT ON (h.metric, h.origin) h.metric, h.origin, s.value, ${msOf("s.ts")} AS ts
                FROM health_records h
@@ -188,7 +189,7 @@ export function queryRoutes(ctx: AppContext): Router {
           }
         : null,
     };
-    res.json(body);
+    res.json(visibleDetail(visible, body));
   });
 
   /**
@@ -203,7 +204,7 @@ export function queryRoutes(ctx: AppContext): Router {
     const to = queryInt(req, "to", true);
     if (to <= from) throw badRequest("to must be after from");
     if (to - from > POINTS_MAX_SPAN_MS) throw badRequest("Span too long for full-resolution points (max 7 days)");
-    const { track } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { track, visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
 
     let versionId: string | null = track.activeVersionId;
     const asked = queryStr(req, "version");
@@ -229,15 +230,20 @@ export function queryRoutes(ctx: AppContext): Router {
         trackId,
         raw: true,
         versionId,
-        points: points.rows,
-        flags: flags?.rows ?? [],
+        points: visibleRawPoints(visible, points.rows),
+        flags: visibleFlags(visible, flags?.rows ?? []),
       };
       res.json(body);
       return;
     }
     if (queryStr(req, "raw") === "1" || !versionId) {
       const { rows } = await ctx.pool.query<PointsResponse["points"][number]>(RAW_SQL, [trackId, from, to]);
-      const body: PointsResponse = { trackId, raw: true, versionId: null, points: rows };
+      const body: PointsResponse = {
+        trackId,
+        raw: true,
+        versionId: null,
+        points: visiblePoints(visible, rows),
+      };
       res.json(body);
       return;
     }
@@ -247,7 +253,7 @@ export function queryRoutes(ctx: AppContext): Router {
       to,
       trackId,
     ]);
-    const body: PointsResponse = { trackId, raw: false, versionId, points: rows };
+    const body: PointsResponse = { trackId, raw: false, versionId, points: visiblePoints(visible, rows) };
     res.json(body);
   });
 
@@ -258,13 +264,17 @@ export function queryRoutes(ctx: AppContext): Router {
     const from = queryInt(req, "from", true);
     const to = queryInt(req, "to", true);
     if (to <= from || to - from > POINTS_MAX_SPAN_MS) throw badRequest("Range must be positive and at most 7 days");
-    await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
     const { rows } = await ctx.pool.query<DeviceReading>(
       `SELECT ${msOf("ts")} AS ts, data FROM device_readings
         WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")} ORDER BY ts`,
       [trackId, from, to],
     );
-    const body: ReadingsResponse = { trackId, readings: rows };
+    const readings = rows.flatMap((r) => {
+      const data = visibleReading(visible, r.data);
+      return data ? [{ ts: r.ts, data }] : [];
+    });
+    const body: ReadingsResponse = { trackId, readings };
     res.json(body);
   });
 

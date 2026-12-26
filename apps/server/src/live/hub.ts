@@ -3,13 +3,18 @@
 import type { LiveEvent, LivePosition } from "@outside/shared";
 import type { Response } from "express";
 import type { Logger } from "../lib/logger";
+import { visibleLive, type Visibility } from "../modules/tracks/visibility";
 import { keys, LIVE_CHANNEL, type Redis } from "../redis";
 
 interface Client {
   res: Response;
-  tracks: Set<string>;
+  /** The tracks they may see, and what of each. */
+  tracks: Map<string, Visibility>;
   userId: string;
 }
+
+/** `access` is between API processes only: those users' shares changed, so their streams start over. */
+type HubMessage = LiveEvent | { type: "access"; data: { userIds: string[] } };
 
 // Atomically store the position only if it is newer than the current one.
 const SET_IF_NEWER = `
@@ -65,6 +70,13 @@ export class LiveHub {
     await this.redis.publish(LIVE_CHANNEL, JSON.stringify(evt));
   }
 
+  /** What these users may see changed: end their streams, so they reconnect with the new access. */
+  async publishAccess(userIds: string[]): Promise<void> {
+    if (userIds.length === 0) return;
+    const msg: HubMessage = { type: "access", data: { userIds } };
+    await this.redis.publish(LIVE_CHANNEL, JSON.stringify(msg));
+  }
+
   async current(trackIds: string[]): Promise<LivePosition[]> {
     if (trackIds.length === 0) return [];
     const pipe = this.redis.pipeline();
@@ -77,8 +89,11 @@ export class LiveHub {
     return out;
   }
 
-  /** Attach an SSE response. `tracks` = track ids the viewer may see. */
-  attach(res: Response, tracks: Set<string>, userId: string): void {
+  /**
+   * Attach an SSE response. `load` reads the tracks the viewer may see; the client is registered first,
+   * so a share that changes meanwhile ends this stream too instead of leaving it on the old access.
+   */
+  async attach(res: Response, userId: string, load: () => Promise<Client["tracks"]>): Promise<void> {
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -86,9 +101,16 @@ export class LiveHub {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
     res.write("retry: 5000\n\n");
-    const client: Client = { res, tracks, userId };
+    const client: Client = { res, tracks: new Map(), userId };
     this.clients.add(client);
     res.on("close", () => this.clients.delete(client));
+    try {
+      client.tracks = await load();
+    } catch (err) {
+      this.log.warn({ err }, "live: couldn't read a viewer's tracks");
+      this.clients.delete(client);
+      res.end(); // the browser tries again
+    }
   }
 
   get clientCount(): number {
@@ -96,20 +118,30 @@ export class LiveHub {
   }
 
   private dispatch(message: string): void {
-    let evt: LiveEvent;
+    let evt: HubMessage;
     try {
-      evt = JSON.parse(message) as LiveEvent;
+      evt = JSON.parse(message) as HubMessage;
     } catch {
       this.log.warn("live: ignoring malformed message");
       return;
     }
+    if (evt.type === "access") {
+      for (const c of this.clients) {
+        if (!evt.data.userIds.includes(c.userId)) continue;
+        this.clients.delete(c);
+        c.res.end();
+      }
+      return;
+    }
     const trackId = "trackId" in evt.data ? evt.data.trackId : undefined;
     const ownerId = evt.type === "import" ? evt.data.ownerId : undefined;
-    const line = `event: ${evt.type}\ndata: ${JSON.stringify(evt.data)}\n\n`;
+    const line = (data: unknown) => `event: ${evt.type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const whole = line(evt.data);
     for (const c of this.clients) {
-      if (trackId && !c.tracks.has(trackId)) continue;
       if (ownerId && c.userId !== ownerId) continue;
-      c.res.write(line);
+      const visible = trackId ? c.tracks.get(trackId) : null;
+      if (visible === undefined) continue; // not a track of theirs
+      c.res.write(evt.type === "position" && visible ? line(visibleLive(visible, evt.data)) : whole);
     }
   }
 }

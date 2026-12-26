@@ -577,7 +577,7 @@ function ReadyImport({ imp, importers, tracks }: { imp: ImportDto; importers: Im
   const queryClient = useQueryClient();
   const tz = user.timezone;
   const importerOf = (id: string) => importers.find((i) => i.id === id);
-  const writable = tracks.filter((t) => t.access !== "read");
+  const writable = tracks.filter((t) => t.access === "owner");
   const [states, setStates] = useState<SectionState[]>(() =>
     imp.sections.map((s) =>
       initialSection(

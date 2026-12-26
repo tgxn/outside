@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatMetric, HEALTH_METRICS, metricInfo, metricLabel, METRICS } from "../src/metrics";
+import {
+  formatMetric,
+  HEALTH_METRICS,
+  isShared,
+  metricInfo,
+  metricLabel,
+  METRICS,
+  SHARE_OPTIONS,
+} from "../src/metrics";
 import { checkHealthRecord, checkReading } from "../src/validators";
 
 const NOW = Date.UTC(2026, 0, 2);
@@ -10,6 +18,32 @@ describe("the metric registry", () => {
     const health = Object.entries(METRICS).filter(([, m]) => m.store === "health");
     expect(health.map(([k]) => k).sort()).toEqual([...HEALTH_METRICS].sort());
     expect(health.every(([, m]) => m.share === "never")).toBe(true);
+  });
+
+  it("offers one choice per thing a share can show, and each opt-in key belongs to one", () => {
+    expect(SHARE_OPTIONS).toEqual([
+      { key: "acc", label: "Accuracy & fix source" },
+      { key: "act", label: "Activity" },
+      { key: "batt", label: "Battery & charging" },
+      { key: "net", label: "Network" },
+      { key: "pressure", label: "Air pressure" },
+      { key: "temp", label: "Temperature" },
+      { key: "extra", label: "Other imported details" },
+    ]);
+    const all = new Set(SHARE_OPTIONS.map((o) => o.key));
+    const shown = Object.keys(METRICS).filter((k) => isShared(k, all));
+    expect(shown.sort()).toEqual(
+      Object.keys(METRICS)
+        .filter((k) => !(HEALTH_METRICS as readonly string[]).includes(k))
+        .sort(),
+    );
+  });
+
+  it("shares only the basics until something is ticked, and never health or unknown keys", () => {
+    const none = new Set<string>();
+    expect(Object.keys(METRICS).filter((k) => isShared(k, none))).toEqual(["spd", "alt", "brg"]);
+    expect([isShared("chg", new Set(["batt"])), isShared("chg", new Set(["chg"]))]).toEqual([true, false]);
+    expect([isShared("hr", new Set(["hr"])), isShared("lux", new Set(["lux"]))]).toEqual([false, false]);
   });
 
   it("formats known keys with their unit, and unknown ones as they are", () => {

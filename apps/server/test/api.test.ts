@@ -247,11 +247,11 @@ describe("permissions and sharing", () => {
     expect(res.body.items).toEqual([{ id: bobId, username: "bob", displayName: null }]);
   });
 
-  it("read shares allow viewing but not editing", async () => {
-    const share = await admin.put(`${API}/tracks/${created.track.id}/access`, { userId: bobId, access: "read" });
+  it("shares allow viewing but not editing", async () => {
+    const share = await admin.put(`${API}/tracks/${created.track.id}/access`, { userId: bobId, fields: null });
     expect(share.status).toBe(204);
     const access = await admin.get(`${API}/tracks/${created.track.id}/access`);
-    expect(access.body.items).toEqual([{ userId: bobId, username: "bob", access: "read" }]);
+    expect(access.body.items).toEqual([{ userId: bobId, username: "bob", fields: null }]);
 
     const list = (await bob.get(`${API}/tracks`)).body.items as Track[];
     expect(list.map((t) => [t.id, t.access])).toEqual([[created.track.id, "read"]]);

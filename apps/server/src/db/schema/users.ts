@@ -15,6 +15,8 @@ export const users = pgTable(
       .default("user"),
     canUpload: boolean("can_upload").notNull().default(false),
     timezone: text("timezone").notNull().default("UTC"),
+    /** What their shares show unless one has its own choice (`SHARE_OPTIONS` keys). */
+    shareFields: text("share_fields").array().notNull().default([]),
     createdAt: tstz("created_at").notNull().defaultNow(),
     updatedAt: tstz("updated_at").notNull().defaultNow(),
     disabledAt: tstz("disabled_at"),

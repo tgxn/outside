@@ -1,4 +1,4 @@
-// Processing config, versions and overrides (docs/06-api.md#tracks, docs/09-processing.md).
+// Processing config, versions and overrides, all for the owner only (docs/06-api.md#tracks, docs/09-processing.md).
 import { normaliseConfig } from "@outside/pipeline";
 import type { ProcessingConfig, TrackOverride, TrackProcessing, TrackVersion } from "@outside/shared";
 import { Router } from "express";
@@ -40,14 +40,14 @@ export function processingRoutes(ctx: AppContext): Router {
 
   r.get("/tracks/:id/processing", requireUser, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    await requireTrackAccess(ctx, userOf(req), id, "read");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     res.json(await processingOf(id));
   });
 
   // Saving bumps processing_rev and queues a full re-run (a run in progress restarts).
   r.put("/tracks/:id/processing", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    await requireTrackAccess(ctx, userOf(req), id, "write");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     const config = parseConfig(bodyOf(req));
     await ctx.pool.query(
       "UPDATE tracks SET processing = $2, processing_rev = processing_rev + 1, updated_at = now() WHERE id = $1",
@@ -59,7 +59,7 @@ export function processingRoutes(ctx: AppContext): Router {
 
   r.post("/tracks/:id/process", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    await requireTrackAccess(ctx, userOf(req), id, "write");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     await requestFullRun(ctx, id);
     res.status(202).end();
   });
@@ -75,21 +75,21 @@ export function processingRoutes(ctx: AppContext): Router {
 
   r.get("/tracks/:id/versions", requireUser, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    await requireTrackAccess(ctx, userOf(req), id, "read");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     res.json({ items: await versionsOf(id) });
   });
 
   r.post("/tracks/:id/versions/:vid/activate", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
     const vid = idParam(req, "vid", "Version");
-    await requireTrackAccess(ctx, userOf(req), id, "write");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     if (!(await activateVersion(ctx, id, vid))) throw notFound("Version");
     res.json((await versionsOf(id, vid))[0]);
   });
 
   r.get("/tracks/:id/overrides", requireUser, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    await requireTrackAccess(ctx, userOf(req), id, "read");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     const { rows } = await ctx.pool.query<TrackOverride>(
       `SELECT ${OVERRIDE_COLS} FROM track_overrides WHERE track_id = $1 ORDER BY from_ts`,
       [id],
@@ -101,7 +101,7 @@ export function processingRoutes(ctx: AppContext): Router {
   r.post("/tracks/:id/overrides", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
     const user = userOf(req);
-    await requireTrackAccess(ctx, user, id, "write");
+    await requireTrackAccess(ctx, user, id, "owner");
     const b = bodyOf(req);
     const fromTs = b.fromTs;
     const toTs = b.toTs;
@@ -131,7 +131,7 @@ export function processingRoutes(ctx: AppContext): Router {
   r.delete("/tracks/:id/overrides/:oid", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
     const oid = idParam(req, "oid", "Override");
-    await requireTrackAccess(ctx, userOf(req), id, "write");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
     const { rows } = await ctx.pool.query<{ fromTs: number }>(
       `DELETE FROM track_overrides WHERE id = $1 AND track_id = $2 RETURNING ${msOf("from_ts")} AS "fromTs"`,
       [oid, id],

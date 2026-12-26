@@ -94,7 +94,9 @@ export function TrackContentsDrawer({ track, onClose }: { track: Track; onClose:
             />
             <Stat label="Places visited" value={formatCount(c.placesVisited)} />
             <Stat label="Workouts" value={formatCount(c.activities)} />
-            <Stat label="Phone readings" value={formatCount(c.readings)} hint="battery, network, sensors" />
+            {c.readings !== null && (
+              <Stat label="Phone readings" value={formatCount(c.readings)} hint="battery, network, sensors" />
+            )}
             <Stat
               label="Days with data"
               value={formatCount(c.years.reduce((n, y) => n + y.days, 0))}
@@ -149,7 +151,7 @@ export function TrackContentsDrawer({ track, onClose }: { track: Track; onClose:
                 {formatCount(c.livePoints)} points uploaded by a device
               </Text>
             )}
-            {c.imports.length > 0 ? (
+            {c.imports && c.imports.length > 0 ? (
               <Table verticalSpacing={4}>
                 <Table.Thead>
                   <Table.Tr>
@@ -175,6 +177,7 @@ export function TrackContentsDrawer({ track, onClose }: { track: Track; onClose:
                 </Table.Tbody>
               </Table>
             ) : (
+              c.imports &&
               c.livePoints === 0 && (
                 <Text size="sm" c="dimmed">
                   Nothing yet.
@@ -186,7 +189,7 @@ export function TrackContentsDrawer({ track, onClose }: { track: Track; onClose:
           {c.version && (
             <Text size="xs" c="dimmed">
               Processed version from {formatDate(c.version.createdAt, tz)} (pipeline {c.version.pipelineVersion},{" "}
-              {c.version.status}). Tune it under Processing.
+              {c.version.status}).{track.access === "owner" && " Tune it under Processing."}
             </Text>
           )}
         </Stack>

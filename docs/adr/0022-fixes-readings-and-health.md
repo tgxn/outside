@@ -21,7 +21,7 @@ Three stores, by what the data is about:
 | `device_readings` | The phone or watch at a moment: battery, charging, network, air pressure, temperature, later sensors, as `data` jsonb | Track      | Opt-in, per item                             |
 | `health_records`  | Steps, heart rate, cadence, power                                                                                     | A user     | Never                                        |
 
-(The opt-in choices themselves are a separate change; until then a viewer sees a track's fixes and readings whole, as before.)
+What each share shows is chosen per share, from a default ([ADR 0023](0023-read-only-shares.md)).
 
 - **A registry names every attribute:** `METRICS` in `packages/shared/src/metrics.ts` gives each key its label, unit, store and whether it may be shared. A new phone sensor is an entry there and no migration. A key it doesn't know is kept and shown by its key, and is never shared.
 - **A reading taken with a fix has the fix's time,** so the two join exactly; one taken while still stands alone. Its key is `(track_id, ts)`. A second write for a moment adds the keys it lacks and never changes one that's there, so re-sending is harmless and the pressure can arrive after its fix.

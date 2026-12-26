@@ -189,7 +189,7 @@ describe("health data", () => {
       { key: "pressure", value: 1013.2, ts: T0 },
     ]);
     const bobId = (await bob.get(`${API}/auth/me`)).body.user.id as string;
-    await alice.put(`${API}/tracks/${trackId}/access`, { userId: bobId, access: "read" });
+    await alice.put(`${API}/tracks/${trackId}/access`, { userId: bobId, fields: null });
     const theirs = await detail(bob);
     expect(theirs.ts).toBe(T0);
     expect(theirs.health).toEqual([]);

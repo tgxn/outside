@@ -321,7 +321,7 @@ export class ServerSink implements ImportSink {
     // Records without a device never create a track (docs/adr/0016-tracks-hold-points.md).
     if (key === null && target?.kind !== "existing") return null;
     if (target?.kind === "existing") {
-      await requireTrackAccess(ctx, owner, target.trackId, "write");
+      await requireTrackAccess(ctx, owner, target.trackId, "owner");
       if (key !== null) {
         await this.run.setOrigin(key, target.trackId);
         this.tagged.add(key);

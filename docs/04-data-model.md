@@ -47,17 +47,18 @@ erDiagram
 
 ### `users`
 
-| Column                     | Type                           | Notes                                                               |
-| -------------------------- | ------------------------------ | ------------------------------------------------------------------- |
-| `id`                       | uuid PK                        |                                                                     |
-| `username`                 | citext UNIQUE NOT NULL         |                                                                     |
-| `display_name`             | text                           |                                                                     |
-| `password_hash`            | text NOT NULL                  | argon2id (`@node-rs/argon2`)                                        |
-| `role`                     | text NOT NULL                  | `admin` \| `user` (CHECK)                                           |
-| `can_upload`               | boolean NOT NULL default false | Allows creating devices and tracks and ingesting. Admins always can |
-| `timezone`                 | text NOT NULL default `'UTC'`  | IANA name. Sets day boundaries for `track_days`                     |
-| `created_at`, `updated_at` | timestamptz                    |                                                                     |
-| `disabled_at`              | timestamptz NULL               | Disabled users can't log in. Their devices get 403                  |
+| Column                     | Type                           | Notes                                                                                           |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `id`                       | uuid PK                        |                                                                                                 |
+| `username`                 | citext UNIQUE NOT NULL         |                                                                                                 |
+| `display_name`             | text                           |                                                                                                 |
+| `password_hash`            | text NOT NULL                  | argon2id (`@node-rs/argon2`)                                                                    |
+| `role`                     | text NOT NULL                  | `admin` \| `user` (CHECK)                                                                       |
+| `can_upload`               | boolean NOT NULL default false | Allows creating devices and tracks and ingesting. Admins always can                             |
+| `timezone`                 | text NOT NULL default `'UTC'`  | IANA name. Sets day boundaries for `track_days`                                                 |
+| `share_fields`             | text[] NOT NULL default `{}`   | What their shares show unless one has its own choice ([ADR 0023](adr/0023-read-only-shares.md)) |
+| `created_at`, `updated_at` | timestamptz                    |                                                                                                 |
+| `disabled_at`              | timestamptz NULL               | Disabled users can't log in. Their devices get 403                                              |
 
 ### `tracks`
 
@@ -80,7 +81,7 @@ A track can have several origin keys: `track_origins` (below).
 
 ### `track_access`
 
-`track_id` FK, `user_id` FK, `access` (`read` \| `write`). PK `(track_id, user_id)`. The owner always has implicit write access.
+Who a track is shared with; always read-only ([ADR 0023](adr/0023-read-only-shares.md)). `track_id` FK, `user_id` FK, `fields` text[] NULL. PK `(track_id, user_id)`. `fields` lists what this share shows besides position, time, speed, altitude and heading (`SHARE_OPTIONS` keys); NULL follows the owner's `users.share_fields`. The owner has no row.
 
 ### `devices`
 

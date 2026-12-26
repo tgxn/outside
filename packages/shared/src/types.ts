@@ -8,7 +8,8 @@ export type Role = "admin" | "user";
 export type TrackSourceType = "phone" | "import" | "ha" | "vehicle" | "watch" | "manual";
 export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
 export type NetworkType = "wifi" | "cell" | "none";
-export type TrackAccess = "owner" | "write" | "read";
+/** Shares are read-only (docs/adr/0023-read-only-shares.md): only the owner changes a track. */
+export type TrackAccess = "owner" | "read";
 export type TrackerMode = "off" | "significant" | "move" | "auto";
 /** When the phone uploads (docs/07-mobile-app.md#upload). `daily`: once a day, not after each fix. */
 export type UploadPolicy = "auto" | "daily" | "wifi" | "charging" | "manual";
@@ -59,6 +60,12 @@ export interface LoginRequest {
 export interface MeResponse {
   user: User;
   device: Device | null;
+  /** What your shares show unless one has its own choice (`SHARE_OPTIONS` keys). */
+  shareFields: string[];
+}
+
+export interface UpdateMeRequest {
+  shareFields: string[];
 }
 
 export interface CreateUserRequest {
@@ -125,12 +132,15 @@ export interface TrackContents {
   placesVisited: number;
   /** Workouts (GPX, FIT, TCX, Strava). */
   activities: number;
-  /** Phone and watch readings (battery, network, air pressure, …). */
-  readings: number;
+  /** Phone and watch readings (battery, network, air pressure, …); null if the share shows none. */
+  readings: number | null;
   /** Days with data per year (from the day summaries; raw points while the track has none). */
   years: { year: number; days: number; points: number; distanceM: number | null }[];
-  /** Imports that wrote to this track, newest first. Live uploads have no import. */
-  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[];
+  /**
+   * Imports that wrote to this track, newest first; null if the share doesn't show them. Live uploads
+   * have no import.
+   */
+  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[] | null;
   /** Points that came from a device or the API rather than an import. */
   livePoints: number;
 }
@@ -154,7 +164,13 @@ export interface UpdateTrackRequest {
 export interface TrackAccessEntry {
   userId: string;
   username: string;
-  access: "read" | "write";
+  /** What this share shows besides the basics (`SHARE_OPTIONS` keys); null follows your default. */
+  fields: string[] | null;
+}
+
+export interface ShareTrackRequest {
+  userId: string;
+  fields: string[] | null;
 }
 
 // ---------- track export (docs/adr/0020-track-export-format.md) ----------
@@ -458,6 +474,7 @@ export interface PointOut {
 }
 
 /** `GET /points/detail?track&ts`: everything known about one point, for the map's point popup. */
+/** On a shared track, what the share doesn't show is null (or missing, for readings). */
 export interface PointDetail {
   trackId: string;
   /** The raw point's time (the nearest to the asked time, within an hour). */
@@ -474,7 +491,7 @@ export interface PointDetail {
     src: string | null;
     act: string | null;
     actConf: number | null;
-    receivedAt: number;
+    receivedAt: number | null;
     extra: Record<string, unknown> | null;
   };
   /** Each reading key's value nearest the point (within 30 min), with the time it was taken. */
@@ -498,7 +515,7 @@ export interface PointDetail {
     placeName: string | null;
     distanceM: number | null;
   } | null;
-  /** The import that brought this point (null for live uploads). */
+  /** The import that brought this point (null for live uploads, or if the share doesn't show it). */
   import: { id: string; label: string; createdAt: number } | null;
 }
 
@@ -516,7 +533,7 @@ export interface PointsResponse {
 export interface RawPointOut extends PointOut {
   act: string | null;
   actConf: number | null;
-  receivedAt: number;
+  receivedAt: number | null;
   extra: Record<string, unknown> | null;
 }
 

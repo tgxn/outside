@@ -111,7 +111,7 @@ export function PointPopup({ snap, track, tz }: { snap: Snap; track: Track | und
         </Text>
       )}
       {d && <Details d={d} tz={tz} />}
-      {track && (
+      {track?.access === "owner" && (
         <Anchor
           size="xs"
           component={Link}
@@ -126,7 +126,7 @@ export function PointPopup({ snap, track, tz }: { snap: Snap; track: Track | und
 function Details({ d, tz }: { d: PointDetail; tz: string }) {
   const r = d.raw;
   const implied = d.prev && d.prev.dtMs > 0 ? formatKmh((d.prev.distM / (d.prev.dtMs / 1000)) * 3.6) : null;
-  const delay = d.import ? null : r.receivedAt - d.ts;
+  const delay = d.import || r.receivedAt === null ? null : r.receivedAt - d.ts;
   // A reading taken with the fix has its time; one from around it says when it was.
   const batt = d.readings.find((m) => m.key === "batt");
   const chg = d.readings.find((m) => m.key === "chg");
@@ -232,14 +232,15 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
         </>
       )}
 
-      <Divider />
+      {(r.src || d.import || r.receivedAt !== null) && <Divider />}
       <Stack gap={1}>
         {r.src && <Row k="Source">{r.src}</Row>}
-        {d.import ? (
+        {d.import && (
           <Row k="Imported">
             {d.import.label} · {formatFullDateTime(d.import.createdAt, tz, false)}
           </Row>
-        ) : (
+        )}
+        {!d.import && r.receivedAt !== null && (
           <Row k="Uploaded">
             {formatFullDateTime(r.receivedAt, tz, false)}
             {delay !== null && delay > 60_000 ? ` (${formatDuration(delay)} later)` : ""}

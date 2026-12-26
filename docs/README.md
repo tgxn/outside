@@ -46,6 +46,7 @@
 | [0020](adr/0020-track-export-format.md)                          | Moving a track between servers: one JSON file, read back by an importer      |
 | [0021](adr/0021-fresh-start.md)                                  | A fresh start in 0.4: one baseline migration, collections named as such      |
 | [0022](adr/0022-fixes-readings-and-health.md)                    | Fixes, phone readings and health records are three stores                    |
+| [0023](adr/0023-read-only-shares.md)                             | Shares are read-only, and each shows what its owner chose                    |
 
 ## Conventions used in these docs
 

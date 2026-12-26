@@ -33,11 +33,13 @@ export const qk = {
   versions: (id: string) => ["tracks", id, "versions"] as const,
   overrides: (id: string) => ["tracks", id, "overrides"] as const,
 
+  allPoints: ["points"] as const,
   /** A track's points over a range; without one, every range (live uploads refresh them). */
   points: (trackId: string, range?: string) =>
     range === undefined ? (["points", trackId] as const) : (["points", trackId, range] as const),
   pointDetails: ["point-detail"] as const,
   pointDetail: (trackId: string, ts: number) => ["point-detail", trackId, ts] as const,
+  allSegments: ["segments"] as const,
   segments: (trackId: string, range: string, source: "imported" | "all" = "imported") =>
     ["segments", trackId, source, range] as const,
   lines: (trackIds: string[], from: number, to: number, lod: Lod, alt: boolean) =>

@@ -280,7 +280,7 @@ describe("track export", () => {
     expect((await bob.get(`${API}/tracks/${device.track.id}/export`)).status).toBe(404);
     await alice.put(`${API}/tracks/${device.track.id}/access`, {
       userId: (await bob.get(`${API}/auth/me`)).body.user.id,
-      access: "read",
+      fields: null,
     });
     expect((await bob.get(`${API}/tracks/${device.track.id}/export`)).status).toBe(403);
   });

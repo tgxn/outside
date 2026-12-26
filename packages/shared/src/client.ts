@@ -58,6 +58,7 @@ import type {
   SegmentOut,
   SetupRequest,
   SetupStatus,
+  ShareTrackRequest,
   SyncPullResult,
   SyncPushRequest,
   SyncPushResult,
@@ -72,6 +73,7 @@ import type {
   UpdatePlaceRequest,
   UpdateCollectionRequest,
   FolderRequest,
+  UpdateMeRequest,
   UpdateTrackRequest,
   UpdateUserRequest,
   User,
@@ -154,6 +156,7 @@ export class ApiClient {
     login: (b: LoginRequest) => this.post<MeResponse>("/auth/login", b),
     logout: () => this.post<void>("/auth/logout"),
     me: () => this.get<MeResponse>("/auth/me"),
+    updateMe: (b: UpdateMeRequest) => this.patch<MeResponse>("/auth/me", b),
     changePassword: (b: { currentPassword: string; newPassword: string }) => this.post<void>("/auth/password", b),
     deviceLogin: (b: DeviceLoginRequest) => this.post<PairResult>("/auth/device-login", b),
   };
@@ -176,8 +179,9 @@ export class ApiClient {
     /** Download URL of the track as an Outside track export (`TrackExportFile`). Owner only. */
     exportUrl: (id: string) => this.url(`/tracks/${id}/export`),
     access: (id: string) => this.get<ListResponse<TrackAccessEntry>>(`/tracks/${id}/access`),
-    setAccess: (id: string, userId: string, access: "read" | "write" | null) =>
-      this.put<void>(`/tracks/${id}/access`, { userId, access }),
+    /** Share with a user, or change what their share shows. */
+    share: (id: string, b: ShareTrackRequest) => this.put<void>(`/tracks/${id}/access`, b),
+    unshare: (id: string, userId: string) => this.del<void>(`/tracks/${id}/access/${userId}`),
     processing: (id: string) => this.get<TrackProcessing>(`/tracks/${id}/processing`),
     /** Saves the config (bumps processing_rev) and queues a full re-run. */
     setProcessing: (id: string, config: ProcessingConfig) =>

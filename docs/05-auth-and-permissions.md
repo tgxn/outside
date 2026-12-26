@@ -66,29 +66,32 @@ There are two ways to pair a phone.
 
 ## Roles and permissions
 
-| Action                                               | admin            | user (`can_upload`) | user (no upload)   |
-| ---------------------------------------------------- | ---------------- | ------------------- | ------------------ |
-| Manage users, toggle `can_upload`, disable           | ✅               | ❌                  | ❌                 |
-| Create or pair devices (each creates its track)      | ✅               | ✅                  | ❌                 |
-| Create devices **on behalf of** another user         | ✅               | ❌                  | ❌                 |
-| Ingest points (device token)                         | ✅               | ✅                  | ❌                 |
-| Create tracks, run imports                           | ✅               | ✅                  | ❌                 |
-| View and edit own tracks, collections, places, notes | ✅               | ✅                  | ✅                 |
-| View tracks shared with them                         | ✅               | ✅                  | ✅                 |
-| Edit processing config of a track                    | owner or `write` | owner or `write`    | `write` share only |
-| Configure integrations (HA, MQTT)                    | ✅               | ❌                  | ❌                 |
+| Action                                               | admin | user (`can_upload`) | user (no upload) |
+| ---------------------------------------------------- | ----- | ------------------- | ---------------- |
+| Manage users, toggle `can_upload`, disable           | ✅    | ❌                  | ❌               |
+| Create or pair devices (each creates its track)      | ✅    | ✅                  | ❌               |
+| Create devices **on behalf of** another user         | ✅    | ❌                  | ❌               |
+| Ingest points (device token)                         | ✅    | ✅                  | ❌               |
+| Create tracks, run imports                           | ✅    | ✅                  | ❌               |
+| View and edit own tracks, collections, places, notes | ✅    | ✅                  | ✅               |
+| View tracks shared with them                         | ✅    | ✅                  | ✅               |
+| Change a track in any way, or export it              | owner | owner               | owner            |
+| Configure integrations (HA, MQTT)                    | ✅    | ❌                  | ❌               |
 
 - Admins **don't** automatically see other users' tracks. Accounts and devices are managed separately from data access. Data access comes from ownership or `track_access`.
 - A device token acts **as its user**, with one restriction: it can only ingest into its own track (`devices.track_id`). The ingest batch doesn't name a track at all.
 
 ### Sharing
 
-Tracks are shared; devices are not. Share with `PUT /tracks/:id/access { userId, access: 'read' | 'write' | null }`, or on the web with **Tracks → Edit & share**. `GET /users/directory` lists who you can share with.
+Tracks are shared; devices are not. Share on the web with **Tracks → Edit & share**, or with `PUT /tracks/:id/access { userId, fields }` and `DELETE /tracks/:id/access/:userId`. `GET /users/directory` lists who you can share with.
 
-For example, a partner shares their phone's track read-only with you. It then shows up in your tracks panel in their colour.
+For example, a partner shares their phone's track with you. It then shows up in your tracks panel in their colour.
 
-- `write` lets the other user rename or recolour the track.
-- Only the owner can delete the track or change who it's shared with.
+- **Shares are read-only** ([ADR 0023](adr/0023-read-only-shares.md)). Only the owner can change, process, import into, export or delete a track, or choose who sees it.
+- Position, time, speed, altitude and heading are always shared, with the track's visits and trips. **Everything else is opt-in:** accuracy & fix source, activity, battery & charging, network, air pressure, temperature, other imported details.
+- **Your default** (none of them, until you tick some) applies to every share that doesn't have its own choice, and changing it changes them all. A share's own choice stays as it is.
+- Health data is never shared.
+- A change applies at once, live positions included.
 
 ## TLS: private CA and self-signed endpoints
 

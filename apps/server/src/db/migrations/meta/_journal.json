@@ -36,6 +36,13 @@
       "when": 1798265686017,
       "tag": "0004_points_without_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798277198602,
+      "tag": "0005_share_fields",
+      "breakpoints": true
     }
   ]
 }

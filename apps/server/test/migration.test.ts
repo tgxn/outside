@@ -1,10 +1,12 @@
-// The move of battery and sensor values out of `points` (migration 0003), on a database of its own that
+// The move of battery and sensor values out of `points` (migration 0003), and shares becoming read-only
+// (0005), on a database of its own that
 // starts at the schema before it.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getImporter } from "@outside/importers";
+import { eq } from "drizzle-orm";
 import pg from "pg";
 import { v7, version } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -29,6 +31,7 @@ let oldDir: string;
 const owner = v7();
 const track = v7();
 const imp = v7();
+const friend = v7();
 
 async function onServer(sql: string): Promise<void> {
   const client = new pg.Client({ connectionString: TEST_DATABASE_URL });
@@ -60,12 +63,14 @@ beforeAll(async () => {
 
   const q = (sql: string, params: unknown[]) => ctx.pool.query(sql, params);
   await q("INSERT INTO users (id, username, password_hash, role) VALUES ($1, 'alice', 'x', 'admin')", [owner]);
+  await q("INSERT INTO users (id, username, password_hash) VALUES ($1, 'bob', 'x')", [friend]);
   await q("INSERT INTO imports (id, owner_id, files, status) VALUES ($1, $2, '[]', 'done')", [imp, owner]);
   await q(
     `INSERT INTO tracks (id, owner_id, name, source_type, color, origin_key, processing)
      VALUES ($1, $2, 'Edge 530', 'import', '#2f9e44', 'tcx:edge-530:3333', '{"preset":"balanced","stages":[]}')`,
     [track, owner],
   );
+  await q("INSERT INTO track_access (track_id, user_id, access) VALUES ($1, $2, 'write')", [track, friend]);
   await q("INSERT INTO track_origins (owner_id, origin_key, track_id) VALUES ($1, 'tcx:edge-530:3333', $2)", [
     owner,
     track,
@@ -135,7 +140,7 @@ describe("moving values out of points", () => {
       again,
       owner,
     ]);
-    const [user] = await ctx.db.select().from(users);
+    const [user] = await ctx.db.select().from(users).where(eq(users.id, owner));
     const state = new RunState(ctx, again, user!, {});
     const tcx = getImporter("tcx")!;
     const sink = new ServerSink(
@@ -155,5 +160,14 @@ describe("moving values out of points", () => {
     expect(state.stats).toMatchObject({ duplicates: { points: 2, activities: 1, health: 3 } });
     expect(state.stats.inserted.health ?? 0).toBe(0);
     expect((await ctx.pool.query("SELECT 1 FROM health_records")).rowCount).toBe(5);
+  });
+});
+
+describe("shares", () => {
+  it("stay, read-only, and follow a default that shows nothing more", async () => {
+    expect((await ctx.pool.query("SELECT * FROM track_access")).rows).toEqual([
+      { track_id: track, user_id: friend, fields: null },
+    ]);
+    expect((await ctx.pool.query("SELECT DISTINCT share_fields FROM users")).rows).toEqual([{ share_fields: [] }]);
   });
 });
