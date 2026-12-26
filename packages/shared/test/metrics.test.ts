@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatMetric,
   HEALTH_METRICS,
+  isPhoneOrigin,
   isShared,
   metricInfo,
   metricLabel,
@@ -44,6 +45,14 @@ describe("the metric registry", () => {
     expect(Object.keys(METRICS).filter((k) => isShared(k, none))).toEqual(["spd", "alt", "brg"]);
     expect([isShared("chg", new Set(["batt"])), isShared("chg", new Set(["chg"]))]).toEqual([true, false]);
     expect([isShared("hr", new Set(["hr"])), isShared("lux", new Set(["lux"]))]).toEqual([false, false]);
+  });
+
+  it("knows the phone's own step counter by either name Health Connect gives it", () => {
+    expect(["android", "com.android.healthconnect.phone.jd5bdd37", "com.example.watch"].map(isPhoneOrigin)).toEqual([
+      true,
+      true,
+      false,
+    ]);
   });
 
   it("formats known keys with their unit, and unknown ones as they are", () => {

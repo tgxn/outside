@@ -34,7 +34,7 @@ Internal packages export TypeScript source (`"exports": "./src/index.ts"`). Ther
 6. **Units.** Metres, metres per second, degrees (bearing clockwise from north), battery as a percentage.
 7. **Validate only at the edges.** zod is used for env config, ingest and sync payloads, external file and Home Assistant parsing. Shared TS types are the contract everywhere else. Don't add zod to ordinary CRUD.
 8. **`@outside/pipeline` stays pure.** It must run in both the browser and the worker: no Node or DOM types, and from `@outside/shared` it imports only `@outside/shared/types` (the main entry pulls in the fetch client).
-9. **The mobile tracker never deletes unsent fixes.** Rejected fixes go to a dead-letter table, never to `/dev/null`.
+9. **The mobile tracker never deletes unsent fixes or readings.** Rejected ones go to a dead-letter table, never to `/dev/null`. Health data stays in Health Connect: the bookmark moves only once the server has confirmed.
 10. **Schema changes go only through drizzle-kit migrations.** Never hand-edit the database.
 11. **Ingest is idempotent.** `points` has PK `(track_id, ts)`, and inserts use `ON CONFLICT DO NOTHING`. `device_readings` (same PK) only gains missing keys; `health_records` change only for a newer `modified_at`.
 12. **Importers drop nothing.** Keep every field the source gives: places keep the source's whole record in `places.details` and its own date in `source_ts`; layer features keep all properties. Map the useful fields onto columns too, but never instead.

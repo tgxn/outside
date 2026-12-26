@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { AppState, useColorScheme } from "react-native";
 import { PaperProvider } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { Tracker } from "../modules/outside-tracker";
 import { SessionProvider, useSession } from "../src/session";
 import { setSyncApi, syncNow } from "../src/sync";
 import { appThemes } from "../src/theme";
@@ -17,15 +18,19 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false } },
 });
 
-/** Sync triggers: when paired, on app foreground, and when connectivity comes back. */
+/** Sync triggers: when paired, on app foreground (with health data that is due), and when connectivity comes back. */
 function SyncTriggers() {
   const { api } = useSession();
   useEffect(() => {
     setSyncApi(api);
     if (!api) return;
     const run = () => void syncNow().catch(() => undefined);
-    run();
-    const appState = AppState.addEventListener("change", (s) => s === "active" && run());
+    const opened = () => {
+      run();
+      void Tracker.appOpened().catch(() => undefined); // health data that's due
+    };
+    opened();
+    const appState = AppState.addEventListener("change", (s) => s === "active" && opened());
     let wasConnected = true;
     const net = NetInfo.addEventListener((s) => {
       if (s.isConnected && !wasConnected) run();

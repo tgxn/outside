@@ -10,12 +10,56 @@
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+  <!-- Health Connect: read only, and asked for only when a health switch is turned on. -->
+  <uses-permission android:name="android.permission.health.READ_STEPS" />
+  <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+  <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
+  <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
+
+  <!-- Health Connect's own app (Android 13 and lower), and the names of the apps that write to it. -->
+  <queries>
+    <package android:name="com.google.android.apps.healthdata" />
+    <intent>
+      <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+      <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+    </intent>
+  </queries>
 
   <application>
     <service
       android:name="net.tgxn.outside.tracker.TrackerService"
       android:exported="false"
       android:foregroundServiceType="location" />
+
+    <receiver
+      android:name="net.tgxn.outside.tracker.StillReadingReceiver"
+      android:exported="false" />
+
+    <!-- What Health Connect's permission screen links to. Without it, Android refuses the permissions. -->
+    <activity
+      android:name="net.tgxn.outside.tracker.HealthPrivacyActivity"
+      android:exported="true"
+      android:label="Health data in Outside"
+      android:theme="@android:style/Theme.DeviceDefault.Light">
+      <intent-filter>
+        <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+      </intent-filter>
+    </activity>
+    <activity-alias
+      android:name="net.tgxn.outside.tracker.HealthPermissionUsage"
+      android:exported="true"
+      android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+      android:targetActivity="net.tgxn.outside.tracker.HealthPrivacyActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+        <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+      </intent-filter>
+    </activity-alias>
 
     <receiver
       android:name="net.tgxn.outside.tracker.BootReceiver"

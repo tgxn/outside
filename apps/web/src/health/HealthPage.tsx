@@ -1,7 +1,7 @@
 // What health data Outside holds about you, by where it came from (docs/adr/0022-fixes-readings-and-health.md).
 // It belongs to you, not to a track, and is never shared.
 import { Alert, Anchor, Button, Loader, Paper, Stack, Table, Text, Title } from "@mantine/core";
-import { type HealthSource, type HealthSummaryRow, metricLabel } from "@outside/shared";
+import { type HealthSource, type HealthSummaryRow, isPhoneOrigin, metricLabel } from "@outside/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, errorMessage, notifyError, qk } from "../api";
@@ -9,6 +9,7 @@ import { useUser } from "../auth/session";
 import { formatCount, formatDate } from "../lib/format";
 
 const SOURCE_LABEL: Record<HealthSource, string> = { "health-connect": "Health Connect", import: "Imported workouts" };
+const originLabel = (origin: string) => (isPhoneOrigin(origin) ? "the phone itself" : origin);
 
 export function HealthPage() {
   const tz = useUser().timezone;
@@ -26,7 +27,7 @@ export function HealthPage() {
   const rows = summary.data?.items ?? [];
 
   function confirmRemove(r: HealthSummaryRow) {
-    const from = `${SOURCE_LABEL[r.source]}${r.origin ? ` (${r.origin})` : ""}`;
+    const from = `${SOURCE_LABEL[r.source]}${r.origin ? ` (${originLabel(r.origin)})` : ""}`;
     if (window.confirm(`Delete all ${metricLabel(r.metric).toLowerCase()} from ${from}? This can't be undone.`))
       remove.mutate(r);
   }
@@ -35,7 +36,8 @@ export function HealthPage() {
     <Stack maw={1100}>
       <Title order={2}>Health data</Title>
       <Text c="dimmed" size="sm">
-        Heart rate, cadence and power from workouts you{" "}
+        Steps and heart rate from Health Connect on your phone (choose them in the app under Settings → What this phone
+        sends), and heart rate, cadence and power from workouts you{" "}
         <Anchor component={Link} to="/imports" size="sm">
           import
         </Anchor>
@@ -68,7 +70,7 @@ export function HealthPage() {
                       <Text size="sm">{SOURCE_LABEL[r.source]}</Text>
                       {r.origin && (
                         <Text size="xs" c="dimmed">
-                          {r.origin}
+                          {originLabel(r.origin)}
                         </Text>
                       )}
                     </Table.Td>

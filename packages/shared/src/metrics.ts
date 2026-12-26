@@ -56,6 +56,14 @@ export const HEALTH_METRICS = ["steps", "hr", "cad", "power"] as const;
 export type HealthMetric = (typeof HEALTH_METRICS)[number];
 export const isHealthMetric = (k: string): k is HealthMetric => (HEALTH_METRICS as readonly string[]).includes(k);
 
+/**
+ * How a phone's own step counter is named among a metric's sources. Health Connect calls it `android`, or
+ * since June 2026 a made-up package that differs per phone (docs/07-mobile-app.md#health-connect).
+ */
+export const PHONE_SOURCE = "phone";
+export const isPhoneOrigin = (origin: string): boolean =>
+  origin === "android" || origin.startsWith("com.android.healthconnect.phone.");
+
 /** What the registry knows about a key; undefined for one it doesn't (kept, and shown by its key). */
 export const metricInfo = (key: string): MetricInfo | undefined =>
   Object.hasOwn(METRICS, key) ? METRICS[key as MetricKey] : undefined;

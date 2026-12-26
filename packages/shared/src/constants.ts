@@ -93,4 +93,27 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   upload: { policy: "auto", minIntervalS: 60, batchSize: 500 },
   retainSentDays: 30,
   heartbeatMinutes: 30,
+  collect: {
+    battery: true,
+    network: true,
+    pressure: true,
+    stillMinutes: 15,
+    health: {
+      steps: { on: false, sources: [] },
+      hr: { on: false, sources: [] },
+      history: false,
+      send: "hourly",
+    },
+  },
 };
+
+/** A stored config with defaults for the settings it was saved without (added since). */
+export function withConfigDefaults(config: Partial<DeviceConfig> | null | undefined): DeviceConfig {
+  const d = DEFAULT_DEVICE_CONFIG;
+  const collect = config?.collect;
+  return {
+    ...d,
+    ...config,
+    collect: { ...d.collect, ...collect, health: { ...d.collect.health, ...collect?.health } },
+  };
+}

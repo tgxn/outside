@@ -277,6 +277,29 @@ export interface UserDirectoryEntry {
 
 // ---------- devices ----------
 
+/** Whether a health metric is read from Health Connect, and which of its sources are sent. */
+export interface HealthChoice {
+  on: boolean;
+  /** App package names, and `PHONE_SOURCE` for the phone's own step counter. */
+  sources: string[];
+}
+
+/** What the phone records and sends besides its location (docs/07-mobile-app.md#what-the-phone-sends). */
+export interface CollectConfig {
+  battery: boolean;
+  network: boolean;
+  pressure: boolean;
+  /** Take readings this often while the phone is still; 0 = only with a fix. */
+  stillMinutes: number;
+  health: {
+    steps: HealthChoice;
+    hr: HealthChoice;
+    /** Read what Health Connect has from before the last 30 days too. */
+    history: boolean;
+    send: "hourly" | "daily" | "manual";
+  };
+}
+
 export interface DeviceConfig {
   mode: TrackerMode;
   modes: {
@@ -287,6 +310,7 @@ export interface DeviceConfig {
   upload: { policy: UploadPolicy; minIntervalS: number; batchSize: number };
   retainSentDays: number;
   heartbeatMinutes: number;
+  collect: CollectConfig;
 }
 
 export interface DeviceStatus {

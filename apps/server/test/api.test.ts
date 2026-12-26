@@ -1,4 +1,13 @@
-import type { CreateDeviceResult, Device, IngestResult, PairResult, PointsResponse, Track } from "@outside/shared";
+import {
+  type CreateDeviceResult,
+  DEFAULT_DEVICE_CONFIG,
+  type Device,
+  type IngestResult,
+  type PairResult,
+  PHONE_SOURCE,
+  type PointsResponse,
+  type Track,
+} from "@outside/shared";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setupTestEnv, type TestEnv, webAgent } from "./helpers";
@@ -178,6 +187,22 @@ describe("devices own their tracks", () => {
     expect(res.body).toMatchObject({ configRev: 2, config: { mode: "move", upload: { policy: "auto" } } });
     const next = await ingest(paired.token, [pt(40)]);
     expect(next.body.configRev).toBe(2);
+  });
+
+  it("fills in settings a device was saved without, and keeps what it sends", async () => {
+    const device = () => request(env.app).get(`${API}/device/config`).set("Authorization", `Bearer ${paired.token}`);
+    await env.ctx.pool.query("UPDATE devices SET config = config - 'collect' WHERE id = $1", [created.device.id]);
+    expect((await device()).body.config.collect).toEqual(DEFAULT_DEVICE_CONFIG.collect);
+    const collect = {
+      ...DEFAULT_DEVICE_CONFIG.collect,
+      battery: false,
+      health: { ...DEFAULT_DEVICE_CONFIG.collect.health, steps: { on: true, sources: [PHONE_SOURCE] } },
+    };
+    await request(env.app)
+      .patch(`${API}/device/config`)
+      .set("Authorization", `Bearer ${paired.token}`)
+      .send({ config: { collect } });
+    expect((await device()).body.config).toMatchObject({ mode: "move", collect });
   });
 
   it("keeps device and track names in sync", async () => {
