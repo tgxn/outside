@@ -6,16 +6,23 @@ This is the order things get built in. Each step leaves something usable from en
 
 Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built; 3e was dropped. Outside is now the primary tracker: OwnTracks is retired, and the OwnTracks and Google Timeline histories are imported. The phone's map has caught up with much of the web's ([so far](#phone-catch-up-so-far)).
 
-**Next, in order:**
+**Next, in order** (re-prioritised 2026-12-26; one PR per item):
 
-1. **Remove what isn't used:** the imported Google visits and trips are unreliable and the track itself is enough. What goes is still to be settled; stay and move detection in processing remains, because cleaning and visits to places use it.
-2. **Collections' lines and areas on the phone's map**, so imported My Maps show in full, styled like the web.
-3. **Phone map and editors, closer to the web:** show/hide per track in the Map layers panel (your own on, shared off); a collection picker and favourite in the place and note editors.
-4. **Drawing lines and areas on the web** (moved from step 7), and renaming them.
-5. **Pictures and voice notes:** a long-press note on the phone can take pictures and record audio, offline too, and both show on the web. Files go under `DATA_DIR/media`. Needs a design first: upload and offline queue, size limits, and who can read a file.
-6. **Visits to your places** (user's idea, 2026-12-26): draw a circle on the map, name it ("Sam's house", "The pub"), and the time spent inside shows as a visit ("At the pub, 19:10–22:40"). Processing already matches stays to the nearest place within its `radius_m`. To build: drawing and resizing the circle on the web, the visits list showing these instead of Google's, matching past stays again when a circle is added or changed, and only circles you drew counting, so an imported saved place you happened to stop near doesn't. Place names also need hiding on shared tracks: `visibleSegment` passes them through today.
+1. **Phone catch-up:**
+   1. Collections' lines and areas on the map, so imported My Maps show in full, styled like the web.
+   2. Show/hide per track in the Map layers panel (your own on, shared off).
+   3. Google's visited places hidden from the Notes & Places list, as on the web.
+   4. A collection picker and favourite in the place and note editors.
+2. **Clean-up:**
+   1. Remove what isn't used: Google's imported trips, the workout importers and their table, colouring by activity. To be agreed before anything stored is deleted. Google's visits stay until visits to your places work; stay and move detection stays for good, because cleaning and those visits use it.
+   2. `server_modules`: server modules by domain (collections, tracks).
+   3. `web_split_pages`: the big pages and the map view in pieces, one confirm dialog, loading and error states.
+3. **New features:**
+   1. Drawing on the web: lines, areas and circles (moved from step 7), and renaming them.
+   2. Visits to your places (user's idea, 2026-12-26): name a circle ("Sam's house", "The pub") and the time spent inside shows as a visit ("At the pub, 19:10–22:40"). Processing already matches stays to the nearest place within its `radius_m`. To build: the visits list showing these, with Google's only where there are too few points to find a stay; matching past stays again when a circle is added or changed; and only circles you drew counting, so an imported saved place you happened to stop near doesn't. Place names also need hiding on shared tracks: `visibleSegment` passes them through today.
+   3. Pictures and voice notes: a long-press note on the phone can take pictures and record audio, offline too, and both show on the web. Files go under `DATA_DIR/media`. Needs a design first: upload and offline queue, size limits, and who can read a file.
 
-**Later:** copying some data to Home Assistant over MQTT ([step 6](#6-home-assistant)), once points and metrics have settled; steps 5 and 7; `server_modules` and `web_split_pages` from the [cleanup](#cleanup-2026-12-08), after the removals.
+**Later:** copying some data to Home Assistant over MQTT ([step 6](#6-home-assistant)), once points and metrics have settled; steps 5 and 7.
 
 **Not planned unless asked for again** (2026-12-26): deleting a time range of raw points, custom processing presets, speed, elevation and activity colouring on the phone (the phone stays simpler than the web), and activities cut from a track.
 
@@ -188,7 +195,7 @@ A review of the docs against the code, and of the code for clarity, before new f
 - **Hardening** (2026-12-26), after a review of what someone without an account can do: JSON bodies are read only for signed-in callers (16 KB on the open routes) and never compressed, so tiny requests can't stall the server; password guesses at one account go one at a time, without keeping the owner out; `TRUST_PROXY` is off by default; the phone names the server and asks before pairing ([05](05-auth-and-permissions.md#threat-notes)).
 - **Phone sensors** (`phone_sensors`, 2026-12-26; needs a preview build and testing on the phone): **Settings → What this phone sends** chooses battery, network and air pressure (with each fix, and every 15 min while still), and steps and heart rate from Health Connect with their sources ([07](07-mobile-app.md#what-the-phone-sends)). Upgrade the server first: an older one takes only the fixes. The app now needs Android 8.
 - **API and data model docs** (2026-12-26): [06](06-api.md) and [04](04-data-model.md) rewritten to be read, and checked against the routes and schema.
-- **Later:** `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
+- **Still to come:** `server_modules`, `web_split_pages`, and removing what isn't used ([above](#where-things-stand-2026-12-26)).
 
 ### 4. Processing + editor (built 2026-12-03; tuning on your known-bad days is yours)
 
