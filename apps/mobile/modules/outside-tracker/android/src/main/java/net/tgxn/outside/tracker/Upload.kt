@@ -31,22 +31,26 @@ internal object UploadScheduler {
   /** After each fix: debounced by upload.minIntervalS. KEEP means an already-pending run absorbs this one. */
   fun onNewFix(context: Context) {
     val cfg = TrackerPrefs(context).config
-    if (cfg.uploadPolicy == "manual" || cfg.uploadPolicy == "interval") return
+    if (cfg.uploadPolicy == "manual" || cfg.uploadPolicy == "daily") return
     val now = System.currentTimeMillis()
     val delay = (lastScheduledAt + cfg.uploadMinIntervalS * 1000 - now).coerceAtLeast(0)
     lastScheduledAt = now + delay
     enqueue(context, cfg.uploadPolicy, delay, ExistingWorkPolicy.KEEP)
   }
 
-  /** "Flush now" from the app: replace any pending run with an immediate one (network required). */
+  /** "Upload now" in the app: replace any pending run with an immediate one (network required, whatever the policy). */
   fun flushNow(context: Context) {
     enqueue(context, "auto", 0, ExistingWorkPolicy.REPLACE)
   }
 
-  /** Every 15 min (WorkManager's minimum), under the policy's constraints. Safety net for everything else. */
+  /**
+   * Every 15 min (WorkManager's minimum) under the policy's constraints, a safety net for the uploads after each
+   * fix; for "daily" it's the only upload, every 24 h. None for "manual". UPDATE applies a changed period too.
+   */
   fun ensurePeriodic(context: Context) {
     val cfg = TrackerPrefs(context).config
-    val req = PeriodicWorkRequestBuilder<UploadWorker>(15, TimeUnit.MINUTES)
+    val periodMinutes = if (cfg.uploadPolicy == "daily") 24L * 60 else 15L
+    val req = PeriodicWorkRequestBuilder<UploadWorker>(periodMinutes, TimeUnit.MINUTES)
       .setConstraints(constraints(if (cfg.uploadPolicy == "manual") "auto" else cfg.uploadPolicy))
       .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
       .build()

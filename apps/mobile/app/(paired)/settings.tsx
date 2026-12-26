@@ -43,7 +43,6 @@ interface Check {
 
 function checks(s: TrackerStatus): Check[] {
   const p = s.permissions;
-  const lastFixAge = s.lastFix ? Date.now() - s.lastFix.ts : Infinity;
   return [
     {
       key: "fine",
@@ -92,10 +91,11 @@ function checks(s: TrackerStatus): Check[] {
       fix: { label: "Restart", run: async () => void (await Tracker.start()) },
     },
     {
+      // Its age alone isn't a problem: a still phone records nothing (the modes' minimum distance).
       key: "fresh",
-      ok: !s.running || lastFixAge < 20 * 60_000,
+      ok: !s.running || s.lastFix !== null,
       title: "Recent fix",
-      hint: s.lastFix ? `Last fix ${formatAgo(s.lastFix.ts)}` : "No fix yet",
+      hint: s.lastFix ? `Last fix ${formatAgo(s.lastFix.ts)} · none while the phone is still` : "No fix yet",
     },
     {
       key: "server",
@@ -116,12 +116,21 @@ function checks(s: TrackerStatus): Check[] {
   ];
 }
 
-const POLICY_HELP: Partial<Record<UploadPolicy, string>> = {
-  auto: "Uploads whenever there's a network connection.",
-  wifi: "Uploads only on Wi-Fi (or another unmetered network).",
-  charging: "Uploads only while charging and online.",
-  manual: "Uploads only when you tap Upload now.",
-};
+/** The modes as the app names them (docs/07-mobile-app.md#tracking-modes). */
+const MODES: { value: Exclude<TrackerMode, "off">; label: string }[] = [
+  { value: "significant", label: "Saver" },
+  { value: "auto", label: "Auto" },
+  { value: "move", label: "Precise" },
+];
+const modeLabel = (mode: TrackerMode) => MODES.find((m) => m.value === mode)?.label ?? "Off";
+
+const POLICIES: { value: UploadPolicy; label: string; help: string }[] = [
+  { value: "auto", label: "Any", help: "Uploads whenever there's a network connection." },
+  { value: "wifi", label: "Wi-Fi", help: "Uploads only on Wi-Fi (or another unmetered network)." },
+  { value: "charging", label: "Charger", help: "Uploads only while charging and online." },
+  { value: "daily", label: "Daily", help: "Uploads once a day on any network, or when you tap Upload now." },
+  { value: "manual", label: "Manual", help: "Uploads only when you tap Upload now." },
+];
 
 const OK_COLOR = "#2f9e44";
 const PROBLEM_COLOR = "#e8590c";
@@ -165,7 +174,7 @@ export default function SettingsScreen() {
     try {
       const r = await api.device.saveConfig({ upload: { ...config.upload, policy } });
       await Tracker.setConfig(JSON.stringify(r.config), r.configRev);
-      setMessage(`Upload policy: ${policy}`);
+      setMessage(`Uploads: ${POLICIES.find((p) => p.value === policy)?.label ?? policy}`);
     } catch {
       setMessage("Can't reach the server; upload policy is changed from a connected phone or the web");
     }
@@ -218,7 +227,7 @@ export default function SettingsScreen() {
                   <View style={{ flex: 1 }}>
                     <Text variant="titleLarge">{status.enabled ? "Recording" : "Not recording"}</Text>
                     <Text variant="bodyMedium" style={styles.muted}>
-                      {status.running ? `Service running · mode ${status.mode}` : "Service stopped"}
+                      {status.running ? `Service running · ${modeLabel(status.mode)} mode` : "Service stopped"}
                     </Text>
                   </View>
                   <Switch
@@ -229,11 +238,7 @@ export default function SettingsScreen() {
                 <SegmentedButtons
                   value={status.mode === "off" ? "auto" : status.mode}
                   onValueChange={(v) => void setMode(v as TrackerMode)}
-                  buttons={[
-                    { value: "significant", label: "Saver" },
-                    { value: "auto", label: "Auto" },
-                    { value: "move", label: "Precise" },
-                  ]}
+                  buttons={MODES}
                 />
                 {fix ? (
                   <Text>
@@ -300,16 +305,12 @@ export default function SettingsScreen() {
                   {status.lastUpload.error ? ` (${status.lastUpload.error})` : ""}
                 </Text>
                 <SegmentedButtons
+                  density="small"
                   value={config.upload.policy}
                   onValueChange={(v) => void setPolicy(v as UploadPolicy)}
-                  buttons={[
-                    { value: "auto", label: "Any" },
-                    { value: "wifi", label: "Wi-Fi" },
-                    { value: "charging", label: "Charger" },
-                    { value: "manual", label: "Manual" },
-                  ]}
+                  buttons={POLICIES.map(({ value, label }) => ({ value, label }))}
                 />
-                <Text variant="bodySmall">{POLICY_HELP[config.upload.policy] ?? ""}</Text>
+                <Text variant="bodySmall">{POLICIES.find((p) => p.value === config.upload.policy)?.help ?? ""}</Text>
               </Card.Content>
               <Card.Actions>
                 {q.deadLetter > 0 && (

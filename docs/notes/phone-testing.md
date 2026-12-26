@@ -30,17 +30,17 @@ The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for te
 2. In the app: **Scan QR**, and point it at the code on the web.
    - If the QR's server URL isn't reachable (e.g. `PUBLIC_URL` was still `localhost`), use **Code** instead: type the server URL and the code.
    - Or **Log in** with your username and password to create a device from the phone.
-3. The app opens on **Tracking**. Work through the **health checklist** until it's all green:
+3. The app opens **Settings** over the map. Work through **Permissions & health** until it says OK:
    - precise location
    - background location: choose **"Allow all the time"**
    - notifications
    - battery optimisation off
-4. Turn **Recording** on. A recording notification appears: the activity, then coordinates, accuracy (±m) and any pending count.
+4. Turn recording on with the switch at the top of Settings. A recording notification appears: the activity, then coordinates, accuracy (±m) and any pending count.
 
 ## 4. Quick smoke test
 
 - Walk around for a few minutes in **Precise** mode.
-- **Tracking:** "Last fix" updates, and "Upload queue" drains after about a minute.
+- **Settings:** "Last fix" updates, and the unsent count under **Uploads** drains after about a minute.
 - **Web map:** your track appears for today and updates live.
 - **The map** on the phone: today's line, with any unsent tail in the same colour but faded.
 - **Notes:** long-press the map → Note → save. It syncs and appears in the server data (`GET /api/v1/sync`).
@@ -48,7 +48,7 @@ The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for te
 
 ## 5. Reliability tests
 
-From [07 Mobile app](../07-mobile-app.md#reliability-test-plan). Compare the phone's count (Tracking → queue, or Debug → Uploads) with the track's point count on the web.
+From [07 Mobile app](../07-mobile-app.md#reliability-test-plan). Compare the phone's count (Settings → Uploads, or Debug log → Uploads) with the track's point count on the web.
 
 | #   | Scenario                                             | Pass criteria                                                       | Result | Notes |
 | --- | ---------------------------------------------------- | ------------------------------------------------------------------- | ------ | ----- |
@@ -58,7 +58,7 @@ From [07 Mobile app](../07-mobile-app.md#reliability-test-plan). Compare the pho
 | 4   | Reboot the phone                                     | Tracking resumes without opening the app (Debug log: "boot")        |        |       |
 | 5   | Doze: screen off and still overnight, then walk      | Fixes resume within one interval of moving                          |        |       |
 | 6   | Off-VPN / away from home all day                     | Uploads fail quietly ("unreachable"), queue holds, drains on return |        |       |
-| 7   | Revoke the device on the web, then re-pair           | "Device authorised" goes red; queue keeps growing; re-pair uploads  |        |       |
+| 7   | Revoke the device on the web, then re-pair           | "Device authorised" warns; queue keeps growing; re-pair uploads     |        |       |
 | 8   | 7 days side-by-side with OwnTracks                   | Coverage ≥ OwnTracks; no unexplained gaps > 15 min while moving     |        |       |
 | 9   | Battery use in Auto mode on a normal day             | < 5 %/day attributable to Outside                                   |        |       |
 

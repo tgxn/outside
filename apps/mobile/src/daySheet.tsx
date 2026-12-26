@@ -1,13 +1,15 @@
 // The map's bottom sheet: the days shown (a day, week, month, year or any range of days), with arrows that
 // step by the same unit and jump to the previous/next one with data, then whatever the map passes in (the
 // legend and the live row). Drag it up, or tap its handle or the title, to open the presets, calendar and
-// histogram (src/dayCalendar.tsx); picking there shows it and closes the sheet. Back closes it too. Plain PanResponder + Animated,
-// so no native gesture library: the sheet slides on the native driver, the drag runs in JS. It sits above the
-// system navigation bar, whose strip is filled in the sheet's colour (over the calendar waiting below). The strip
-// takes the touches that land on it, so a swipe up from the bottom edge to go home or switch apps never reaches
-// the sheet, and a drag the system takes over anyway (it cancels the touch) puts the sheet back where it was.
+// histogram (src/dayCalendar.tsx); picking there shows it and closes the sheet. Back closes it too, while the map
+// is on top. Plain PanResponder + Animated, so no native gesture library: the sheet slides on the native driver,
+// the drag runs in JS. It sits above the system navigation bar, whose strip is filled in the sheet's colour (over
+// the calendar waiting below). The strip takes the touches that land on it, so a swipe up from the bottom edge to
+// go home or switch apps never reaches the sheet, and a drag the system takes over anyway (it cancels the touch)
+// puts the sheet back where it was.
 import { type DayRangeSel, nextRange, rangeUnit, stepRange } from "@outside/shared";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, StyleSheet, View } from "react-native";
 import { IconButton, Surface, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,7 +30,7 @@ interface Props {
   onSelect: (sel: DayRangeSel) => void;
   /** The previous or next day, week, month… (the selection's unit) with data. */
   onJump: (dir: "prev" | "next") => void;
-  /** Buttons that ride above the sheet (the map's FABs). */
+  /** Buttons that ride above the sheet (the map's own, such as locate). */
   buttons: ReactNode;
   /** The closed sheet's height, which the map keeps the day's tracks clear of. */
   onClosedHeight: (h: number) => void;
@@ -89,14 +91,17 @@ export function DaySheet({
     });
   }, [pos, snap]);
 
-  useEffect(() => {
-    if (!open) return;
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      snap(false);
-      return true;
-    });
-    return () => sub.remove();
-  }, [open, snap]);
+  // Only while the map is on top: under Settings, an editor or the debug log, Back belongs to that screen.
+  useFocusEffect(
+    useCallback(() => {
+      if (!open) return;
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        snap(false);
+        return true;
+      });
+      return () => sub.remove();
+    }, [open, snap]),
+  );
 
   return (
     <>

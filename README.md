@@ -20,9 +20,10 @@ Outside is a self-hosted system for recording, cleaning and exploring where you'
 - **Android app:**
   - our own Kotlin tracker (foreground service, on-phone queue, WorkManager uploader, restart after boot)
   - pairing by QR, code or login
-  - Tracking tab with a health checklist
-  - Map tab showing every track you can read for a day, plus unsent points
-  - offline notes and places that sync
+  - the map as the home screen: every track you can read for a day, a week, a month, a year or any range, plus unsent points, and your places and notes with the web's markers
+  - a day sheet along the bottom with a calendar heatmap, and a live speed, heading and altitude row
+  - a Settings panel with tracking, the health checklist and the upload queue
+  - Notes & Places and Map layers panels; offline notes and places that sync
 
 The design lives in [docs/](docs/README.md). Start with [00 Vision & scope](docs/00-vision-and-scope.md), then [01 Architecture](docs/01-architecture.md).
 
@@ -74,7 +75,7 @@ apps/mobile          @outside/mobile      Expo Android app + outside-tracker    
 packages/shared      @outside/shared      API types, constants, typed client       ✅
 packages/map-styles  @outside/map-styles  MapLibre themes shared by web + mobile   ✅
 packages/importers   @outside/importers   streaming import parsers                 ✅
-packages/pipeline    @outside/pipeline    pure-TS track processing                 (step 4)
+packages/pipeline    @outside/pipeline    pure-TS track processing                 ✅
 docs/                design docs and ADRs
 docker/              dev + production compose files, image entrypoint; Dockerfile at the root
 .github/workflows/   CI (main and pull requests) and the release (run by hand)

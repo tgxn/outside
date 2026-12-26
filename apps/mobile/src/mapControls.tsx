@@ -107,7 +107,10 @@ export function MapControls({ top, bearing, onSettings, onPlaces, onLayers, onCr
   );
 }
 
-/** The controls' height down the screen (one button), for the map to keep fitted tracks clear of. */
+/**
+ * The top row's height (one button), for the map to keep fitted tracks clear of. The buttons beneath it sit in
+ * the corners' columns, which the fit's side padding clears.
+ */
 export const CONTROLS_HEIGHT = 40;
 
 const styles = StyleSheet.create({
