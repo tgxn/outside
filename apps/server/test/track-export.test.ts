@@ -80,6 +80,8 @@ const dataOf = (f: TrackExportFile) => ({
   overrides: f.overrides,
   activities: f.activities,
   segments: f.segments,
+  health: f.health,
+  readings: f.readings,
   points: f.points,
 });
 
@@ -107,7 +109,7 @@ beforeAll(async () => {
     lon: 151.2093 + i * 0.0003,
     acc: 5 + i,
     ...(i % 2 ? { alt: 20.5, vacc: 3, spd: 1.25, brg: 90, src: "gps" } : { src: "fused", net: "wifi" }),
-    ...(i === 3 ? { batt: 77, chg: true, act: "walking", actConf: 80, metrics: { hr: 120 } } : {}),
+    ...(i === 3 ? { batt: 77, chg: true, act: "walking", actConf: 80, metrics: { pressure: 1013.5 } } : {}),
     ...(i === 4 ? { extra: { source: "google:deviceTag:9", nested: { a: null } } } : {}),
   }));
   const ingest = await request(env.app)
@@ -154,6 +156,14 @@ beforeAll(async () => {
              to_timestamp($3 / 1000.0), 420.5, 660, '{"hrAvg":101}', '42.fit')`,
     [trackId, T0, T0 + 660_000],
   );
+  await q(
+    `INSERT INTO health_records (id, user_id, metric, source, origin, external_id, start_ts, end_ts, value, offsets_ms, "values")
+     VALUES ('01930000-0000-7000-8000-0000000000d1', $1, 'hr', 'import', 'fit:garmin:1', 'strava:42',
+             to_timestamp($2 / 1000.0), to_timestamp($3 / 1000.0), NULL, '{0,60000}', '{98,104}'),
+            ('01930000-0000-7000-8000-0000000000d2', $1, 'steps', 'health-connect', 'watch', 'hc-1',
+             to_timestamp($2 / 1000.0), to_timestamp($3 / 1000.0), 250, NULL, NULL)`,
+    [owner, T0, T0 + 60_000],
+  );
 });
 
 afterAll(async () => {
@@ -192,6 +202,8 @@ describe("track export", () => {
       "overrides",
       "activities",
       "segments",
+      "health",
+      "readings",
       "points",
     ]);
     expect(exported.segments).toEqual([
@@ -221,7 +233,7 @@ describe("track export", () => {
       expect.objectContaining({ kind: "move", place: null, geom: expect.objectContaining({ type: "LineString" }) }),
     ]);
     expect(exported.points).toHaveLength(12);
-    expect(exported.points[0]).toEqual({ ts: T0, lat: -33.8688, lon: 151.2093, acc: 5, src: "fused", net: "wifi" });
+    expect(exported.points[0]).toEqual({ ts: T0, lat: -33.8688, lon: 151.2093, acc: 5, src: "fused" });
     expect(exported.points[3]).toEqual({
       ts: T0 + 180_000,
       lat: expect.closeTo(-33.8679, 9),
@@ -232,12 +244,25 @@ describe("track export", () => {
       spd: 1.25,
       brg: 90,
       src: "gps",
-      batt: 77,
-      chg: true,
       act: "walking",
       actConf: 80,
-      metrics: { hr: 120 },
     });
+    expect(exported.readings).toHaveLength(7);
+    expect(exported.readings![0]).toEqual({ ts: T0, data: { net: "wifi" } });
+    expect(exported.readings).toContainEqual({ ts: T0 + 180_000, data: { batt: 77, chg: true, pressure: 1013.5 } });
+    // Only what this track's workouts brought: not the owner's other health data.
+    expect(exported.health).toEqual([
+      {
+        metric: "hr",
+        externalId: "strava:42",
+        origin: "fit:garmin:1",
+        startTs: T0,
+        endTs: T0 + 60_000,
+        value: null,
+        offsetsMs: [0, 60_000],
+        values: [98, 104],
+      },
+    ]);
     expect(exported.points[4]!.extra).toEqual({ source: "google:deviceTag:9", nested: { a: null } });
   });
 
@@ -280,7 +305,7 @@ describe("importing an export", () => {
     });
     const done = await run(carol, imp);
     expect(done.stats).toMatchObject({
-      inserted: { points: 12, segments: 2, activities: 1, places: 1 },
+      inserted: { points: 12, segments: 2, activities: 1, places: 1, readings: 7, health: 1 },
       rejected: 0,
     });
     copy = ((await carol.get(`${API}/tracks`)).body.items as Track[])[0]!;
@@ -322,7 +347,7 @@ describe("importing an export", () => {
     const done = await run(carol, again);
     expect(done.stats).toMatchObject({
       inserted: {},
-      duplicates: { points: 12, segments: 2, activities: 1, places: 1 },
+      duplicates: { points: 12, segments: 2, activities: 1, places: 1, readings: 7, health: 1 },
       createdTrackIds: [],
     });
     const overrides = (await carol.get(`${API}/tracks/${copy.id}/overrides`)).body.items as TrackOverride[];
@@ -362,5 +387,8 @@ describe("importing an export", () => {
     expect((await carol.get(`${API}/tracks`)).body.items).toHaveLength(0);
     const left = await env.ctx.pool.query("SELECT 1 FROM track_overrides WHERE track_id = $1", [copy.id]);
     expect(left.rowCount).toBe(0);
+    // Carol's health data came from the import too; Alice's stays.
+    const health = await env.ctx.pool.query("SELECT user_id FROM health_records WHERE source = 'import'");
+    expect(health.rows).toEqual([{ user_id: device.track.ownerId }, { user_id: expect.any(String) }]);
   });
 });

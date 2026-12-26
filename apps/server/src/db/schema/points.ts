@@ -1,16 +1,5 @@
 import { sql } from "drizzle-orm";
-import {
-  boolean,
-  index,
-  jsonb,
-  pgTable,
-  primaryKey,
-  real,
-  smallint,
-  text,
-  uniqueIndex,
-  uuid,
-} from "drizzle-orm/pg-core";
+import { index, jsonb, pgTable, primaryKey, real, smallint, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { pointGeom } from "../geo";
 import { tstz } from "./common";
 import { imports } from "./imports";
@@ -19,6 +8,7 @@ import { tracks } from "./tracks";
 /**
  * Raw location fixes. Durable source of truth: processing never modifies these
  * (docs/adr/0006-durable-raw-data-and-versions.md). PK (track_id, ts) makes ingest idempotent.
+ * What describes the phone rather than the fix (battery, network, air pressure) is in device_readings.
  */
 export const points = pgTable(
   "points",
@@ -34,12 +24,8 @@ export const points = pgTable(
     speed: real("speed"),
     bearing: real("bearing"),
     source: text("source"),
-    battery: smallint("battery"),
-    charging: boolean("charging"),
-    network: text("network"),
     activity: text("activity"),
     activityConfidence: smallint("activity_confidence"),
-    metrics: jsonb("metrics").$type<Record<string, number>>(),
     importId: uuid("import_id").references(() => imports.id),
     receivedAt: tstz("received_at").notNull().defaultNow(),
     extra: jsonb("extra").$type<Record<string, unknown>>(),

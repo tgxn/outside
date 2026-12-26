@@ -12,6 +12,7 @@ export const api = new ApiClient({ client: "web", credentials: "same-origin" });
  */
 export const qk = {
   setup: ["setup"] as const,
+  healthSummary: ["health-summary"] as const,
   me: ["me"] as const,
   mapConfig: ["map-config"] as const,
   users: ["users"] as const,
@@ -35,6 +36,7 @@ export const qk = {
   /** A track's points over a range; without one, every range (live uploads refresh them). */
   points: (trackId: string, range?: string) =>
     range === undefined ? (["points", trackId] as const) : (["points", trackId, range] as const),
+  pointDetails: ["point-detail"] as const,
   pointDetail: (trackId: string, ts: number) => ["point-detail", trackId, ts] as const,
   segments: (trackId: string, range: string, source: "imported" | "all" = "imported") =>
     ["segments", trackId, source, range] as const,

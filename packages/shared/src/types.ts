@@ -2,6 +2,8 @@
 // Conventions (docs/adr/0005-ids-and-time.md): ids are UUIDv7 strings, times are epoch ms UTC,
 // units are metres, m/s, degrees and %.
 
+import type { HealthMetric } from "./metrics";
+
 export type Role = "admin" | "user";
 export type TrackSourceType = "phone" | "import" | "ha" | "vehicle" | "watch" | "manual";
 export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
@@ -123,6 +125,8 @@ export interface TrackContents {
   placesVisited: number;
   /** Workouts (GPX, FIT, TCX, Strava). */
   activities: number;
+  /** Phone and watch readings (battery, network, air pressure, …). */
+  readings: number;
   /** Days with data per year (from the day summaries; raw points while the track has none). */
   years: { year: number; days: number; points: number; distanceM: number | null }[];
   /** Imports that wrote to this track, newest first. Live uploads have no import. */
@@ -171,6 +175,10 @@ export interface TrackExportFile {
   activities: TrackExportActivity[];
   /** Imported visits and trips (processing's own are rebuilt by the importing server). */
   segments: TrackExportSegment[];
+  /** Health records its workouts brought (older files have them in `points[].metrics`). */
+  health?: HealthRecordData[];
+  /** Phone and watch readings (older files have them on the points). */
+  readings?: DeviceReading[];
   points: IngestPoint[];
 }
 
@@ -365,6 +373,7 @@ export interface IngestPoint {
   net?: NetworkType;
   act?: string;
   actConf?: number;
+  /** Other readings taken with the fix (air pressure, a watch's temperature), by registry key. */
   metrics?: Record<string, number>;
   extra?: Record<string, unknown>;
 }
@@ -374,7 +383,58 @@ export interface IngestBatch {
   points: IngestPoint[];
 }
 
+/** Values by registry key (`METRICS`): `{ batt: 81, chg: false, net: "wifi", pressure: 1013.2 }`. */
+export type ReadingData = Record<string, number | string | boolean>;
+
+/**
+ * The phone (or watch) at one moment (`device_readings`). One taken with a fix has the fix's time; one
+ * taken while the phone was still stands on its own.
+ */
+export interface DeviceReading {
+  ts: number;
+  data: ReadingData;
+}
+
+export interface IngestReadingsBatch {
+  readings: DeviceReading[];
+}
+
+/**
+ * A health record as its source has it (docs/adr/0022): one `value` for the whole span (steps), or a
+ * series inside it (heart rate): `values[i]` measured at `startTs + offsetsMs[i]`.
+ */
+export interface HealthRecordData {
+  metric: HealthMetric;
+  /** The source's own id for the record: sending it again changes nothing. */
+  externalId: string;
+  /** The app or device that measured it, when known. */
+  origin?: string | null;
+  startTs: number;
+  endTs: number;
+  value?: number | null;
+  offsetsMs?: number[] | null;
+  values?: number[] | null;
+}
+
+export interface IngestHealthRecord extends HealthRecordData {
+  /** When the source last changed it: a newer edit replaces the stored record. */
+  modifiedAt?: number;
+}
+
+export interface IngestHealthBatch {
+  records: IngestHealthRecord[];
+}
+
 export type IngestRejectReason = "invalid" | "not_finite" | "lat_range" | "lon_range" | "ts_future" | "ts_ancient";
+
+/** `POST /ingest/readings` and `POST /ingest/health` (`updated`: edits that replaced a stored record). */
+export interface IngestDataResult {
+  accepted: number;
+  updated: number;
+  duplicates: number;
+  rejected: { index: number; reason: IngestRejectReason }[];
+  configRev: number;
+}
 
 export interface IngestResult {
   accepted: number;
@@ -412,15 +472,15 @@ export interface PointDetail {
     spd: number | null;
     brg: number | null;
     src: string | null;
-    batt: number | null;
-    chg: boolean | null;
-    net: string | null;
     act: string | null;
     actConf: number | null;
     receivedAt: number;
-    metrics: Record<string, number> | null;
     extra: Record<string, unknown> | null;
   };
+  /** Each reading key's value nearest the point (within 30 min), with the time it was taken. */
+  readings: { key: string; value: number | string | boolean; ts: number }[];
+  /** Your own heart rate, cadence and power nearest the point (within 5 min), per origin. Never shared. */
+  health: { metric: HealthMetric; value: number; ts: number; origin: string | null }[];
   /** The active version's point at this time (null when cleaning dropped it, or there's no version). */
   processed: { lat: number; lon: number; spd: number | null; state: string | null; shiftM: number } | null;
   /** Why the active version flagged or dropped this point. */
@@ -474,6 +534,33 @@ export interface RawPointsResponse {
   versionId: string | null;
   points: RawPointOut[];
   flags: PointFlagOut[];
+}
+
+/** `GET /readings?track&from&to` (up to 7 days). */
+export interface ReadingsResponse {
+  trackId: string;
+  readings: DeviceReading[];
+}
+
+// ---------- health data (yours only; docs/06-api.md#health-data) ----------
+
+export type HealthSource = "health-connect" | "import";
+
+export interface HealthRecord extends Required<HealthRecordData> {
+  id: string;
+  source: HealthSource;
+}
+
+/** `GET /health-data/summary`: what is stored, per metric and where it came from. */
+export interface HealthSummaryRow {
+  metric: HealthMetric;
+  source: HealthSource;
+  origin: string | null;
+  records: number;
+  /** Values: one per record, or every one in its series. */
+  values: number;
+  firstTs: number;
+  lastTs: number;
 }
 
 // ---------- processing (docs/09-processing.md) ----------
@@ -645,7 +732,7 @@ export interface SyncPullResult {
 // ---------- imports (docs/08-importers.md) ----------
 
 export type ImportStatus = "uploaded" | "analysing" | "ready" | "running" | "done" | "failed" | "cancelled" | "undone";
-export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features";
+export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features" | "readings" | "health";
 
 /** One field of an importer's options form (rendered generically by the web). */
 export interface ImporterOption {

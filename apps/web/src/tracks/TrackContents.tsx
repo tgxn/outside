@@ -94,6 +94,7 @@ export function TrackContentsDrawer({ track, onClose }: { track: Track; onClose:
             />
             <Stat label="Places visited" value={formatCount(c.placesVisited)} />
             <Stat label="Workouts" value={formatCount(c.activities)} />
+            <Stat label="Phone readings" value={formatCount(c.readings)} hint="battery, network, sensors" />
             <Stat
               label="Days with data"
               value={formatCount(c.years.reduce((n, y) => n + y.days, 0))}

@@ -45,6 +45,7 @@
 | [0019](adr/0019-tag-driven-releases.md)                          | Releases: a GHCR image and an EAS-signed APK (amended: run by hand)          |
 | [0020](adr/0020-track-export-format.md)                          | Moving a track between servers: one JSON file, read back by an importer      |
 | [0021](adr/0021-fresh-start.md)                                  | A fresh start in 0.4: one baseline migration, collections named as such      |
+| [0022](adr/0022-fixes-readings-and-health.md)                    | Fixes, phone readings and health records are three stores                    |
 
 ## Conventions used in these docs
 

@@ -151,7 +151,7 @@ Moves a track from one Outside server to another ([ADR 0020](adr/0020-track-expo
 - **Detection:** a JSON file that starts `{"format": "outside-track"`. A newer `version` than the server reads is refused with a message to update the server; unknown members are ignored.
 - **Reading:** one streaming pass per file (`jsonMembers`): the header and settings first, the points last, so memory stays flat for any size. A truncated file fails to parse and the section shows the error.
 - **Sources:** one per file, keyed `outside:track:<original track id>`, labelled with the track's name and suggesting its type. The key finds the track an earlier import of the same track made; on the server that exported it, the original track (the analysis shows it as the existing track).
-- **Records:** points go through `checkIngestPoint` like every importer's (an unknown `src` or `net` is dropped, not the point; `extra` and `metrics` are kept whole). Activities keep their `externalId`, so they de-duplicate; visits and trips keep their visited place whole (de-duplicated by Google place ID, or source, name and position).
+- **Records:** points go through `checkIngestPoint` like every importer's (an unknown `src` or `net` is dropped, not the point; `extra` is kept whole). Phone `readings` and `health` records come as they are; heart rate, cadence and power that older files keep on their points (`metrics`) become a series per workout, or per UTC day outside any. Activities keep their `externalId`, so they de-duplicate; visits and trips keep their visited place whole (de-duplicated by Google place ID, or source, name and position).
 - **Settings:** before any data, the importer calls `sink.trackSettings()` with the file's colour, icon, processing config, origin keys and overrides. The sink applies them only to a track this run creates: a track that already existed keeps its own settings and gains only data. Origin keys already routed to another of your tracks are left alone. The analysis warns when the files carry overrides, since choosing an existing track leaves them out.
 - **Checked** by a server round trip (`apps/server/test/track-export.test.ts`): export, import on another account, export the copy, and the data is identical; importing again adds nothing.
 
@@ -171,9 +171,9 @@ The plan: take a full, point-in-time copy of the recorder's `store/` directory w
   | `vac`                                                                                   | `vacc`       |                                    |
   | `vel`                                                                                   | `spd`        | **km/h → m/s**                     |
   | `cog`                                                                                   | `brg`        |                                    |
-  | `batt`                                                                                  | `battery`    |                                    |
-  | `bs`                                                                                    | `charging`   | 2 or 3 → true, 1 → false           |
-  | `conn`                                                                                  | `network`    | `w` → wifi, `m` → cell, `o` → none |
+  | `batt`                                                                                  | `batt`       | a reading at the fix's time        |
+  | `bs`                                                                                    | `chg`        | 2 or 3 → true, 1 → false           |
+  | `conn`                                                                                  | `net`        | `w` → wifi, `m` → cell, `o` → none |
   | `t` (trigger), `m` (monitoring mode), `SSID`, `BSSID`, `tid`, `inregions`, `created_at` | `extra`      |                                    |
 
 - **Sources:** `owntracks:<user>/<device>`, one track per device.
@@ -265,7 +265,7 @@ Since 2024 Timeline lives on the device and is exported from Android (Settings �
 
 ### Watches and fitness trackers
 
-Each file or workout becomes an **activity** on a per-device track (`source_type=watch`). Its points carry sensor `metrics`.
+Each file or workout becomes an **activity** on a per-device track (`source_type=watch`). Heart rate, cadence and power go to **your health data**, one series per metric under the workout's ID (`sink.health()`), including records without a position. Temperature and distance are readings on the track ([ADR 0022](adr/0022-fixes-readings-and-health.md)).
 
 | Importer        | Format                                                                            | Fields                                                                                                                                                                                                                                                                                                           |
 | --------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

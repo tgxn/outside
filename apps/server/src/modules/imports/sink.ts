@@ -1,18 +1,21 @@
 // The server side of ImportSink (docs/08-importers.md#lifecycle): resolves each source to a track,
 // writes idempotently (re-imports report duplicates), stamps import_id on everything for undo.
-import type {
-  CollectionTarget,
-  GeoFeature,
-  ImportSink,
-  NormalisedActivity,
-  NormalisedPlace,
-  NormalisedSegment,
-  TrackSettings,
+import {
+  activityKey,
+  type CollectionTarget,
+  type GeoFeature,
+  type ImportSink,
+  type NormalisedActivity,
+  type NormalisedPlace,
+  type NormalisedSegment,
+  type TrackSettings,
 } from "@outside/importers";
 import { normaliseConfig } from "@outside/pipeline";
 import {
   type AnalysisSource,
   DEFAULT_PLACE_RADIUS_M,
+  type DeviceReading,
+  type HealthRecordData,
   type ImportRecordKind,
   type ImportStats,
   type IngestPoint,
@@ -21,11 +24,13 @@ import {
   trackExportOriginId,
   type TrackSourceType,
 } from "@outside/shared";
-import { checkIngestPoint } from "@outside/shared/validators";
+import { checkHealthRecord, checkIngestPoint, checkReading } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
 import type { UserRow } from "../../db/schema";
 import { COLOR_RE } from "../../lib/body";
+import { upsertHealth } from "../../db/health";
 import { insertPoints } from "../../db/points";
+import { insertReadings } from "../../db/readings";
 import { newId } from "../../lib/ids";
 import { insertTrack, requireTrackAccess } from "../tracks/service";
 import { atMs } from "../../db/sql";
@@ -432,6 +437,42 @@ export class ServerSink implements ImportSink {
     this.run.add("points", inserted, valid.length - inserted);
   }
 
+  async readings(sourceKey: string, batch: DeviceReading[]): Promise<void> {
+    const trackId = await this.track(sourceKey);
+    if (!trackId) return;
+    const now = Date.now();
+    const valid: DeviceReading[] = [];
+    for (const raw of batch) {
+      if (!this.run.inRange(raw.ts)) {
+        this.run.stats.filtered++;
+        continue;
+      }
+      const r = checkReading(raw, now);
+      if (r.ok) valid.push(r.value);
+      else this.run.reject(r.reason, `reading at ${new Date(raw.ts).toISOString()}`);
+    }
+    const { inserted } = await insertReadings(this.run.ctx.pool, trackId, valid, this.run.importId);
+    this.run.add("readings", inserted, valid.length - inserted);
+  }
+
+  async health(sourceKey: string, batch: HealthRecordData[]): Promise<void> {
+    if (!(await this.track(sourceKey))) return; // skipped with its source
+    const now = Date.now();
+    const valid: HealthRecordData[] = [];
+    for (const raw of batch) {
+      if (!this.run.inRange(raw.startTs, raw.endTs)) {
+        this.run.stats.filtered++;
+        continue;
+      }
+      const r = checkHealthRecord({ ...raw, origin: raw.origin ?? sourceKey }, now);
+      if (r.ok) valid.push(r.value);
+      else this.run.reject(r.reason, `${raw.metric} at ${new Date(raw.startTs).toISOString()}`);
+    }
+    const who = { userId: this.run.owner.id, source: "import", importId: this.run.importId } as const;
+    const { inserted } = await upsertHealth(this.run.ctx.pool, who, valid);
+    this.run.add("health", inserted, valid.length - inserted);
+  }
+
   async segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void> {
     // Without a device: attach each to the track that was recording then (unless turned off).
     if (sourceKey === null && this.section.options.attachByTime !== false) {
@@ -507,7 +548,7 @@ export class ServerSink implements ImportSink {
         newId(),
         trackId,
         this.run.importId,
-        a.externalId ?? `${a.sport}:${a.startTs}`,
+        activityKey(a),
         a.name ?? null,
         a.sport,
         a.startTs,

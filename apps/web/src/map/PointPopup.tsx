@@ -2,7 +2,7 @@
 // full popup (GET /points/detail). Also the popup for overlays (visits & trips, and collections' places,
 // notes, lines and areas).
 import { Anchor, Box, Divider, Group, Loader, Stack, Text } from "@mantine/core";
-import { dayKey, type PointDetail, type Track } from "@outside/shared";
+import { dayKey, formatMetric, metricLabel, type PointDetail, type Track } from "@outside/shared";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -127,7 +127,14 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
   const r = d.raw;
   const implied = d.prev && d.prev.dtMs > 0 ? formatKmh((d.prev.distM / (d.prev.dtMs / 1000)) * 3.6) : null;
   const delay = d.import ? null : r.receivedAt - d.ts;
-  const extra = { ...(r.extra ?? {}), ...(r.metrics ?? {}) };
+  // A reading taken with the fix has its time; one from around it says when it was.
+  const batt = d.readings.find((m) => m.key === "batt");
+  const chg = d.readings.find((m) => m.key === "chg");
+  // Charging is said beside the battery level when both were read together.
+  const together = batt !== undefined && chg?.ts === batt.ts;
+  const charging = together && chg?.value === true;
+  const readings = together ? d.readings.filter((m) => m !== chg) : d.readings;
+  const at = (ts: number) => (Math.abs(ts - d.ts) >= 60_000 ? ` (at ${formatHm(ts, tz)})` : "");
   return (
     <Stack gap={6}>
       <Stack gap={1}>
@@ -204,15 +211,30 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
         ))}
       </Stack>
 
+      {(readings.length > 0 || d.health.length > 0) && (
+        <>
+          <Divider />
+          <Stack gap={1}>
+            {readings.map((m) => (
+              <Row key={m.key} k={metricLabel(m.key)}>
+                {formatMetric(m.key, m.value)}
+                {m.key === "batt" && charging ? ", charging" : ""}
+                {at(m.ts)}
+              </Row>
+            ))}
+            {d.health.map((h) => (
+              <Row key={`${h.metric}|${h.origin ?? ""}`} k={metricLabel(h.metric)}>
+                {formatMetric(h.metric, h.value)}
+                {at(h.ts)}
+              </Row>
+            ))}
+          </Stack>
+        </>
+      )}
+
       <Divider />
       <Stack gap={1}>
         {r.src && <Row k="Source">{r.src}</Row>}
-        {r.batt !== null && (
-          <Row k="Battery">
-            {r.batt}%{r.chg ? ", charging" : ""}
-          </Row>
-        )}
-        {r.net && <Row k="Network">{r.net}</Row>}
         {d.import ? (
           <Row k="Imported">
             {d.import.label} · {formatFullDateTime(d.import.createdAt, tz, false)}
@@ -223,7 +245,7 @@ function Details({ d, tz }: { d: PointDetail; tz: string }) {
             {delay !== null && delay > 60_000 ? ` (${formatDuration(delay)} later)` : ""}
           </Row>
         )}
-        {Object.entries(extra).map(([k, v]) => (
+        {Object.entries(r.extra ?? {}).map(([k, v]) => (
           <Row key={k} k={k}>
             {typeof v === "object" ? JSON.stringify(v) : String(v)}
           </Row>

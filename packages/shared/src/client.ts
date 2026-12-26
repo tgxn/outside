@@ -1,5 +1,6 @@
 // Typed fetch client for /api/v1, shared by web and mobile.
 import { API_PREFIX, CLIENT_HEADER } from "./constants";
+import type { HealthMetric } from "./metrics";
 import type {
   ApiErrorBody,
   ApiErrorCode,
@@ -29,6 +30,9 @@ import type {
   DeviceLoginRequest,
   DayCount,
   GeoFeatureCollection,
+  HealthRecord,
+  HealthSource,
+  HealthSummaryRow,
   ImportDto,
   ImporterInfo,
   InboxEntry,
@@ -49,6 +53,7 @@ import type {
   PointsResponse,
   ProcessingConfig,
   RawPointsResponse,
+  ReadingsResponse,
   RunImportRequest,
   SegmentOut,
   SetupRequest,
@@ -214,6 +219,19 @@ export class ApiClient {
   /** Raw points with every field, plus the flags a version gave them (the processing editor). */
   rawPoints = (q: { track: string; from: number; to: number; version?: string }) =>
     this.get<RawPointsResponse>("/points", { ...q, raw: 1, detail: 1 });
+
+  /** Phone and watch readings on a track (up to 7 days). */
+  readings = (q: { track: string; from: number; to: number }) => this.get<ReadingsResponse>("/readings", q);
+
+  /** Your own health data (never another user's). */
+  health = {
+    records: (q: { metrics?: HealthMetric[]; from: number; to: number }) =>
+      this.get<ListResponse<HealthRecord>>("/health-data", { ...q, metrics: q.metrics?.join(",") }),
+    summary: () => this.get<ListResponse<HealthSummaryRow>>("/health-data/summary"),
+    /** Deletes one metric from one source and origin (one row of the summary). */
+    remove: (q: { metric: HealthMetric; source: HealthSource; origin: string | null }) =>
+      this.del<{ deleted: number }>("/health-data", { ...q, origin: q.origin ?? undefined, confirm: 1 }),
+  };
 
   live = {
     current: () => this.get<ListResponse<LivePosition>>("/live"),

@@ -15,6 +15,27 @@
       "when": 1796745403121,
       "tag": "0001_init",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798265683685,
+      "tag": "0002_readings_and_health",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798265684774,
+      "tag": "0003_move_metrics",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798265686017,
+      "tag": "0004_points_without_metrics",
+      "breakpoints": true
     }
   ]
 }
