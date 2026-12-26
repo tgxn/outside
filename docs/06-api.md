@@ -353,11 +353,10 @@ A comment is sent every 25 s to keep the connection open. The server ends the st
 
 Designed, each with the [step](15-build-order.md) that brings it:
 
-| Endpoint                                                                                         | Step       |
-| ------------------------------------------------------------------------------------------------ | ---------- |
-| `DELETE /tracks/:id/points?from&to&confirm=1`: delete a time range of raw points                 | 4 leftover |
-| `GET /activities`, `GET /activities/:id`: workouts, and one with its series                      | 5          |
-| `months=` and `year=` on range queries; a tight `bbox` raising the LOD; `/lines` cached in Redis | 5          |
-| `/integrations`, their mappings, test and backfill ([13](13-home-assistant.md))                  | 6          |
-| `GET /cells`: heatmap and fog of war                                                             | 7          |
-| `GET /places/suggestions`: places you often visit but haven't saved                              | 7          |
+| Endpoint                                                                                         | Step |
+| ------------------------------------------------------------------------------------------------ | ---- |
+| `GET /activities`, `GET /activities/:id`: workouts, and one with its series                      | 5    |
+| `months=` and `year=` on range queries; a tight `bbox` raising the LOD; `/lines` cached in Redis | 5    |
+| `/integrations`, their mappings, test and backfill ([13](13-home-assistant.md))                  | 6    |
+| `GET /cells`: heatmap and fog of war                                                             | 7    |
+| `GET /places/suggestions`: places you often visit but haven't saved                              | 7    |

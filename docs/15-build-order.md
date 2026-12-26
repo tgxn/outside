@@ -1,17 +1,23 @@
 # 15: Build order, ideas & open questions
 
-This is the order things get built in. Each step leaves something usable from end to end. These are not migration phases: OwnTracks keeps running on its own, and its data comes in through a one-time import (step 3).
+This is the order things get built in. Each step leaves something usable from end to end. OwnTracks data came in through a one-time import (step 3).
 
-## Where things stand (2026-12-25)
+## Where things stand (2026-12-26)
 
-Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built and in use; 3e was dropped. A cleanup pass is under way before new features ([below](#cleanup-2026-12-08)), and the phone's map has caught up with much of the web's ([so far](#phone-catch-up-so-far)).
+Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built; 3e was dropped. Outside is now the primary tracker: OwnTracks is retired, and the OwnTracks and Google Timeline histories are imported. The phone's map has caught up with much of the web's ([so far](#phone-catch-up-so-far)).
 
 **Next, in order:**
 
-1. **Finish the cleanup:** `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
-2. **Rest of the phone catch-up:** collections' lines and areas on the map; show/hide per track in the Map layers panel (your own on, shared off, like the web); speed, elevation and activity colouring; a collection picker and favourite in the place and note editors; imported visit places hidden as on the web.
-3. **Step 4 leftovers:** deleting a time range of raw points on a specific track (`DELETE /tracks/:id/points`, re-processing the days it touched), and saving custom processing presets.
-4. **Steps 5, 6 and 7** below.
+1. **Remove what isn't used:** the imported Google visits and trips are unreliable and the track itself is enough. What goes is still to be settled; stay and move detection in processing remains, because cleaning and visits to places use it.
+2. **Collections' lines and areas on the phone's map**, so imported My Maps show in full, styled like the web.
+3. **Phone map and editors, closer to the web:** show/hide per track in the Map layers panel (your own on, shared off); a collection picker and favourite in the place and note editors.
+4. **Drawing lines and areas on the web** (moved from step 7), and renaming them.
+5. **Pictures and voice notes:** a long-press note on the phone can take pictures and record audio, offline too, and both show on the web. Files go under `DATA_DIR/media`. Needs a design first: upload and offline queue, size limits, and who can read a file.
+6. **Visits to your places** (user's idea, 2026-12-26): draw a circle on the map, name it ("Sam's house", "The pub"), and the time spent inside shows as a visit ("At the pub, 19:10–22:40"). Processing already matches stays to the nearest place within its `radius_m`. To build: drawing and resizing the circle on the web, the visits list showing these instead of Google's, matching past stays again when a circle is added or changed, and only circles you drew counting, so an imported saved place you happened to stop near doesn't. Place names also need hiding on shared tracks: `visibleSegment` passes them through today.
+
+**Later:** copying some data to Home Assistant over MQTT ([step 6](#6-home-assistant)), once points and metrics have settled; steps 5 and 7; `server_modules` and `web_split_pages` from the [cleanup](#cleanup-2026-12-08), after the removals.
+
+**Not planned unless asked for again** (2026-12-26): deleting a time range of raw points, custom processing presets, speed, elevation and activity colouring on the phone (the phone stays simpler than the web), and activities cut from a track.
 
 ### Phone catch-up so far
 
@@ -21,13 +27,9 @@ All checked on the phone (2026-12-25).
 - **2026-12-23:** the map is the home screen, with Settings (Tracking merged in, its health checklist rolled up to "OK") sliding in from the left and Notes & Places from the right instead of tabs; the compass and credits are the map's own buttons, and two fingers no longer tilt it. The location dot, the live row and the locate button come from the tracker's fixes instead of a second GPS request of MapLibre's, so the dot no longer stays at an old position after the app was in the background, and the map stops following the tracker while the app is in the background. The map shows several days at once (a week, month, year or any range, from presets in the day sheet or a long-press in its calendar), drawn from day lines beyond three days like the web, with the web's range helpers moved to `@outside/shared`.
 - **2026-12-24:** a Map layers panel, sliding in from the right like Notes & Places, picks the collections the map shows.
 
-**Smaller leftovers:** renaming a line or area on the web (places and notes have a name edit; lines and areas don't); the OwnTracks recorder-HTTP-API importer (a store copy covers the migration); notes from imports (no format produces them yet).
+**Smaller leftovers:** notes from imports (no format produces them yet).
 
-**Yours to check on real data:**
-
-- **Step 2:** install the current release APK, run the reliability tests on the phone and start the week-long OwnTracks comparison ([notes/phone-testing.md](notes/phone-testing.md)).
-- **Step 3:** import a real OwnTracks store copy (add it to `example-data/`), and check the unverified importers (on-device Timeline, Saved Places JSON, GPX/TCX/FIT, Strava) when real files turn up.
-- **Step 4:** tune your known-bad days in the processing editor and commit them as fixtures (`packages/pipeline/test/fixtures/`).
+**Not yet run on the phone:** the phone sensors and the pairing prompt (both 2026-12-26). They go on with the next full server and app upgrade.
 
 ## Build order
 
@@ -49,9 +51,9 @@ Planned scope:
 - `@outside/map-styles` with the four themes. Web: login/setup, `/map` with the theme switcher, a track list, and raw points for a day as a line (no processing yet). Devices page with the QR pairing code.
 - **Done when:** a `curl` ingest shows up on the web map, and re-sending the same batch reports duplicates.
 
-### 2. Mobile tracker + map (built 2026-12-02; phone testing is yours)
+### 2. Mobile tracker + map ✅ (built 2026-12-02)
 
-Status: built, and checked end to end on an Android 17 emulator. What's left is the done-when below, which needs your phone.
+Status: done. Checked end to end on an Android 17 emulator, then in daily use on the phone, where it has replaced OwnTracks.
 
 - **First phone build crashed on launch** (EAS build 3). Release builds are minified by R8, which removed a constructor WorkManager creates by reflection. Fixed with a keep rule in `modules/outside-tracker/android/proguard-rules.pro`.
 - **Checked on the emulator** with a minified release build: launch, pairing by deep link, recording in a foreground service, WorkManager upload (all fixes reached the server), restart after an app update, the map, sync, export queue and the debug log. Local builds have since been dropped: all builds go through EAS, and native changes are checked on a preview build ([apps/mobile/README.md](../apps/mobile/README.md#6-checking-a-native-change)).
@@ -70,11 +72,11 @@ Planned scope:
 - `outside-tracker`: foreground service, modes, FixStore, WorkManager uploader, boot receiver, encrypted credentials, JS API and events (certificate pinning deferred).
 - Pairing (QR + in-app login), the Tracking tab with the health checklist, the Settings tab, export queue, debug log.
 - Map tab showing today's local fixes plus server data. Notes and places with offline outbox and `/sync`.
-- **Done when:** reliability tests 1–7 pass ([07](07-mobile-app.md#reliability-test-plan), results table in [notes/phone-testing.md](notes/phone-testing.md)) and the week-long side-by-side test with OwnTracks has started.
+- **Done when:** the app can replace OwnTracks as the phone's tracker.
 
 ### 3. Imports ✅ (built 2026-12-02)
 
-Status: done, apart from the OwnTracks half of the done-when, which needs a copy of the recorder store. Checked against a real Google Takeout ([08](08-importers.md#importer-catalogue)):
+Status: done; the OwnTracks and Google histories are both imported. Checked against a real Google Takeout ([08](08-importers.md#importer-catalogue)):
 
 - **Records.json** (1.35 GB): 2,490,835 points into 39 device tracks in about 2.5 minutes; a second import reported every point as a duplicate and created no tracks; undo removed everything in 3 seconds. Memory stays bounded (the import also ran with the heap capped at 160 MB).
 - **Semantic History:** all 32,631 visits and trips, on the right device tracks (or the track you pick for unattributed ones), plus 2,928 places.
@@ -86,7 +88,7 @@ Differences from the plan:
 - Zips are **extracted once** during analysis; importers only see plain files (no streaming zip dispatch).
 - Points are written with the same `unnest … ON CONFLICT DO NOTHING` statement as live ingest, not `COPY` into a temp table.
 - Importer options are a small field list (`string`, `number`, `boolean`, `enum`) rather than JSON Schema, and every importer declares a `howTo` (where to get the files), shown on the Imports page.
-- Not built: the OwnTracks recorder-HTTP-API importer (a store copy covers the migration), notes from imports (no format produces them yet), and the Home Assistant backfill (step 6, same sink).
+- Not built: the OwnTracks recorder-HTTP-API importer (dropped: the migration is done), notes from imports (no format produces them yet), and the Home Assistant backfill (step 6, same sink).
 - Imports and undo queue a full processing re-run of every track they touch (since step 4).
 - Since (2026-12-08): imports can be cancelled (what a run wrote is removed), retried with other choices, and resume after a worker restart; deleting an import record (`DELETE /imports/:id`); and moving a track between servers as one file (**Tracks → Export**, read back by the `outside-track` importer, [ADR 0020](adr/0020-track-export-format.md)).
 
@@ -123,7 +125,7 @@ Status: done. Server tests cover `GET /tracks/:id/contents`, the track list's pr
 - **Better modes from speed** (built 2026-12-06, pipeline 2): reported speed when present, 15 s windows otherwise, median-based walk/run/cycle, and no "flight" from the jump into a move ([09](09-processing.md)). Runs 120 → 24 on samsung24, flights 56 → 4 on the main Google track. Bumping `PIPELINE_VERSION` re-processes every track when the worker starts (it did in your dev environment).
 - **No filtering preset** (built 2026-12-06): pick "No filtering" under Processing to show a track exactly as recorded ([09](09-processing.md)).
 - **Flights and standing still** (built 2026-12-22, pipeline 3, needs a check on your flight and a stationary day): the speed filter keeps steady fast travel (a tracked flight was dropped fix by fix unless the max speed was raised) while still dropping GPS jumps, and the live position follows a flight too. Lines on the web and the phone break only at gaps over 15 min that also cover 500 m, so standing still no longer leaves a hole. The worker re-processes every track on start; a speed override you set for the flight can go.
-- **Left over (decided 2026-12-08):** the elevation/speed profile panel was dropped (colouring a track by speed, elevation or activity covers it; see Ideas); the phone's map catching up with the web is the [phone catch-up](#where-things-stand-2026-12-25); on-device activity recognition is in Ideas.
+- **Left over (decided 2026-12-08):** the elevation/speed profile panel was dropped (colouring a track by speed, elevation or activity covers it; see Ideas); the phone's map catching up with the web is the [phone catch-up](#where-things-stand-2026-12-26); on-device activity recognition is in Ideas.
 - **Stepping keeps the unit** (built): week/month/year selections step and jump by week, calendar month or year on the map; the processing page gets « » (previous/next day with data), ‹ › step by its 1–3 day span, and the span is remembered.
 - **Done when:** the phone shows every track you can read on any day, the map picker stays one line however many maps there are, and every track's contents can be seen before you decide to keep or delete it.
 
@@ -186,7 +188,7 @@ A review of the docs against the code, and of the code for clarity, before new f
 - **Hardening** (2026-12-26), after a review of what someone without an account can do: JSON bodies are read only for signed-in callers (16 KB on the open routes) and never compressed, so tiny requests can't stall the server; password guesses at one account go one at a time, without keeping the owner out; `TRUST_PROXY` is off by default; the phone names the server and asks before pairing ([05](05-auth-and-permissions.md#threat-notes)).
 - **Phone sensors** (`phone_sensors`, 2026-12-26; needs a preview build and testing on the phone): **Settings → What this phone sends** chooses battery, network and air pressure (with each fix, and every 15 min while still), and steps and heart rate from Health Connect with their sources ([07](07-mobile-app.md#what-the-phone-sends)). Upgrade the server first: an older one takes only the fixes. The app now needs Android 8.
 - **API and data model docs** (2026-12-26): [06](06-api.md) and [04](04-data-model.md) rewritten to be read, and checked against the routes and schema.
-- **Still to come:** `server_modules`, `web_split_pages` ([above](#where-things-stand-2026-12-25)).
+- **Later:** `server_modules` (server modules by domain: collections, tracks), `web_split_pages` (the big pages and the map view in pieces, one confirm dialog, loading and error states).
 
 ### 4. Processing + editor (built 2026-12-03; tuning on your known-bad days is yours)
 
@@ -197,7 +199,7 @@ Differences from the plan ([09](09-processing.md#as-built-step-4)):
 - Day lines and place matching run in PostGIS after the pipeline, not as `lod`/`places` stages. **`cell_months` moved to step 7**, where the heatmap and fog of war use it.
 - Incremental runs reuse the 30 s dirty tick; pipeline upgrades are picked up when the worker starts (no cron job).
 - Fixtures are exported anonymised (neutral origin, 2020 dates).
-- Not built: saving custom presets and `DELETE /tracks/:id/points` (next, as the step 4 leftovers). Exporting processed tracks was dropped: a track export carries raw points and settings, and the receiving server re-processes ([ADR 0020](adr/0020-track-export-format.md)).
+- Not built, and dropped on 2026-12-26: saving custom presets and `DELETE /tracks/:id/points`. Exporting processed tracks was dropped: a track export carries raw points and settings, and the receiving server re-processes ([ADR 0020](adr/0020-track-export-format.md)).
 
 Planned scope:
 
@@ -220,13 +222,13 @@ Planned scope:
 
 ### 6. Home Assistant
 
-- MQTT integration plus discovery push for `ha_publish` tracks.
+- MQTT integration plus discovery push for `ha_publish` tracks. This half comes first (2026-12-26): Outside sends chosen data to HA.
 - HA integration: entity mapping, WebSocket live pull, backfill import, zones → places.
 - **Done when:** HA presence works from Outside's `device_tracker`, and a car or companion-app entity appears as its own track.
 
 ### 7. Life-map extras
 
-- Places polygons and the draw tool, folders as filters, place suggestions.
+- Places polygons (the draw tool for lines and areas moved [up](#where-things-stand-2026-12-26)), folders as filters, place suggestions.
 - Overlay layers (upload, style, toggle): mostly done by collections in step 3f (import a file, style, tick on the map); raster overlays remain.
 - Heatmap and fog of war, with `cell_months` (H3 res 7 and 9) built from processed points (moved from step 4).
 - Stats page:
@@ -245,7 +247,7 @@ Not committed; collected so they don't get lost.
 - **Self-hosted vector tiles** (Protomaps PMTiles regional extract served by the server). Removes the external dependency and allows **offline map regions** on mobile.
 - **Server-rendered fog mask** raster tiles if client-side fog struggles at huge scales.
 - **Vector tiles for points** (PostGIS `ST_AsMVT`, served per z/x/y and cached) if bbox queries can't keep dense multi-year point views smooth at high zoom.
-- **Photo attachments** on notes (stored under `DATA_DIR/media`). Import geotagged photos as notes.
+- **Geotagged photos** imported as notes (pictures on notes are [planned](#where-things-stand-2026-12-26)).
 - **Metric charts** for activities (HR, cadence, power over time and distance), and live gauges during playback.
 - **"On this day"** notifications and memories.
 - **Live location sharing** between users (partner) on the map.

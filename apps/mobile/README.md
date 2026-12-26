@@ -32,7 +32,7 @@ The app only talks to the API on port **3000** (never Vite on 5173).
 
 - **Phone on your home Wi-Fi:** in `apps/server/.env` set `PUBLIC_URL=http://<your-PC-LAN-IP>:3000`, restart `yarn dev`, and open the firewall for TCP 3000. Check it from the phone's browser: `http://<your-PC-LAN-IP>:3000/api/v1/health` should return `{"ok":true,…}`. `PUBLIC_URL` matters because the pairing QR code contains it.
 - **Emulator:** the emulator reaches your PC at `http://10.0.2.2:3000`. Pair with **Code** and type that URL.
-- **Real deployment behind HTTPS with a private CA:** see [docs/notes/phone-testing.md](../../docs/notes/phone-testing.md#1-make-the-server-reachable-from-the-phone).
+- **Real deployment behind HTTPS with a private CA:** install that CA on the phone (Settings → Security → Encryption & credentials → Install a certificate → **CA certificate**). The app trusts user-installed CAs. Away from home Wi-Fi, connect the VPN; without it the app queues and uploads later.
 
 Plain `http://` works; the app shows an "unencrypted" warning.
 
@@ -52,7 +52,7 @@ Plain `http://` works; the app shows an "unencrypted" warning.
 
 To update later, run step 1 again and install the new APK over the old one. Never uninstall first.
 
-Testing it properly (airplane mode, reboots, overnight Doze…): [docs/notes/phone-testing.md](../../docs/notes/phone-testing.md).
+If something looks wrong, **Settings → Debug log** shows what the tracker did, and **Settings → Export queue** shares the unsent and rejected points as NDJSON.
 
 ## 4. Day-to-day JS development
 

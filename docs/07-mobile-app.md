@@ -322,7 +322,7 @@ Step-by-step instructions (setup, installing on a phone, dev client, checking a 
 
 ## Reliability test plan
 
-Run these before trusting the app over OwnTracks, and again after any tracker change. Setup steps and a results table: [notes/phone-testing.md](notes/phone-testing.md).
+What the tracker must survive: the scenarios to think through when changing it, and to try when something looks wrong.
 
 | #   | Scenario                                             | Pass criteria                                                                                                    |
 | --- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -333,8 +333,7 @@ Run these before trusting the app over OwnTracks, and again after any tracker ch
 | 5   | Doze: screen off and stationary overnight, then walk | Fixes resume within one interval of moving                                                                       |
 | 6   | Off-VPN all day                                      | Probe fails quietly, queue holds, uploads on reconnect                                                           |
 | 7   | Revoke the device token on the web                   | `auth_blocked` shown, queue keeps growing, re-pair uploads everything                                            |
-| 8   | Seven days side-by-side with OwnTracks               | Outside's point coverage is at least OwnTracks', no unexplained gaps over 15 min while moving                    |
-| 9   | Battery                                              | Under 5%/day in `auto` on a typical day (compare with OwnTracks)                                                 |
-| 10  | Update over the previous version with fixes queued   | The queued fixes are still there and upload                                                                      |
-| 11  | Still overnight, screen off                          | Battery, network and pressure readings about every 15 min on the web                                             |
-| 12  | Steps and heart rate on, app closed for a day        | Counts match Health Connect; unticked sources and switched-off items are absent                                  |
+| 8   | Battery                                              | Under 5%/day in `auto` on a typical day                                                                          |
+| 9   | Update over the previous version with fixes queued   | The queued fixes are still there and upload                                                                      |
+| 10  | Still overnight, screen off                          | Battery, network and pressure readings about every 15 min on the web                                             |
+| 11  | Steps and heart rate on, app closed for a day        | Counts match Health Connect; unticked sources and switched-off items are absent                                  |

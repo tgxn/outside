@@ -178,7 +178,7 @@ The tuning workflow:
 6. **Point inspector:** click a point to see its raw fields, `extra`, and every flag with its `detail` numbers.
 7. **Diff summary:** counts per flag, preview vs active. Segment list diff (stays, moves and modes).
 8. **Overrides:** select a time range on the chart, then choose **Exclude range** / **Always include**. This creates `track_overrides`.
-9. **Save:** writes the config to the track (`PUT /tracks/:id/processing`), which queues a full re-run. The versions list shows the run and lets you roll back. (Saving custom presets isn't built.)
+9. **Save:** writes the config to the track (`PUT /tracks/:id/processing`), which queues a full re-run. The versions list shows the run and lets you roll back.
 10. **Export fixture:** downloads `{ rawPoints, config, overrides, expected }` for `packages/pipeline/test/fixtures/`, **anonymised**: positions are moved to a neutral origin (45° N, 10° E) in a local metric frame and times start on 2020-01-01 UTC. Distances, speeds and shapes are unchanged; real places and dates aren't in the file.
 
 ### Fixtures
