@@ -3,7 +3,7 @@ import { and, count, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { AppContext } from "../../context";
 import { devices, type DeviceRow, users, type UserRow } from "../../db/schema";
 import { USERNAME_RE } from "../../lib/body";
-import { badRequest, conflict } from "../../lib/errors";
+import { AppError, badRequest, conflict } from "../../lib/errors";
 import { newId } from "../../lib/ids";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "../../lib/passwords";
 import { randomToken, sha256 } from "../../lib/tokens";
@@ -146,22 +146,44 @@ export async function createUser(ctx: AppContext, input: NewUser): Promise<UserR
 
 const FAIL_WINDOW_S = 15 * 60;
 const FAIL_FREE = 5;
+const KNOWN_CLIENT_S = 90 * 24 * 60 * 60;
 
-/** Verify credentials, slowing down repeated failures per username (docs/05-auth-and-permissions.md). */
-export async function checkLogin(ctx: AppContext, username: string, password: string): Promise<UserRow | null> {
-  const failKey = keys.authFail(username);
-  const fails = Number((await ctx.redis.get(failKey)) ?? 0);
-  if (fails >= FAIL_FREE) {
-    const delayMs = Math.min(10_000, (fails - FAIL_FREE + 1) * 1000);
+/**
+ * Verify credentials, slowing down guessing at one account (docs/05-auth-and-permissions.md#threat-notes).
+ * An attempt counts before it's verified, and past the free ones they go one at a time, each after a delay:
+ * sending many at once gains nothing. `client` (clientKey) is the caller's address: one that has signed in to
+ * the account before is counted apart, so a stranger guessing can't keep the account's owner out.
+ */
+export async function checkLogin(
+  ctx: AppContext,
+  username: string,
+  password: string,
+  client: string,
+): Promise<UserRow | null> {
+  // No account can have such a name, and case folding outside ASCII could give one account several counters.
+  if (!USERNAME_RE.test(username)) return null;
+
+  const knownKey = keys.authKnown(username, client);
+  const known = (await ctx.redis.exists(knownKey)) === 1;
+  const who = known ? `${username.toLowerCase()}:${client}` : username.toLowerCase();
+  const failKey = keys.authFail(who);
+  const counted = await ctx.redis.multi().incr(failKey).expire(failKey, FAIL_WINDOW_S).exec();
+  const attempts = Number(counted?.[0]?.[1] ?? 0);
+  if (attempts > FAIL_FREE) {
+    const delayMs = Math.min(10_000, (attempts - FAIL_FREE) * 1000);
+    if ((await ctx.redis.set(keys.authTurn(who), "1", "PX", delayMs, "NX")) !== "OK") {
+      throw new AppError(
+        429,
+        "rate_limited",
+        "Too many failed sign-ins for this account. Wait a few seconds and try again.",
+      );
+    }
     await new Promise((r) => setTimeout(r, delayMs));
   }
 
   const [user] = await ctx.db.select().from(users).where(eq(users.username, username));
   const ok = await verifyPassword(user?.passwordHash, password);
-  if (!ok || !user) {
-    await ctx.redis.multi().incr(failKey).expire(failKey, FAIL_WINDOW_S).exec();
-    return null;
-  }
-  await ctx.redis.del(failKey);
+  if (!ok || !user) return null;
+  await ctx.redis.multi().del(failKey).set(knownKey, "1", "EX", KNOWN_CLIENT_S).exec();
   return user;
 }

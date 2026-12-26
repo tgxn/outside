@@ -42,9 +42,10 @@ const envSchema = z.object({
   APP_SECRET: z.string().min(32, "APP_SECRET must be at least 32 characters"),
   DATA_DIR: z.string().default("./data"),
   ROLE: z.enum(["api", "worker", "all"]).default("all"),
+  // Off unless told: a wrongly trusted header lets a client pick the address it's counted by.
   TRUST_PROXY: z
     .string()
-    .default("true")
+    .default("false")
     .transform((s, ctx) => {
       try {
         return parseTrustProxy(s);

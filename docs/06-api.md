@@ -40,16 +40,17 @@ curl -b jar -H 'X-Outside-Client: web' -H 'Content-Type: application/json' \
 
 `{ "error": { "code": "not_found", "message": "Track not found", "details": {} } }`
 
-| HTTP | `code`              | When                                                                    |
-| ---- | ------------------- | ----------------------------------------------------------------------- |
-| 400  | `validation_failed` | Bad body or query parameters                                            |
-| 401  | `unauthorized`      | No or invalid session or token, revoked device                          |
-| 403  | `forbidden`         | Signed in but not allowed, or the user is disabled                      |
-| 404  | `not_found`         | It doesn't exist, or you can't see it                                   |
-| 409  | `conflict`          | Already exists, or not possible in its current state                    |
-| 413  | `payload_too_large` | JSON body over 5 MB, too many items in a batch, upload over the limit   |
-| 429  | `rate_limited`      | Too many login, setup or pairing attempts from one client in a minute   |
-| 500  | `internal`          | Logged with the request ID that every response carries (`X-Request-Id`) |
+| HTTP | `code`              | When                                                                                                               |
+| ---- | ------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 400  | `validation_failed` | Bad body or query parameters                                                                                       |
+| 401  | `unauthorized`      | No or invalid session or token, revoked device                                                                     |
+| 403  | `forbidden`         | Signed in but not allowed, or the user is disabled                                                                 |
+| 404  | `not_found`         | It doesn't exist, or you can't see it                                                                              |
+| 409  | `conflict`          | Already exists, or not possible in its current state                                                               |
+| 413  | `payload_too_large` | JSON body over 5 MB (16 KB on the routes that need no sign-in), too many items in a batch, upload over the limit   |
+| 415  | `validation_failed` | Compressed request body                                                                                            |
+| 429  | `rate_limited`      | Too many login, setup or pairing attempts from one client in a minute, or too many failed sign-ins for one account |
+| 500  | `internal`          | Logged with the request ID that every response carries (`X-Request-Id`)                                            |
 
 ## Auth & users
 

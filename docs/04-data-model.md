@@ -322,19 +322,21 @@ The row stays after the files are gone.
 
 Everything here can be lost without losing data ([ADR 0002](adr/0002-postgis-store-redis-ephemeral-mqtt-transport.md)). Keys are defined in [`redis.ts`](../apps/server/src/redis.ts).
 
-| Key                     | Holds                                                               | Expires                          |
-| ----------------------- | ------------------------------------------------------------------- | -------------------------------- |
-| `sess:{sha256(token)}`  | A web session: `{ userId, createdAt }`                              | 30 days after its last use       |
-| `usess:{userId}`        | The user's sessions, to end them all at once                        | 30 days after the last sign-in   |
-| `pair:{code}`           | The device a pairing code is for                                    | 10 min, or when used             |
-| `authfail:{username}`   | Failed sign-ins, to slow down guessing                              | 15 min                           |
-| `live:{trackId}`        | The live position (`ts`, `pos`) and the live filter's state         | Never                            |
-| `summary:dirty`         | Tracks with new points: track → earliest new time                   | Emptied by the worker every 30 s |
-| `proc:lock:{trackId}`   | Held while a track is being processed                               | 2 min, renewed while it runs     |
-| `proc:full:{trackId}`   | Counts requests for a full run, so one made during a run isn't lost | Never                            |
-| `job:cancel:{importId}` | Tells a running import to stop                                      | 24 h                             |
-| `bq:import:*`           | Import jobs: `analyse`, `run`, `undo`                               | When done                        |
-| `bq:process:*`          | Full processing runs, one per track                                 | When done                        |
+| Key                              | Holds                                                                                                | Expires                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `sess:{sha256(token)}`           | A web session: `{ userId, createdAt }`                                                               | 30 days after its last use       |
+| `usess:{userId}`                 | The user's sessions, to end them all at once                                                         | 30 days after the last sign-in   |
+| `pair:{code}`                    | The device a pairing code is for                                                                     | 10 min, or when used             |
+| `authfail:{who}`                 | Sign-in attempts since the last good one; `who` is a username, or username + address for a known one | 15 min                           |
+| `authturn:{who}`                 | Held while a slowed-down sign-in waits, so they go one at a time                                     | Up to 10 s                       |
+| `authknown:{username}:{address}` | This address has signed in to this account                                                           | 90 days                          |
+| `live:{trackId}`                 | The live position (`ts`, `pos`) and the live filter's state                                          | Never                            |
+| `summary:dirty`                  | Tracks with new points: track → earliest new time                                                    | Emptied by the worker every 30 s |
+| `proc:lock:{trackId}`            | Held while a track is being processed                                                                | 2 min, renewed while it runs     |
+| `proc:full:{trackId}`            | Counts requests for a full run, so one made during a run isn't lost                                  | Never                            |
+| `job:cancel:{importId}`          | Tells a running import to stop                                                                       | 24 h                             |
+| `bq:import:*`                    | Import jobs: `analyse`, `run`, `undo`                                                                | When done                        |
+| `bq:process:*`                   | Full processing runs, one per track                                                                  | When done                        |
 
 The pub/sub channel `live` carries [live events](06-api.md#live-sse) between API processes.
 

@@ -1,9 +1,10 @@
 import { type MeResponse, SESSION_COOKIE, type SetupStatus } from "@outside/shared";
 import { and, eq, isNull } from "drizzle-orm";
-import { type Response, Router } from "express";
+import { type Request, type Response, Router } from "express";
 import type { AppContext } from "../../context";
 import { devices, trackAccess, tracks, type UserRow, users } from "../../db/schema";
 import { canUpload, requireSession, requireUser, userOf } from "../../http/auth";
+import { clientKey } from "../../http/rateLimit";
 import { bodyOf, optStr, optUuidField, shareFieldsIn, str } from "../../lib/body";
 import { conflict, forbidden, notFound, unauthorized } from "../../lib/errors";
 import { assertPasswordPolicy, hashPassword, verifyPassword } from "../../lib/passwords";
@@ -21,6 +22,11 @@ export function authRoutes(ctx: AppContext): Router {
       maxAge: ctx.config.sessionTtlMs,
       path: "/",
     });
+
+  const signIn = (req: Request) => {
+    const b = bodyOf(req);
+    return checkLogin(ctx, str(b, "username", { max: 64 }), str(b, "password", { max: 512 }), clientKey(req));
+  };
 
   const me = (user: UserRow): MeResponse => ({
     user: toUserDto(user),
@@ -50,8 +56,7 @@ export function authRoutes(ctx: AppContext): Router {
   });
 
   r.post("/auth/login", async (req, res) => {
-    const b = bodyOf(req);
-    const user = await checkLogin(ctx, str(b, "username", { max: 64 }), str(b, "password", { max: 512 }));
+    const user = await signIn(req);
     if (!user) throw unauthorized("Invalid username or password");
     if (user.disabledAt) throw forbidden("User is disabled");
     setCookie(res, await createSession(ctx, user.id));
@@ -108,7 +113,7 @@ export function authRoutes(ctx: AppContext): Router {
   // Mobile: log in from the app and create a device (docs/05-auth-and-permissions.md#pairing).
   r.post("/auth/device-login", async (req, res) => {
     const b = bodyOf(req);
-    const user = await checkLogin(ctx, str(b, "username", { max: 64 }), str(b, "password", { max: 512 }));
+    const user = await signIn(req);
     if (!user) throw unauthorized("Invalid username or password");
     if (user.disabledAt) throw forbidden("User is disabled");
     if (!canUpload(user)) throw forbidden("Upload permission required to register a device");
