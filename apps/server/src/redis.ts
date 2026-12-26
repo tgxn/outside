@@ -12,7 +12,12 @@ export const keys = {
   userSessions: (userId: string) => `usess:${userId}`,
   pairing: (code: string) => `pair:${code}`,
   live: (trackId: string) => `live:${trackId}`,
-  authFail: (username: string) => `authfail:${username.toLowerCase()}`,
+  /** Failed sign-ins; `who` is a username, or username + address for an address it has signed in from. */
+  authFail: (who: string) => `authfail:${who}`,
+  /** Held while a slowed-down sign-in waits: one at a time. */
+  authTurn: (who: string) => `authturn:${who}`,
+  /** This address has signed in to this account. */
+  authKnown: (username: string, client: string) => `authknown:${username.toLowerCase()}:${client}`,
   /** Set to ask a running import job to stop. */
   importCancel: (importId: string) => `job:cancel:${importId}`,
   /** Hash trackId → earliest new point (ms) that needs (incremental) processing. */

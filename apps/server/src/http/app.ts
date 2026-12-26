@@ -48,12 +48,16 @@ export function createApp(ctx: AppContext): Express {
   );
 
   const api = express.Router();
-  api.use(express.json({ limit: "5mb" }));
   api.use(cookieParser());
-  // Routes that need no sign-in are limited per client; the rest need an account first.
-  api.post(OPEN_ROUTES, openRouteLimiter(ctx.config));
+  // Parsing JSON blocks the whole process, so strangers get little of it: the routes that need no sign-in
+  // are limited per client and take small bodies, and any other body is read only once the caller is known
+  // (without that it stays unread, and the route's guard answers 401). Our clients never compress, and a few
+  // compressed bytes can hold megabytes of JSON, so `inflate` is off.
+  api.post(OPEN_ROUTES, openRouteLimiter(ctx.config), express.json({ limit: "16kb", inflate: false }));
   api.use(resolveAuth(ctx));
   api.use(csrfGuard);
+  const signedInBody = express.json({ limit: "5mb", inflate: false });
+  api.use((req, res, next) => (req.auth ? signedInBody(req, res, next) : next()));
   api.use(systemRoutes(ctx));
   api.use(authRoutes(ctx));
   api.use(userRoutes(ctx));

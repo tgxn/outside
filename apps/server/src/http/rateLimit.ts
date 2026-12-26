@@ -17,6 +17,9 @@ export function clientAddress(req: Request): string {
   return ip ?? req.socket.remoteAddress ?? "unknown";
 }
 
+/** The client as a counter key: its address, or its network for IPv6 (one client has many addresses there). */
+export const clientKey = (req: Request): string => ipKeyGenerator(clientAddress(req));
+
 /**
  * Attempts per minute per client on the open routes (`AUTH_RATE_LIMIT`; 0 turns it off), on top of the
  * per-username slowdown of failed logins (docs/05-auth-and-permissions.md#threat-notes). One budget is
@@ -29,7 +32,7 @@ export function openRouteLimiter(config: Config): RequestHandler {
     limit: config.authRateLimit,
     standardHeaders: "draft-8",
     legacyHeaders: false,
-    keyGenerator: (req) => ipKeyGenerator(clientAddress(req)),
+    keyGenerator: clientKey,
     // clientAddress picks the trustworthy address itself, so the library's proxy checks don't apply.
     validate: { trustProxy: false, xForwardedForHeader: false },
     handler: (_req, _res, next) =>
