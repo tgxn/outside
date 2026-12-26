@@ -1,6 +1,8 @@
 // Importer contract (docs/08-importers.md#interface). Importers only parse and normalise; the
 // server's sink decides tracks, de-duplication and writes.
 import type {
+  DeviceReading,
+  HealthRecordData,
   ImportAnalysis,
   ImporterHowTo,
   ImporterOption,
@@ -125,6 +127,13 @@ export interface ImportSink {
   /** sourceKey null → the run's default target. */
   segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void>;
   activity(sourceKey: string, a: NormalisedActivity): Promise<void>;
+  /** Phone or watch readings that have no fix of their own (a point's `batt`, `metrics` … come with it). */
+  readings(sourceKey: string, batch: DeviceReading[]): Promise<void>;
+  /**
+   * Heart rate, cadence, power: they go to the importing user, not the source's track
+   * (docs/adr/0022-fixes-readings-and-health.md), but a skipped source's are skipped with it.
+   */
+  health(sourceKey: string, batch: HealthRecordData[]): Promise<void>;
   places(batch: NormalisedPlace[]): Promise<void>;
   /**
    * An untimed file's contents for one collection (created on first use). Points become places in it

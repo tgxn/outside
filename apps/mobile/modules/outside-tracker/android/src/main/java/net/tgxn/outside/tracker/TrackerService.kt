@@ -24,10 +24,11 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import java.util.Locale
 import kotlin.math.roundToInt
+import org.json.JSONObject
 
 /**
  * Foreground location service (type=location). Writes every fix to FixStore first, then emits it to
- * JS (if alive) and nudges the uploader. START_STICKY + BootReceiver keep it running.
+ * JS (if alive), nudges the uploader and reads the barometer. START_STICKY + BootReceiver keep it running.
  */
 class TrackerService : Service() {
   private lateinit var fused: FusedLocationProviderClient
@@ -105,6 +106,7 @@ class TrackerService : Service() {
         .setMinUpdateDistanceMeters(cfg.significantMinDistanceM)
         .build()
     }
+    StillReadingReceiver.update(this)
     callback?.let { fused.removeLocationUpdates(it) }
     val cb = object : LocationCallback() {
       override fun onLocationResult(result: LocationResult) {
@@ -125,10 +127,12 @@ class TrackerService : Service() {
   private fun stopTracking() {
     callback?.let { fused.removeLocationUpdates(it) }
     callback = null
+    StillReadingReceiver.cancel(this)
   }
 
   private fun onLocation(loc: Location) {
-    val battery = DeviceState.battery(this)
+    val collect = prefs.config.collect
+    val battery = if (collect.battery) DeviceState.battery(this) else null
     val fix = Fix(
       ts = loc.time,
       lat = loc.latitude,
@@ -139,9 +143,9 @@ class TrackerService : Service() {
       spd = if (loc.hasSpeed()) loc.speed else null,
       brg = if (loc.hasBearing()) loc.bearing else null,
       src = "fused",
-      batt = battery.percent,
-      chg = battery.charging,
-      net = DeviceState.network(this),
+      batt = battery?.percent,
+      chg = battery?.charging,
+      net = if (collect.network) DeviceState.network(this) else null,
       mode = concreteMode(),
     )
     // 1. Durable first. If this throws, nothing else happens for this fix and we log loudly.
@@ -155,8 +159,20 @@ class TrackerService : Service() {
     TrackerBus.emit("onFix", fixMap(fix) + ("id" to id.toDouble()))
     if (requestedMode() == "auto") evaluateAuto(fix)
     lastFix = fix
+    StillReadingReceiver.lastFixAt = System.currentTimeMillis()
+    if (collect.pressure) readPressure(fix.ts)
     UploadScheduler.onNewFix(this)
     updateNotification()
+  }
+
+  /** The air pressure just after a fix, kept as a reading at the fix's time. */
+  private fun readPressure(ts: Long) = Barometer.read(this) { hPa ->
+    if (hPa == null) return@read
+    try {
+      store.insertReading(ts, JSONObject().put("pressure", hPa))
+    } catch (e: Exception) {
+      store.log("error", "store", "reading insert failed: ${e.message}")
+    }
   }
 
   /** Auto mode: Move while moving, Significant after N minutes within a small radius. */

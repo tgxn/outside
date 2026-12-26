@@ -19,6 +19,9 @@ export function useUser(): User {
   return data.user;
 }
 
+/** What your shares show unless one has its own choice (docs/adr/0023-read-only-shares.md). */
+export const useShareDefaults = (): string[] => useMe().data?.shareFields ?? [];
+
 /** Gate: first-run setup → /setup; no session → /login; otherwise render children. */
 export function RequireAuth() {
   const location = useLocation();

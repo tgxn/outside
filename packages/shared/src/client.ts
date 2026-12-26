@@ -1,5 +1,6 @@
 // Typed fetch client for /api/v1, shared by web and mobile.
 import { API_PREFIX, CLIENT_HEADER } from "./constants";
+import type { HealthMetric } from "./metrics";
 import type {
   ApiErrorBody,
   ApiErrorCode,
@@ -29,6 +30,9 @@ import type {
   DeviceLoginRequest,
   DayCount,
   GeoFeatureCollection,
+  HealthRecord,
+  HealthSource,
+  HealthSummaryRow,
   ImportDto,
   ImporterInfo,
   InboxEntry,
@@ -49,10 +53,12 @@ import type {
   PointsResponse,
   ProcessingConfig,
   RawPointsResponse,
+  ReadingsResponse,
   RunImportRequest,
   SegmentOut,
   SetupRequest,
   SetupStatus,
+  ShareTrackRequest,
   SyncPullResult,
   SyncPushRequest,
   SyncPushResult,
@@ -67,6 +73,7 @@ import type {
   UpdatePlaceRequest,
   UpdateCollectionRequest,
   FolderRequest,
+  UpdateMeRequest,
   UpdateTrackRequest,
   UpdateUserRequest,
   User,
@@ -149,6 +156,7 @@ export class ApiClient {
     login: (b: LoginRequest) => this.post<MeResponse>("/auth/login", b),
     logout: () => this.post<void>("/auth/logout"),
     me: () => this.get<MeResponse>("/auth/me"),
+    updateMe: (b: UpdateMeRequest) => this.patch<MeResponse>("/auth/me", b),
     changePassword: (b: { currentPassword: string; newPassword: string }) => this.post<void>("/auth/password", b),
     deviceLogin: (b: DeviceLoginRequest) => this.post<PairResult>("/auth/device-login", b),
   };
@@ -171,8 +179,9 @@ export class ApiClient {
     /** Download URL of the track as an Outside track export (`TrackExportFile`). Owner only. */
     exportUrl: (id: string) => this.url(`/tracks/${id}/export`),
     access: (id: string) => this.get<ListResponse<TrackAccessEntry>>(`/tracks/${id}/access`),
-    setAccess: (id: string, userId: string, access: "read" | "write" | null) =>
-      this.put<void>(`/tracks/${id}/access`, { userId, access }),
+    /** Share with a user, or change what their share shows. */
+    share: (id: string, b: ShareTrackRequest) => this.put<void>(`/tracks/${id}/access`, b),
+    unshare: (id: string, userId: string) => this.del<void>(`/tracks/${id}/access/${userId}`),
     processing: (id: string) => this.get<TrackProcessing>(`/tracks/${id}/processing`),
     /** Saves the config (bumps processing_rev) and queues a full re-run. */
     setProcessing: (id: string, config: ProcessingConfig) =>
@@ -214,6 +223,19 @@ export class ApiClient {
   /** Raw points with every field, plus the flags a version gave them (the processing editor). */
   rawPoints = (q: { track: string; from: number; to: number; version?: string }) =>
     this.get<RawPointsResponse>("/points", { ...q, raw: 1, detail: 1 });
+
+  /** Phone and watch readings on a track (up to 7 days). */
+  readings = (q: { track: string; from: number; to: number }) => this.get<ReadingsResponse>("/readings", q);
+
+  /** Your own health data (never another user's). */
+  health = {
+    records: (q: { metrics?: HealthMetric[]; from: number; to: number }) =>
+      this.get<ListResponse<HealthRecord>>("/health-data", { ...q, metrics: q.metrics?.join(",") }),
+    summary: () => this.get<ListResponse<HealthSummaryRow>>("/health-data/summary"),
+    /** Deletes one metric from one source and origin (one row of the summary). */
+    remove: (q: { metric: HealthMetric; source: HealthSource; origin: string | null }) =>
+      this.del<{ deleted: number }>("/health-data", { ...q, origin: q.origin ?? undefined, confirm: 1 }),
+  };
 
   live = {
     current: () => this.get<ListResponse<LivePosition>>("/live"),

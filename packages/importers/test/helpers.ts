@@ -1,7 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { IngestPoint } from "@outside/shared";
+import type { DeviceReading, HealthRecordData, IngestPoint } from "@outside/shared";
 import type {
   GeoFeature,
   ImportContext,
@@ -54,6 +54,8 @@ export class MemorySink implements ImportSink {
   points_ = new Map<string, IngestPoint[]>();
   segments_: { key: string | null; seg: NormalisedSegment }[] = [];
   activities: { key: string; a: NormalisedActivity }[] = [];
+  readings_ = new Map<string, DeviceReading[]>();
+  health_: { key: string; r: HealthRecordData }[] = [];
   places_: NormalisedPlace[] = [];
   /** By collection name (the target's `collection`). */
   features_ = new Map<string, GeoFeature[]>();
@@ -77,6 +79,12 @@ export class MemorySink implements ImportSink {
   }
   async activity(key: string, a: NormalisedActivity) {
     this.activities.push({ key, a });
+  }
+  async readings(key: string, batch: DeviceReading[]) {
+    this.readings_.set(key, [...(this.readings_.get(key) ?? []), ...batch]);
+  }
+  async health(key: string, batch: HealthRecordData[]) {
+    for (const r of batch) this.health_.push({ key, r });
   }
   async places(batch: NormalisedPlace[]) {
     this.places_.push(...batch);

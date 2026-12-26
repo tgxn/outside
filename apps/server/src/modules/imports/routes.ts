@@ -147,9 +147,9 @@ export function importRoutes(ctx: AppContext): Router {
     const known = new Set((row.analysis as StoredAnalysis | null)?.sections.map((s) => s.importerId) ?? []);
     for (const s of request.sections) {
       if (!known.has(s.importerId)) throw badRequest(`This import has no ${s.importerId} section`);
-      // Check write access to chosen tracks now, rather than failing halfway through the run.
+      // Check the chosen tracks are yours now, rather than failing halfway through the run.
       for (const t of [...Object.values(s.mapping), ...(s.defaultTarget ? [s.defaultTarget] : [])]) {
-        if (t.kind === "existing") await requireTrackAccess(ctx, user, t.trackId, "write");
+        if (t.kind === "existing") await requireTrackAccess(ctx, user, t.trackId, "owner");
       }
     }
     const next = await updateImport(ctx, row, {

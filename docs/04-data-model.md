@@ -28,6 +28,8 @@ erDiagram
   tracks ||--o{ track_access : "shared via"
   tracks ||--o{ track_origins : "found by"
   tracks ||--o{ points : "raw"
+  tracks ||--o{ device_readings : "raw"
+  users ||--o{ health_records : owns
   tracks ||--o{ track_versions : "processed into"
   track_versions ||--o{ processed_points : contains
   track_versions ||--o{ point_flags : explains
@@ -45,17 +47,18 @@ erDiagram
 
 ### `users`
 
-| Column                     | Type                           | Notes                                                               |
-| -------------------------- | ------------------------------ | ------------------------------------------------------------------- |
-| `id`                       | uuid PK                        |                                                                     |
-| `username`                 | citext UNIQUE NOT NULL         |                                                                     |
-| `display_name`             | text                           |                                                                     |
-| `password_hash`            | text NOT NULL                  | argon2id (`@node-rs/argon2`)                                        |
-| `role`                     | text NOT NULL                  | `admin` \| `user` (CHECK)                                           |
-| `can_upload`               | boolean NOT NULL default false | Allows creating devices and tracks and ingesting. Admins always can |
-| `timezone`                 | text NOT NULL default `'UTC'`  | IANA name. Sets day boundaries for `track_days`                     |
-| `created_at`, `updated_at` | timestamptz                    |                                                                     |
-| `disabled_at`              | timestamptz NULL               | Disabled users can't log in. Their devices get 403                  |
+| Column                     | Type                           | Notes                                                                                           |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `id`                       | uuid PK                        |                                                                                                 |
+| `username`                 | citext UNIQUE NOT NULL         |                                                                                                 |
+| `display_name`             | text                           |                                                                                                 |
+| `password_hash`            | text NOT NULL                  | argon2id (`@node-rs/argon2`)                                                                    |
+| `role`                     | text NOT NULL                  | `admin` \| `user` (CHECK)                                                                       |
+| `can_upload`               | boolean NOT NULL default false | Allows creating devices and tracks and ingesting. Admins always can                             |
+| `timezone`                 | text NOT NULL default `'UTC'`  | IANA name. Sets day boundaries for `track_days`                                                 |
+| `share_fields`             | text[] NOT NULL default `{}`   | What their shares show unless one has its own choice ([ADR 0023](adr/0023-read-only-shares.md)) |
+| `created_at`, `updated_at` | timestamptz                    |                                                                                                 |
+| `disabled_at`              | timestamptz NULL               | Disabled users can't log in. Their devices get 403                                              |
 
 ### `tracks`
 
@@ -78,7 +81,7 @@ A track can have several origin keys: `track_origins` (below).
 
 ### `track_access`
 
-`track_id` FK, `user_id` FK, `access` (`read` \| `write`). PK `(track_id, user_id)`. The owner always has implicit write access.
+Who a track is shared with; always read-only ([ADR 0023](adr/0023-read-only-shares.md)). `track_id` FK, `user_id` FK, `fields` text[] NULL. PK `(track_id, user_id)`. `fields` lists what this share shows besides position, time, speed, altitude and heading (`SHARE_OPTIONS` keys); NULL follows the owner's `users.share_fields`. The owner has no row.
 
 ### `devices`
 
@@ -122,12 +125,8 @@ The API derives the device state from these columns: `revoked_at` set → `revok
 | `speed`               | real NULL                          | m/s                                                                                     |
 | `bearing`             | real NULL                          | Degrees                                                                                 |
 | `source`              | text NULL                          | `gps` \| `fused` \| `network` \| `wifi` \| `cell` \| `passive` \| `manual` \| `unknown` |
-| `battery`             | smallint NULL                      | %                                                                                       |
-| `charging`            | boolean NULL                       |                                                                                         |
-| `network`             | text NULL                          | `wifi` \| `cell` \| `none`                                                              |
 | `activity`            | text NULL                          | Device or Google activity label (`STILL`, `WALKING`, `IN_VEHICLE`, …)                   |
 | `activity_confidence` | smallint NULL                      | 0–100                                                                                   |
-| `metrics`             | jsonb NULL                         | Fitness sensor values: `{ hr, cad, power, temp, … }`                                    |
 | `import_id`           | uuid NULL FK → imports             | NULL for live ingest                                                                    |
 | `received_at`         | timestamptz NOT NULL default now() |                                                                                         |
 | `extra`               | jsonb NULL                         | Source-specific leftovers (OwnTracks `t` trigger, SSID, Google `deviceTag`, …)          |
@@ -136,6 +135,43 @@ The API derives the device state from these columns: `revoked_at` set → `revok
 - GiST `(geom)`.
 - Index `(import_id)` WHERE `import_id IS NOT NULL` (for undo).
 - **Never modified by processing.** Deleted only by an explicit range delete or by undoing an import.
+
+## Phone readings and health data
+
+What else is known about a moment, kept off the fix ([ADR 0022](adr/0022-fixes-readings-and-health.md)). `METRICS` (`@outside/shared`, `metrics.ts`) lists every key with its label, unit, store and whether a shared track may show it.
+
+### `device_readings`
+
+| Column        | Type                               | Notes                                                                                                           |
+| ------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `track_id`    | uuid NOT NULL FK                   | `ON DELETE CASCADE`                                                                                             |
+| `ts`          | timestamptz NOT NULL               | The fix's own time when taken with one                                                                          |
+| `data`        | jsonb NOT NULL                     | By registry key: `batt` %, `chg` boolean, `net` `wifi` \| `cell` \| `none`, `pressure` hPa, `temp` °C, `dist` m |
+| `import_id`   | uuid NULL FK → imports             | NULL for live ingest                                                                                            |
+| `received_at` | timestamptz NOT NULL default now() |                                                                                                                 |
+
+PK `(track_id, ts)`. A second write for a moment adds the keys it lacks and never changes one that's there. Index `(import_id)` WHERE not null. Raw, like points: processing never touches it. New keys need no migration.
+
+### `health_records`
+
+| Column               | Type                               | Notes                                                                                                                    |
+| -------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `id`                 | uuid PK                            |                                                                                                                          |
+| `user_id`            | uuid NOT NULL FK → users           | The person, not a track. `ON DELETE CASCADE`                                                                             |
+| `device_id`          | uuid NULL FK → devices             | The phone that sent it. `ON DELETE SET NULL`                                                                             |
+| `import_id`          | uuid NULL FK → imports             |                                                                                                                          |
+| `metric`             | text                               | `steps` \| `hr` (bpm) \| `cad` (rpm) \| `power` (W)                                                                      |
+| `source`             | text                               | `health-connect` \| `import`                                                                                             |
+| `origin`             | text NULL                          | The app or device that measured it                                                                                       |
+| `external_id`        | text NOT NULL                      | The source's record ID; for a workout, its `activities.external_id`; `track:<id>:<UTC day>` for values outside a workout |
+| `start_ts`, `end_ts` | timestamptz NOT NULL               |                                                                                                                          |
+| `modified_at`        | timestamptz NULL                   | The source's last edit: only a newer one replaces the record                                                             |
+| `value`              | real NULL                          | One number for the whole span (steps), or…                                                                               |
+| `offsets_ms`         | int[] NULL                         | …a series: ms after `start_ts`,                                                                                          |
+| `values`             | real[] NULL                        | and the value at each. A CHECK requires one form or the other                                                            |
+| `received_at`        | timestamptz NOT NULL default now() |                                                                                                                          |
+
+UNIQUE `(user_id, metric, source, external_id)`; index `(user_id, metric, start_ts)`, and `(import_id)` WHERE not null. Read only by its owner; never part of a shared track.
 
 ## Recorded activities
 

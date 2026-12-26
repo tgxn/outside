@@ -4,7 +4,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { checkIngestPoint } from "@outside/shared/validators";
 import { describe, expect, it } from "vitest";
-import { outsideTrack } from "../src/outside-track";
+import { outsideTrack, SensorCollector } from "../src/outside-track";
 import { planSections } from "../src/registry";
 import type { ImportFile } from "../src/types";
 import { jsonMembers } from "../src/util/json";
@@ -94,11 +94,25 @@ describe("outside-track", () => {
         actConf: 90,
         extra: { source: "google:deviceTag:1" },
       },
-      { ts: 1704067260000, lat: -31.9505, lon: 115.8605, acc: 8, alt: 12.5, spd: 1.2, brg: 135, metrics: { hr: 110 } },
+      { ts: 1704067260000, lat: -31.9505, lon: 115.8605, acc: 8, alt: 12.5, spd: 1.2, brg: 135 },
       // An unknown source is dropped, not the point; extra is kept whole.
       { ts: 1704067380000, lat: -31.951, lon: 115.861, extra: { source: "google:deviceTag:2", note: null } },
     ]);
     for (const p of pts) expect(checkIngestPoint(p).ok).toBe(true);
+    // Older files keep heart rate on the points; it becomes the workout's series.
+    expect(sink.health_).toEqual([
+      {
+        key: KEY,
+        r: {
+          metric: "hr",
+          externalId: "strava:42",
+          startTs: 1704067260000,
+          endTs: 1704067260000,
+          offsetsMs: [0],
+          values: [110],
+        },
+      },
+    ]);
     expect(sink.rejected_.map((r) => r.reason).sort()).toEqual(["bad_override", "no_position"]);
     expect(sink.activities).toEqual([
       {
@@ -141,6 +155,46 @@ describe("outside-track", () => {
         [115.861, -31.951],
       ],
     });
+  });
+
+  it("reads phone readings and health records", async () => {
+    const hr = { metric: "hr", externalId: "strava:42", origin: "fit:garmin:1", startTs: 5000, endTs: 6000 };
+    const f = await tempFile(
+      "readings.json",
+      JSON.stringify({
+        format: "outside-track",
+        version: 1,
+        track: { id: "t1", name: "Phone" },
+        health: [
+          { ...hr, value: null, offsetsMs: [0, 1000], values: [90, 95] },
+          { ...hr, metric: "mood" },
+        ],
+        readings: [
+          { ts: 5000, data: { pressure: 1013.2, chg: false, odd: { a: 1 } } },
+          { ts: 6000, data: {} },
+        ],
+        points: [],
+      }),
+    );
+    const sink = new MemorySink();
+    await outsideTrack.run([f], sink, ctx());
+    expect(sink.health_.map((h) => h.r)).toEqual([{ ...hr, value: null, offsetsMs: [0, 1000], values: [90, 95] }]);
+    expect(sink.readings_.get("outside:track:t1")).toEqual([{ ts: 5000, data: { pressure: 1013.2, chg: false } }]);
+    expect(sink.rejected_.map((r) => r.reason).sort()).toEqual(["bad_health_record", "bad_reading"]);
+  });
+
+  it("groups older sensor values by the workout they fall in, else by UTC day", () => {
+    const day = Date.UTC(2024, 0, 1);
+    const c = new SensorCollector("t1");
+    c.activity({ externalId: null, name: null, sport: "run", startTs: day + 1000, endTs: day + 2000 });
+    const done = [
+      ...c.add({ ts: day, hr: 60 }),
+      ...c.add({ ts: day + 1000, hr: 100 }),
+      ...c.add({ ts: day + 2000, hr: 110 }),
+      ...c.add({ ts: day + 3000, hr: 70 }), // past the workout's end, so its series is complete
+    ];
+    expect(done.map((r) => [r.externalId, r.values])).toEqual([[`run:${day + 1000}`, [100, 110]]]);
+    expect(c.finish().map((r) => [r.externalId, r.values])).toEqual([["track:t1:2024-01-01", [60, 70]]]);
   });
 
   it("still makes the track, with its settings, when the file holds no data", async () => {

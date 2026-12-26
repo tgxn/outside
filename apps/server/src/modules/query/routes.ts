@@ -1,10 +1,12 @@
 import {
+  type DeviceReading,
   type PointDetail,
   POINTS_MAX_SPAN_MS,
   type PointFlagOut,
   type PointsResponse,
   type RawPointOut,
   type RawPointsResponse,
+  type ReadingsResponse,
 } from "@outside/shared";
 import { Router } from "express";
 import type { AppContext } from "../../context";
@@ -13,30 +15,37 @@ import { queryInt, queryStr } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { isUuid } from "../../lib/ids";
 import { requireTrackAccess } from "../tracks/service";
+import { visibleDetail, visibleFlags, visiblePoints, visibleRawPoints, visibleReading } from "../tracks/visibility";
 import { atMs, msOf } from "../../db/sql";
 
+// The battery is the reading taken with the fix (docs/adr/0022-fixes-readings-and-health.md).
+const BATT = `(d.data->>'batt')::real AS batt`;
+
 const RAW_SQL = `
-SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
-       accuracy AS acc, altitude AS alt, speed AS spd, bearing AS brg, source AS src, battery AS batt
-  FROM points
- WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
- ORDER BY ts`;
+SELECT ${msOf("p.ts")} AS ts, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon,
+       p.accuracy AS acc, p.altitude AS alt, p.speed AS spd, p.bearing AS brg, p.source AS src, ${BATT}
+  FROM points p
+  LEFT JOIN device_readings d ON d.track_id = p.track_id AND d.ts = p.ts
+ WHERE p.track_id = $1 AND p.ts >= ${atMs("$2")} AND p.ts < ${atMs("$3")}
+ ORDER BY p.ts`;
 
 const RAW_DETAIL_SQL = `
-SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon,
-       accuracy AS acc, altitude AS alt, speed AS spd, bearing AS brg, source AS src, battery AS batt,
-       activity AS act, activity_confidence AS "actConf", ${msOf("received_at")} AS "receivedAt", extra
-  FROM points
- WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
- ORDER BY ts`;
+SELECT ${msOf("p.ts")} AS ts, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon,
+       p.accuracy AS acc, p.altitude AS alt, p.speed AS spd, p.bearing AS brg, p.source AS src, ${BATT},
+       p.activity AS act, p.activity_confidence AS "actConf", ${msOf("p.received_at")} AS "receivedAt", p.extra
+  FROM points p
+  LEFT JOIN device_readings d ON d.track_id = p.track_id AND d.ts = p.ts
+ WHERE p.track_id = $1 AND p.ts >= ${atMs("$2")} AND p.ts < ${atMs("$3")}
+ ORDER BY p.ts`;
 
-// Altitude, source and battery aren't processed: they come from the raw point at the same time.
+// Altitude and source aren't processed: they come from the raw point at the same time.
 const PROCESSED_SQL = `
 SELECT ${msOf("pp.ts")} AS ts, ST_Y(pp.geom) AS lat, ST_X(pp.geom) AS lon,
-       pp.accuracy AS acc, r.altitude AS alt, pp.speed AS spd, pp.bearing AS brg, r.source AS src, r.battery AS batt,
+       pp.accuracy AS acc, r.altitude AS alt, pp.speed AS spd, pp.bearing AS brg, r.source AS src, ${BATT},
        pp.state
   FROM processed_points pp
   LEFT JOIN points r ON r.track_id = $4 AND r.ts = pp.ts
+  LEFT JOIN device_readings d ON d.track_id = $4 AND d.ts = pp.ts
  WHERE pp.version_id = $1 AND pp.ts >= ${atMs("$2")} AND pp.ts < ${atMs("$3")}
  ORDER BY pp.ts`;
 
@@ -56,7 +65,7 @@ export function queryRoutes(ctx: AppContext): Router {
     const trackId = queryStr(req, "track");
     if (!isUuid(trackId)) throw notFound("Track");
     const ts = queryInt(req, "ts", true);
-    const { track } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { track, visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
     const near = await ctx.pool.query<{ ts: string }>(
       `SELECT ts::text FROM points WHERE track_id = $1 AND ts BETWEEN ${atMs("$2")} AND ${atMs("$3")}
         ORDER BY abs(extract(epoch FROM ts - ${atMs("$4")})) LIMIT 1`,
@@ -65,12 +74,12 @@ export function queryRoutes(ctx: AppContext): Router {
     if (!near.rows[0]) throw notFound("Point");
     const at = near.rows[0].ts;
     const versionId = track.activeVersionId;
-    const [raw, processed, flags, around, segment] = await Promise.all([
+    const [raw, processed, flags, around, segment, readings, health] = await Promise.all([
       ctx.pool.query(
         `SELECT ${msOf("p.ts")} AS ts, ST_Y(p.geom) AS lat, ST_X(p.geom) AS lon, p.accuracy AS acc, p.altitude AS alt,
-                p.vertical_accuracy AS vacc, p.speed AS spd, p.bearing AS brg, p.source AS src, p.battery AS batt,
-                p.charging AS chg, p.network AS net, p.activity AS act, p.activity_confidence AS "actConf",
-                ${msOf("p.received_at")} AS "receivedAt", p.metrics, p.extra,
+                p.vertical_accuracy AS vacc, p.speed AS spd, p.bearing AS brg, p.source AS src,
+                p.activity AS act, p.activity_confidence AS "actConf",
+                ${msOf("p.received_at")} AS "receivedAt", p.extra,
                 i.id AS "importId", i.files AS "importFiles", ${msOf("i.created_at")} AS "importAt"
            FROM points p LEFT JOIN imports i ON i.id = p.import_id
           WHERE p.track_id = $1 AND p.ts = $2::timestamptz`,
@@ -111,6 +120,30 @@ export function queryRoutes(ctx: AppContext): Router {
           ORDER BY (s.version_id IS NULL) DESC, s.start_ts DESC LIMIT 1`,
         [trackId, at, versionId],
       ),
+      ctx.pool.query<PointDetail["readings"][number]>(
+        `SELECT DISTINCT ON (k.key) k.key, k.value, ${msOf("d.ts")} AS ts
+           FROM device_readings d, jsonb_each(d.data) k
+          WHERE d.track_id = $1 AND d.ts BETWEEN $2::timestamptz - interval '30 minutes'
+                                             AND $2::timestamptz + interval '30 minutes'
+          ORDER BY k.key, abs(extract(epoch FROM d.ts - $2::timestamptz)), d.ts`,
+        [trackId, at],
+      ),
+      // Your own only: a track's viewers never see its owner's health data.
+      visible === null
+        ? ctx.pool.query<PointDetail["health"][number]>(
+            `SELECT DISTINCT ON (h.metric, h.origin) h.metric, h.origin, s.value, ${msOf("s.ts")} AS ts
+               FROM health_records h
+              CROSS JOIN LATERAL (
+                    SELECT v.value, h.start_ts + v.off * interval '1 millisecond' AS ts
+                      FROM unnest(h.offsets_ms, h."values") AS v(off, value)) s
+              WHERE h.user_id = $1 AND h.metric IN ('hr', 'cad', 'power')
+                AND h.start_ts <= $2::timestamptz + interval '5 minutes'
+                AND h.end_ts >= $2::timestamptz - interval '5 minutes'
+                AND s.ts BETWEEN $2::timestamptz - interval '5 minutes' AND $2::timestamptz + interval '5 minutes'
+              ORDER BY h.metric, h.origin, abs(extract(epoch FROM s.ts - $2::timestamptz)), s.ts`,
+            [track.ownerId, at],
+          )
+        : null,
     ]);
     const p = raw.rows[0] as Record<string, unknown> & { importFiles: { name: string }[] | null };
     const n = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v)));
@@ -133,15 +166,13 @@ export function queryRoutes(ctx: AppContext): Router {
         spd: p.spd as number | null,
         brg: p.brg as number | null,
         src: p.src as string | null,
-        batt: p.batt as number | null,
-        chg: p.chg as boolean | null,
-        net: p.net as string | null,
         act: p.act as string | null,
         actConf: p.actConf as number | null,
         receivedAt: n(p.receivedAt)!,
-        metrics: p.metrics as Record<string, number> | null,
         extra: p.extra as Record<string, unknown> | null,
       },
+      readings: readings.rows,
+      health: health?.rows ?? [],
       processed: proc ? { ...proc, shiftM: Math.round(proc.shiftM * 10) / 10 } : null,
       flags: (flags?.rows ?? []) as PointDetail["flags"],
       prev: side("prev"),
@@ -158,7 +189,7 @@ export function queryRoutes(ctx: AppContext): Router {
           }
         : null,
     };
-    res.json(body);
+    res.json(visibleDetail(visible, body));
   });
 
   /**
@@ -173,7 +204,7 @@ export function queryRoutes(ctx: AppContext): Router {
     const to = queryInt(req, "to", true);
     if (to <= from) throw badRequest("to must be after from");
     if (to - from > POINTS_MAX_SPAN_MS) throw badRequest("Span too long for full-resolution points (max 7 days)");
-    const { track } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { track, visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
 
     let versionId: string | null = track.activeVersionId;
     const asked = queryStr(req, "version");
@@ -199,15 +230,20 @@ export function queryRoutes(ctx: AppContext): Router {
         trackId,
         raw: true,
         versionId,
-        points: points.rows,
-        flags: flags?.rows ?? [],
+        points: visibleRawPoints(visible, points.rows),
+        flags: visibleFlags(visible, flags?.rows ?? []),
       };
       res.json(body);
       return;
     }
     if (queryStr(req, "raw") === "1" || !versionId) {
       const { rows } = await ctx.pool.query<PointsResponse["points"][number]>(RAW_SQL, [trackId, from, to]);
-      const body: PointsResponse = { trackId, raw: true, versionId: null, points: rows };
+      const body: PointsResponse = {
+        trackId,
+        raw: true,
+        versionId: null,
+        points: visiblePoints(visible, rows),
+      };
       res.json(body);
       return;
     }
@@ -217,7 +253,28 @@ export function queryRoutes(ctx: AppContext): Router {
       to,
       trackId,
     ]);
-    const body: PointsResponse = { trackId, raw: false, versionId, points: rows };
+    const body: PointsResponse = { trackId, raw: false, versionId, points: visiblePoints(visible, rows) };
+    res.json(body);
+  });
+
+  /** Phone and watch readings on a track, in time order (docs/06-api.md#time-range-queries). */
+  r.get("/readings", requireUser, async (req, res) => {
+    const trackId = queryStr(req, "track");
+    if (!isUuid(trackId)) throw notFound("Track");
+    const from = queryInt(req, "from", true);
+    const to = queryInt(req, "to", true);
+    if (to <= from || to - from > POINTS_MAX_SPAN_MS) throw badRequest("Range must be positive and at most 7 days");
+    const { visible } = await requireTrackAccess(ctx, userOf(req), trackId, "read");
+    const { rows } = await ctx.pool.query<DeviceReading>(
+      `SELECT ${msOf("ts")} AS ts, data FROM device_readings
+        WHERE track_id = $1 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")} ORDER BY ts`,
+      [trackId, from, to],
+    );
+    const readings = rows.flatMap((r) => {
+      const data = visibleReading(visible, r.data);
+      return data ? [{ ts: r.ts, data }] : [];
+    });
+    const body: ReadingsResponse = { trackId, readings };
     res.json(body);
   });
 

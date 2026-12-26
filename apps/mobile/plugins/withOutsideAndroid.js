@@ -2,9 +2,10 @@
 //  - trusts user-installed CAs (install your internal CA once, e.g. your home lab's);
 //  - permits cleartext HTTP, so a LAN dev server (http://192.168.x.x:3000) works. The app warns when
 //    the paired server URL is http://.
+//  - sets the minimum Android version to 8 (API 26), which Health Connect's library needs.
 const fs = require("fs");
 const path = require("path");
-const { withAndroidManifest, withDangerousMod } = require("expo/config-plugins");
+const { withAndroidManifest, withDangerousMod, withGradleProperties } = require("expo/config-plugins");
 
 const XML = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -34,6 +35,16 @@ function withNetworkSecurityConfig(config) {
   });
 }
 
+// Expo's Gradle plugin reads this property as the app's and every module's minSdk.
+function withMinSdk(config, version) {
+  return withGradleProperties(config, (c) => {
+    const key = "android.minSdkVersion";
+    c.modResults = c.modResults.filter((p) => !(p.type === "property" && p.key === key));
+    c.modResults.push({ type: "property", key, value: String(version) });
+    return c;
+  });
+}
+
 module.exports = function withOutsideAndroid(config) {
-  return withNetworkSecurityConfig(config);
+  return withMinSdk(withNetworkSecurityConfig(config), 26);
 };

@@ -37,7 +37,8 @@
 | `GET /auth/setup`                                                       | none                             | `{ needed }`                                                                                                                       |
 | `POST /auth/setup`                                                      | none (only while no users exist) | Create the first admin                                                                                                             |
 | `POST /auth/login` / `POST /auth/logout`                                | none / session                   | Web session                                                                                                                        |
-| `GET /auth/me`                                                          | any                              | Current user (+ device, if a device token)                                                                                         |
+| `GET /auth/me`                                                          | any                              | Current user (+ device, if a device token) and `shareFields`, what your shares show by default                                     |
+| `PATCH /auth/me { shareFields }`                                        | session                          | Change that default ([ADR 0023](adr/0023-read-only-shares.md))                                                                     |
 | `POST /auth/password`                                                   | session                          | Change own password                                                                                                                |
 | `POST /auth/device-login`                                               | none                             | Log in from the app: create a device (+ its track), or re-pair one with `deviceId` ([pairing](05-auth-and-permissions.md#pairing)) |
 | `GET/POST /users`, `PATCH /users/:id`, `POST /users/:id/reset-password` | admin                            | User management (`role`, `canUpload`, `disabled`)                                                                                  |
@@ -67,10 +68,10 @@ A device owns exactly one track, created with it ([05](05-auth-and-permissions.m
 | `GET /tracks`                                                                 | Own tracks plus tracks shared with you, with cached stats, active version ID, `processing` (`{ preset, custom }`) and `deviceId` (owning device, or null for import/manual tracks)                                  |
 | `POST /tracks`                                                                | Manual track (default `sourceType: manual`). Device tracks come from `POST /devices`, import tracks from imports                                                                                                    |
 | `PATCH /tracks/:id` / `DELETE /tracks/:id`                                    | Edit (renaming a device's track renames the device). Delete requires `?confirm=<track name>` and also deletes the track's device                                                                                    |
-| `GET /tracks/:id` / `GET /tracks/:id/access`                                  | One track (with your access) / its share list (owner only)                                                                                                                                                          |
+| `GET /tracks/:id` / `GET /tracks/:id/access`                                  | One track (with your access, `owner` or `read`) / its shares, `{ items: [{ userId, username, fields }] }` (owner only)                                                                                              |
 | `GET /tracks/:id/contents`                                                    | What a track holds: raw and processed points, visits and trips (imported and found), places visited, workouts, days per year, the imports that wrote to it and points from live uploads                             |
-| `PUT /tracks/:id/access`                                                      | Share (`{ userId, access }`)                                                                                                                                                                                        |
-| `GET /tracks/:id/processing` / `PUT /tracks/:id/processing`                   | Get or save the config. Saving bumps `processing_rev` and queues a full re-run                                                                                                                                      |
+| `PUT /tracks/:id/access` / `DELETE /tracks/:id/access/:userId`                | Owner only. Share with a user or change what their share shows (`{ userId, fields }`: `SHARE_OPTIONS` keys, or null to follow your default) / stop sharing ([ADR 0023](adr/0023-read-only-shares.md))               |
+| `GET /tracks/:id/processing` / `PUT /tracks/:id/processing`                   | Owner only, like versions and overrides. Get or save the config. Saving bumps `processing_rev` and queues a full re-run                                                                                             |
 | `POST /tracks/:id/process`                                                    | Queue a full re-run now (`{ from?, to? }`)                                                                                                                                                                          |
 | `GET /tracks/:id/versions` / `POST /tracks/:id/versions/:vid/activate`        | List versions / roll back to a kept version                                                                                                                                                                         |
 | `GET/POST/DELETE /tracks/:id/overrides` (`DELETE /tracks/:id/overrides/:oid`) | Manual exclude or include ranges (queues an incremental re-run from the range's start)                                                                                                                              |
@@ -93,13 +94,17 @@ A device owns exactly one track, created with it ([05](05-auth-and-permissions.m
   "overrides": [{ "fromTs": 0, "toTs": 0, "action": "exclude", "note": "tunnel" }],
   "activities": [{ "externalId": "strava:42", "sport": "walk", "startTs": 0, "endTs": 0, … }],
   "segments": [{ "source": "import", "kind": "stay", "startTs": 0, "endTs": 0, "geom": { "type": "Point", … }, "place": { … } }],
+  "health": [{ "metric": "hr", "externalId": "strava:42", "startTs": 0, "endTs": 60000, "offsetsMs": [0, 60000], "values": [98, 104], … }],
+  "readings": [{ "ts": 0, "data": { "batt": 77, "pressure": 1013.5 } }],
   "points": [{ "ts": 0, "lat": -33.86, "lon": 151.2, "acc": 5, "src": "gps", "extra": { … } }]
 }
 ```
 
-Points use the `IngestPoint` shape, without absent fields. Processed output isn't included: the importing server re-processes the track. A failure part-way aborts the download rather than ending the file early. The `outside-track` importer reads it back ([08](08-importers.md#outside-track-exports-outside-track)). GPX, GeoJSON and CSV exports for other tools aren't built yet.
+`health` holds only the owner's records that this track's workouts brought. Points use the `IngestPoint` shape, without absent fields; files from before 2026-12-26 also have `batt`, `chg`, `net` and `metrics` on them, which still import. Processed output isn't included: the importing server re-processes the track. A failure part-way aborts the download rather than ending the file early. The `outside-track` importer reads it back ([08](08-importers.md#outside-track-exports-outside-track)). GPX, GeoJSON and CSV exports for other tools aren't built yet.
 
 ### Time-range queries
+
+On a track shared with you, what its share doesn't show is null, or missing from `readings` ([ADR 0023](adr/0023-read-only-shares.md)).
 
 These read the **active version** of each track. A range is `from` / `to` in epoch ms; days are the viewer's timezone's. (Planned with step 5: `months=2024-11,2024-12,2025-01`, non-contiguous allowed, and `year=2019`, resolved in the user's timezone.)
 
@@ -108,9 +113,10 @@ These read the **active version** of each track. A range is `from` / `to` in epo
 | `GET /days?tracks=a,b&from&to&limit&order=asc\|desc&byTrack=1`           | `{ items: [{ day, count, distanceM?, byTrack? }] }` (`DayCount`): days with data, from the day summaries of tracks that have a processed version and from raw points for those that don't. `byTrack=1` adds points per track (the timeline's stacked histogram); `limit=1&order=desc` finds the nearest day with data                                                                                                     |
 | `GET /lines?tracks=a,b&from&to&lod=auto\|hi\|mid\|lo&bbox=w,s,e,n&alt=1` | `{ lod, tracks: { [trackId]: { days: [{ day, parts: [[[lon, lat, t], …], …] }] } } }`. `t` = epoch ms; `alt=1` adds the raw point's altitude as a 4th value (elevation colouring); `bbox` keeps only days whose line passes through it                                                                                                                                                                                    |
 | `GET /points?track=a&from&to&raw=0\|1&version=`                          | Full-resolution points for short spans (capped at 7 days): the active processed version by default (`{ trackId, raw: false, versionId, points }`, each with its `state`), raw with `raw=1` (or while the track has no processed version). `raw=1&detail=1` adds every raw field and the version's `flags` (the processing editor). Processed points take altitude, source and battery from the raw point at the same time |
-| `GET /points/detail?track=a&ts=`                                         | Everything about the raw point nearest `ts` (within an hour): every raw field, the processed position and how far cleaning moved it, flags, the gaps to the previous and next fix, the visit or trip it falls in, and the import it came from (the map's point popup)                                                                                                                                                     |
+| `GET /points/detail?track=a&ts=`                                         | Everything about the raw point nearest `ts` (within an hour): every raw field, the processed position and how far cleaning moved it, flags, the gaps to the previous and next fix, the visit or trip it falls in, the import it came from, the nearest phone `readings` (within 30 min) and, on your own tracks only, your nearest heart rate, cadence and power as `health` (within 5 min) (the map's point popup)       |
+| `GET /readings?track=a&from&to`                                          | Phone and watch readings in time order (≤ 7 days): `{ trackId, readings: [{ ts, data }] }`, including those taken without a fix                                                                                                                                                                                                                                                                                           |
 | `GET /segments?track=a&from&to&source=imported\|pipeline\|all`           | Stays and trips (≤ 31 days): imported ones by default, the active processed version's with `source=pipeline`, both with `all` (`SegmentOut`)                                                                                                                                                                                                                                                                              |
-| `GET /activities?tracks&…range&sport=` / `GET /activities/:id`           | **Planned (step 5).** Activity list / one activity with its `metrics` series                                                                                                                                                                                                                                                                                                                                              |
+| `GET /activities?tracks&…range&sport=` / `GET /activities/:id`           | **Planned (step 5).** Activity list / one activity with its heart rate, cadence and power series                                                                                                                                                                                                                                                                                                                          |
 | `GET /cells?tracks=a,b&…range&res=7\|9&bbox=…`                           | **Planned (step 7).** `{ cells: [{ cell, hits, firstTs, lastTs }] }`, summed over `cell_months`. Partial months at the edges are computed from `track_days`                                                                                                                                                                                                                                                               |
 
 `lod=auto` resolves by span. Coordinates are rounded to 6 decimals (~0.1 m) at `hi` and 5 (~1 m) at `mid` and `lo`.
@@ -122,6 +128,16 @@ These read the **active version** of each track. A range is `from` / `to` in epo
 | longer     | `lo`  |
 
 Planned with step 5: a tight viewport `bbox` raising the LOD one level, and responses cached in Redis keyed by the version IDs used. Details in [10 Timeline & playback](10-timeline-and-playback.md).
+
+### Health data
+
+Your own `health_records`; no track, share or admin role gives access to anyone else's ([ADR 0022](adr/0022-fixes-readings-and-health.md)). It's `/health-data` because `/health` is the uptime check.
+
+| Method & path                                        | Returns                                                                                                     |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /health-data?metrics=hr,steps&from&to`          | Records overlapping the range (≤ 31 days), whole (`HealthRecord`). All metrics by default                   |
+| `GET /health-data/summary`                           | Per metric, source and origin: records, values, first and last time (the web's **Health data** page)        |
+| `DELETE /health-data?metric&source&origin&confirm=1` | Session only. Deletes one row of the summary → `{ deleted }`. Without `origin`, only records that name none |
 
 ### Ingest
 
@@ -159,6 +175,8 @@ interface IngestResult {
 }
 ```
 
+`batt`, `chg`, `net` and `metrics` are stored as a reading at the fix's time (`device_readings`), not on the point.
+
 **Server behaviour**
 
 1. Check the whole batch's shape with zod, then check each point on its own. Malformed points go into `rejected[]`; the batch isn't failed because of one bad point. Reject reasons: `lat_range`, `lon_range`, `ts_future` (> now + 24 h), `ts_ancient` (< 2000-01-01), `not_finite`, and `invalid` (wrong types or out-of-range optional fields).
@@ -169,6 +187,13 @@ interface IngestResult {
 6. Respond `200` once the insert has committed.
 
 **Why re-sends are safe:** if the phone never receives the response, it resends the same batch. Every point comes back as a duplicate and the phone marks them sent. No data is lost and nothing is double-counted.
+
+**Readings and health records** go to two more endpoints, with the same device token, per-item rejects (`rejected: { index, reason }[]`) and `configRev`. Both answer `IngestDataResult`: `{ accepted, updated, duplicates, rejected, configRev }`.
+
+| Endpoint                | Body (1..1000 items)                                                                                        | Repeats                                                                                 |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `POST /ingest/readings` | `{ readings: { ts, data: { batt?, chg?, net?, pressure?, temp?, … } }[] }`; other keys are kept as they are | By `(track, ts)`: adds missing keys (`updated`), never changes one                      |
+| `POST /ingest/health`   | `{ records: { metric, externalId, origin?, startTs, endTs, modifiedAt?, value? \| offsetsMs + values }[] }` | By `externalId`: a newer `modifiedAt` replaces the record (`updated`), else a duplicate |
 
 ### Sync
 
@@ -248,7 +273,7 @@ Run requests accept `{ kind: "new", …, group }` targets: sources with the same
 
 ### Live (SSE)
 
-`GET /live?tracks=a,b` returns the current live positions as `{ items: LivePosition[] }`. `GET /live/stream?tracks=a,b` returns `text/event-stream`. A heartbeat comment is sent every 25 s. `position` is the live filter's position; `version` is sent when a track's active version is replaced (`status: "ready"`) or updated by an incremental run (`"updated"`).
+`GET /live?tracks=a,b` returns the current live positions as `{ items: LivePosition[] }`. `GET /live/stream?tracks=a,b` returns `text/event-stream`. A heartbeat comment is sent every 25 s. `position` is the live filter's position; `version` is sent when a track's active version is replaced (`status: "ready"`) or updated by an incremental run (`"updated"`). When what you may see of a shared track changes, the server ends the stream; reconnecting picks up the new access.
 
 | Event      | Data                                                                       |
 | ---------- | -------------------------------------------------------------------------- |

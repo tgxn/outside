@@ -7,7 +7,8 @@ import { queryInt, queryStr } from "../../lib/body";
 import { badRequest, notFound } from "../../lib/errors";
 import { parseEwkb } from "../../lib/ewkb";
 import { isUuid } from "../../lib/ids";
-import { readableTrackIds, requireTrackAccess } from "../tracks/service";
+import { readableTracks, requireTrackAccess } from "../tracks/service";
+import { visibleSegment } from "../tracks/visibility";
 import { atMs, msOf, pageOf } from "../../db/sql";
 
 const DAY_MS = 86_400_000;
@@ -28,7 +29,7 @@ export function rangeRoutes(ctx: AppContext): Router {
     if (to <= from || to - from > 31 * DAY_MS) throw badRequest("Range must be positive and at most 31 days");
     const source = queryStr(req, "source") ?? "imported";
     if (!["imported", "pipeline", "all"].includes(source)) throw badRequest("source must be imported, pipeline or all");
-    const { track: row } = await requireTrackAccess(ctx, userOf(req), track, "read");
+    const { track: row, visible } = await requireTrackAccess(ctx, userOf(req), track, "read");
     const which =
       source === "imported"
         ? "s.version_id IS NULL"
@@ -48,7 +49,7 @@ export function rangeRoutes(ctx: AppContext): Router {
     );
     const body: ListResponse<SegmentOut> = {
       items: rows.map((s) => ({
-        ...s,
+        ...visibleSegment(visible, s),
         geom: s.geom ? (JSON.parse(s.geom) as SegmentOut["geom"]) : null,
       })),
     };
@@ -62,7 +63,7 @@ export function rangeRoutes(ctx: AppContext): Router {
   r.get("/days", requireUser, async (req, res) => {
     const user = userOf(req);
     const want = (queryStr(req, "tracks") ?? "").split(",").filter(isUuid);
-    const readable = new Set(await readableTrackIds(ctx, user.id));
+    const readable = await readableTracks(ctx, user.id);
     const ids = want.filter((id) => readable.has(id));
     const from = queryInt(req, "from") ?? 0;
     const to = queryInt(req, "to") ?? Date.now() + DAY_MS;
@@ -133,7 +134,7 @@ export function rangeRoutes(ctx: AppContext): Router {
   r.get("/lines", requireUser, async (req, res) => {
     const user = userOf(req);
     const want = (queryStr(req, "tracks") ?? "").split(",").filter(isUuid);
-    const readable = new Set(await readableTrackIds(ctx, user.id));
+    const readable = await readableTracks(ctx, user.id);
     const ids = want.filter((id) => readable.has(id));
     const from = queryInt(req, "from", true);
     const to = queryInt(req, "to", true);
