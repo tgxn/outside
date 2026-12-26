@@ -66,6 +66,7 @@ export const trackOrigins = pgTable(
   (t) => [primaryKey({ columns: [t.ownerId, t.originKey] }), index("track_origins_track_idx").on(t.trackId)],
 );
 
+/** Who else can see a track. Read-only, always (docs/adr/0023-read-only-shares.md). */
 export const trackAccess = pgTable(
   "track_access",
   {
@@ -75,13 +76,10 @@ export const trackAccess = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    access: text("access", { enum: ["read", "write"] }).notNull(),
+    /** What this share shows besides the basics; NULL follows the owner's `share_fields`. */
+    fields: text("fields").array(),
   },
-  (t) => [
-    primaryKey({ columns: [t.trackId, t.userId] }),
-    index("track_access_user_idx").on(t.userId),
-    check("track_access_access_check", sql`${t.access} in ('read', 'write')`),
-  ],
+  (t) => [primaryKey({ columns: [t.trackId, t.userId] }), index("track_access_user_idx").on(t.userId)],
 );
 
 /**

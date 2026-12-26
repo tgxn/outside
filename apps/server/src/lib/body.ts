@@ -1,6 +1,7 @@
 // Light shape checks for ordinary CRUD bodies. Not zod on purpose: our own clients send these,
 // and DB constraints are the real guard (docs/adr/0013-validation-at-edges.md). These only stop
 // wrong types from turning into 500s.
+import { isShareOption } from "@outside/shared";
 import type { Request } from "express";
 import { badRequest, notFound } from "./errors";
 import { isUuid } from "./ids";
@@ -67,6 +68,13 @@ export function optEnum<T extends string>(b: Body, key: string, values: readonly
     throw badRequest(`${key} must be one of: ${values.join(", ")}`);
   }
   return v as T;
+}
+
+/** A list of what a share may show (`SHARE_OPTIONS` keys), without repeats. */
+export function shareFieldsIn(b: Body, key: string): string[] {
+  const v = b[key];
+  if (!Array.isArray(v) || !v.every(isShareOption)) throw badRequest(`${key} must list things a share can show`);
+  return [...new Set(v)];
 }
 
 export function uuidField(b: Body, key: string): string {

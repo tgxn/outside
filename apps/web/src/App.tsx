@@ -5,6 +5,7 @@ import { PageLoader } from "./layout/PageLoader";
 import { Shell } from "./layout/Shell";
 import { AdminPage } from "./admin/AdminPage";
 import { DevicesPage } from "./devices/DevicesPage";
+import { HealthPage } from "./health/HealthPage";
 import { ImportsPage } from "./imports/ImportsPage";
 import { CollectionsPage } from "./collections/CollectionsPage";
 import { LoginPage } from "./auth/LoginPage";
@@ -43,6 +44,7 @@ export function App() {
             }
           />
           <Route path="/devices" element={<DevicesPage />} />
+          <Route path="/health-data" element={<HealthPage />} />
           <Route path="/imports" element={<ImportsPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
           {/* Places and the library became collections (docs/adr/0018-tracks-and-collections.md). */}

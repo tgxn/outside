@@ -4,12 +4,15 @@
 //
 // The file is written from one read-only snapshot, so it is consistent even while the phone keeps
 // uploading, and streamed through cursors, so memory stays flat for a track of any size. Members come
-// in a fixed order (header, overrides, activities, segments, points) so readers can stream it too.
+// in a fixed order (header, overrides, activities, segments, health, readings, points) so readers can stream it too.
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 import {
   TRACK_EXPORT_FORMAT,
+  trackExportOriginId,
+  type DeviceReading,
+  type HealthRecordData,
   type IngestPoint,
   type TrackExportActivity,
   type TrackExportFile,
@@ -47,12 +50,8 @@ interface PointRow {
   speed: number | null;
   bearing: number | null;
   source: IngestPoint["src"] | null;
-  battery: number | null;
-  charging: boolean | null;
-  network: IngestPoint["net"] | null;
   activity: string | null;
   activity_confidence: number | null;
-  metrics: Record<string, number> | null;
   extra: Record<string, unknown> | null;
 }
 
@@ -65,12 +64,8 @@ function toPoint(r: PointRow): IngestPoint {
   if (r.speed !== null) p.spd = r.speed;
   if (r.bearing !== null) p.brg = r.bearing;
   if (r.source !== null) p.src = r.source;
-  if (r.battery !== null) p.batt = r.battery;
-  if (r.charging !== null) p.chg = r.charging;
-  if (r.network !== null) p.net = r.network;
   if (r.activity !== null) p.act = r.activity;
   if (r.activity_confidence !== null) p.actConf = r.activity_confidence;
-  if (r.metrics !== null) p.metrics = r.metrics;
   if (r.extra !== null) p.extra = r.extra;
   return p;
 }
@@ -99,8 +94,21 @@ SELECT external_id AS "externalId", name, sport, ${msOf("start_ts")} AS "startTs
 
 const POINTS = `
 SELECT ${msOf("ts")} AS ts, ST_Y(geom) AS lat, ST_X(geom) AS lon, accuracy, altitude, vertical_accuracy, speed,
-       bearing, source, battery, charging, network, activity, activity_confidence, metrics, extra
+       bearing, source, activity, activity_confidence, extra
   FROM points WHERE track_id = $1 ORDER BY ts`;
+
+const READINGS = `SELECT ${msOf("ts")} AS ts, data FROM device_readings WHERE track_id = $1 ORDER BY ts`;
+
+// Health data is the owner's, not the track's: only what this track's workouts brought goes along, and what
+// its points once carried outside any workout (kept by day under the track's id, or the id it was exported as).
+const HEALTH = `
+SELECT metric, external_id AS "externalId", origin, ${msOf("start_ts")} AS "startTs", ${msOf("end_ts")} AS "endTs",
+       value, offsets_ms AS "offsetsMs", "values"
+  FROM health_records
+ WHERE user_id = $2 AND source = 'import'
+   AND (external_id IN (SELECT external_id FROM activities WHERE track_id = $1)
+        OR external_id LIKE 'track:' || $1::text || ':%' OR external_id LIKE 'track:' || $3::text || ':%')
+ ORDER BY start_ts, metric, external_id`;
 
 /** `"key": [` + one item per line + `]`, a batch at a time. */
 async function* array<T>(key: string, batches: AsyncIterable<T[]>, last = false): AsyncGenerator<string> {
@@ -134,7 +142,10 @@ export async function* trackExportChunks(ctx: AppContext, track: TrackRow): Asyn
          FROM track_overrides WHERE track_id = $1 ORDER BY from_ts, id`,
       [track.id],
     );
-    const header: Omit<TrackExportFile, "track" | "overrides" | "activities" | "segments" | "points"> = {
+    const header: Omit<
+      TrackExportFile,
+      "track" | "overrides" | "activities" | "segments" | "health" | "readings" | "points"
+    > = {
       format: TRACK_EXPORT_FORMAT,
       version: 1,
       exportedAt: Date.now(),
@@ -179,6 +190,10 @@ export async function* trackExportChunks(ctx: AppContext, track: TrackRow): Asyn
         }),
       ),
     );
+    const exportedAs = track.originKey ? trackExportOriginId(track.originKey) : null;
+    const healthArgs = [track.id, track.ownerId, exportedAs];
+    yield* array("health", cursorRows<HealthRecordData>(client, "export_health", HEALTH, healthArgs));
+    yield* array("readings", cursorRows<DeviceReading>(client, "export_readings", READINGS, [track.id]));
     yield* array(
       "points",
       mapBatches(cursorRows<PointRow>(client, "export_points", POINTS, [track.id]), toPoint),

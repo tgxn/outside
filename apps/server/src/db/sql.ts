@@ -6,7 +6,7 @@ import type { AppContext } from "../context";
 import { queryInt } from "../lib/body";
 
 /** The timestamptz an epoch-ms parameter or column means (built from the integer: no float rounding). */
-export const atMs = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
+export const atMs = (p: string) => `(timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond')`;
 
 /** A timestamptz as integer epoch ms (a float8 the `pg` driver returns as a number). */
 export const msOf = (col: string) => `round(extract(epoch FROM ${col}) * 1000)::float8`;

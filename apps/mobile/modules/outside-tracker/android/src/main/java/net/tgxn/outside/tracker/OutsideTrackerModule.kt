@@ -3,10 +3,14 @@ package net.tgxn.outside.tracker
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.json.JSONObject
 
 /** JS API of the tracker (docs/07-mobile-app.md#js-api-modulesoutside-trackerindexts). */
 class OutsideTrackerModule : Module() {
@@ -15,6 +19,8 @@ class OutsideTrackerModule : Module() {
 
   private fun prefs() = TrackerPrefs(context)
   private fun store() = FixStore.get(context)
+
+  private lateinit var healthPermissions: AppContextActivityResultLauncher<ArrayList<String>, Set<String>>
 
   override fun definition() = ModuleDefinition {
     Name("OutsideTracker")
@@ -25,6 +31,10 @@ class OutsideTrackerModule : Module() {
     }
     OnDestroy {
       TrackerBus.listener = null
+    }
+
+    RegisterActivityContracts {
+      healthPermissions = registerForActivityResult(HealthPermissionContract())
     }
 
     AsyncFunction("start") {
@@ -113,6 +123,51 @@ class OutsideTrackerModule : Module() {
       status()
     }
 
+    // What to send was changed in Settings: applies now, whether or not the server can be reached.
+    AsyncFunction("setCollect") { collectJson: String ->
+      val p = prefs()
+      val before = p.config.collect
+      p.setCollect(JSONObject(collectJson))
+      val collect = p.config.collect
+      StillReadingReceiver.update(context)
+      if (collect.steps != before.steps || collect.hr != before.hr || collect.history != before.history) {
+        HealthSync.choicesChanged(context, collect)
+        UploadScheduler.healthIfDue(context)
+      }
+      status()
+    }
+
+    AsyncFunction("getHealthStatus") Coroutine { -> HealthSync.status(context) }
+
+    AsyncFunction("refreshHealthSources") Coroutine { metric: String ->
+      HealthMetric.of(metric)?.let { HealthSync.refreshSources(context, it) }
+      HealthSync.status(context)
+    }
+
+    AsyncFunction("healthPermissions") { metrics: List<String>, background: Boolean, history: Boolean ->
+      HealthSync.permissions(context, metrics.mapNotNull { HealthMetric.of(it) }, background, history)
+    }
+
+    // Android 13 and lower: the Health Connect app's own screen. From 14 they're ordinary runtime
+    // permissions, which JS asks for: Expo's launcher never hears the answer to those and would hang.
+    AsyncFunction("requestHealthPermissions") Coroutine { permissions: List<String> ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && permissions.isNotEmpty()) {
+        healthPermissions.launch(ArrayList(permissions))
+      }
+      true
+    }
+
+    // The app came to the front: health data that's due can be read now.
+    AsyncFunction("appOpened") {
+      if (prefs().credentials() != null) {
+        HealthSync.appOpened(context)
+        UploadScheduler.healthIfDue(context)
+      }
+      true
+    }
+
+    AsyncFunction("openHealthConnect") { startActivity(HealthSync.settingsIntent(context)) }
+
     AsyncFunction("getEvents") { limit: Int -> store().recentEvents(limit.coerceIn(1, 1000)) }
 
     AsyncFunction("getUploads") { limit: Int -> store().recentUploads(limit.coerceIn(1, 500)) }
@@ -140,6 +195,7 @@ class OutsideTrackerModule : Module() {
     val s = store().stats()
     return mapOf(
       "unsent" to s.unsent.toDouble(),
+      "unsentReadings" to s.unsentReadings.toDouble(),
       "deadLetter" to s.deadLetter.toDouble(),
       "oldestUnsentTs" to s.oldestUnsentTs?.toDouble(),
       "total" to s.total.toDouble(),
@@ -165,6 +221,8 @@ class OutsideTrackerModule : Module() {
       "config" to p.configJson,
       "configRev" to p.configRev,
       "appVersion" to DeviceState.appVersion(context),
+      "serverTooOld" to p.serverTooOld,
+      "hasBarometer" to Barometer.available(context),
     )
   }
 }

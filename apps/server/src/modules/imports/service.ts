@@ -440,6 +440,8 @@ async function undo(ctx: AppContext, start: ImportRow): Promise<void> {
 async function removeImportData(ctx: AppContext, id: string, stats: ImportStats | null): Promise<void> {
   const q = (sql: string) => ctx.pool.query(sql, [id]);
   await q("DELETE FROM points WHERE import_id = $1");
+  await q("DELETE FROM device_readings WHERE import_id = $1");
+  await q("DELETE FROM health_records WHERE import_id = $1");
   await q("DELETE FROM segments WHERE import_id = $1");
   await q("DELETE FROM activities WHERE import_id = $1");
   for (const table of ["places", "notes", "collections", "folders"]) {

@@ -63,13 +63,14 @@ export async function destroySession(ctx: AppContext, tokenHash: string, userId:
   await ctx.redis.multi().del(keys.session(tokenHash)).srem(keys.userSessions(userId), tokenHash).exec();
 }
 
-/** Log a user out everywhere (password reset, disable). */
+/** Log a user out everywhere (password reset, disable), pages that are open on the live stream included. */
 export async function destroyAllSessions(ctx: AppContext, userId: string): Promise<void> {
   const hashes = await ctx.redis.smembers(keys.userSessions(userId));
   const multi = ctx.redis.multi();
   for (const h of hashes) multi.del(keys.session(h));
   multi.del(keys.userSessions(userId));
   await multi.exec();
+  await ctx.live.publishAccess([userId]);
 }
 
 // ---------- device tokens (Postgres) ----------

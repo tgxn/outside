@@ -1,5 +1,6 @@
 // Settings panel, sliding in from the left over the map (docs/07-mobile-app.md#app-structure): tracking on/off
-// and mode, the last fix, permissions & health rolled up to "OK" when all is well, uploads and their queue,
+// and mode, the last fix, permissions & health rolled up to "OK" when all is well, uploads and their queue, what
+// the phone sends,
 // map themes, notes & places sync, server and device, and troubleshooting.
 import { type ColorScheme, THEMES, themeShortLabel, type ThemeId } from "@outside/map-styles";
 import type { UploadPolicy } from "@outside/shared";
@@ -10,6 +11,7 @@ import { Alert, PermissionsAndroid, Platform, ScrollView, StyleSheet, View } fro
 import { Appbar, Button, Card, Divider, List, SegmentedButtons, Snackbar, Switch, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Tracker, type TrackerMode, type TrackerStatus } from "../../modules/outside-tracker";
+import { CollectCard } from "../../src/collectCard";
 import { getMeta } from "../../src/db";
 import { formatAgo, formatCount, formatTime } from "../../src/format";
 import { parseConfig, useTrackerStatus } from "../../src/hooks";
@@ -297,6 +299,7 @@ export default function SettingsScreen() {
               <Card.Content style={{ gap: 8 }}>
                 <Text>
                   {formatCount(q.unsent)} unsent
+                  {q.unsentReadings > 0 ? ` · ${formatCount(q.unsentReadings)} readings` : ""}
                   {q.oldestUnsentTs ? ` · oldest ${formatAgo(q.oldestUnsentTs)}` : ""}
                   {q.deadLetter > 0 ? ` · ${formatCount(q.deadLetter)} rejected` : ""}
                 </Text>
@@ -323,6 +326,8 @@ export default function SettingsScreen() {
                 </Button>
               </Card.Actions>
             </Card>
+
+            <CollectCard status={status} refresh={refresh} notify={setMessage} />
           </>
         )}
 

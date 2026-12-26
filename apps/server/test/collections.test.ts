@@ -283,8 +283,8 @@ describe("tracks and content", () => {
     expect(c.placesVisited).toBeGreaterThanOrEqual(1); // Test Cafe, plus any place the found stays matched
     expect(c.years.map((y) => [y.year, y.days])).toEqual([[2026, 2]]);
     expect(c.imports).toHaveLength(1);
-    expect(c.imports[0]).toMatchObject({ points: 0, segments: 2 });
-    expect(c.imports[0]!.label).toContain("2021_MARCH.json");
+    expect(c.imports![0]).toMatchObject({ points: 0, segments: 2 });
+    expect(c.imports![0]!.label).toContain("2021_MARCH.json");
     expect((await bob.get(`${API}/tracks/${phone.track.id}/contents`)).status).toBe(404);
     // The track list carries the processing preset.
     const track = ((await alice.get(`${API}/tracks`)).body.items as Track[]).find((t) => t.id === phone.track.id)!;

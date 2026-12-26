@@ -2,11 +2,14 @@
 // Conventions (docs/adr/0005-ids-and-time.md): ids are UUIDv7 strings, times are epoch ms UTC,
 // units are metres, m/s, degrees and %.
 
+import type { HealthMetric } from "./metrics";
+
 export type Role = "admin" | "user";
 export type TrackSourceType = "phone" | "import" | "ha" | "vehicle" | "watch" | "manual";
 export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
 export type NetworkType = "wifi" | "cell" | "none";
-export type TrackAccess = "owner" | "write" | "read";
+/** Shares are read-only (docs/adr/0023-read-only-shares.md): only the owner changes a track. */
+export type TrackAccess = "owner" | "read";
 export type TrackerMode = "off" | "significant" | "move" | "auto";
 /** When the phone uploads (docs/07-mobile-app.md#upload). `daily`: once a day, not after each fix. */
 export type UploadPolicy = "auto" | "daily" | "wifi" | "charging" | "manual";
@@ -57,6 +60,12 @@ export interface LoginRequest {
 export interface MeResponse {
   user: User;
   device: Device | null;
+  /** What your shares show unless one has its own choice (`SHARE_OPTIONS` keys). */
+  shareFields: string[];
+}
+
+export interface UpdateMeRequest {
+  shareFields: string[];
 }
 
 export interface CreateUserRequest {
@@ -123,10 +132,15 @@ export interface TrackContents {
   placesVisited: number;
   /** Workouts (GPX, FIT, TCX, Strava). */
   activities: number;
+  /** Phone and watch readings (battery, network, air pressure, …); null if the share shows none. */
+  readings: number | null;
   /** Days with data per year (from the day summaries; raw points while the track has none). */
   years: { year: number; days: number; points: number; distanceM: number | null }[];
-  /** Imports that wrote to this track, newest first. Live uploads have no import. */
-  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[];
+  /**
+   * Imports that wrote to this track, newest first; null if the share doesn't show them. Live uploads
+   * have no import.
+   */
+  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[] | null;
   /** Points that came from a device or the API rather than an import. */
   livePoints: number;
 }
@@ -150,7 +164,13 @@ export interface UpdateTrackRequest {
 export interface TrackAccessEntry {
   userId: string;
   username: string;
-  access: "read" | "write";
+  /** What this share shows besides the basics (`SHARE_OPTIONS` keys); null follows your default. */
+  fields: string[] | null;
+}
+
+export interface ShareTrackRequest {
+  userId: string;
+  fields: string[] | null;
 }
 
 // ---------- track export (docs/adr/0020-track-export-format.md) ----------
@@ -171,6 +191,10 @@ export interface TrackExportFile {
   activities: TrackExportActivity[];
   /** Imported visits and trips (processing's own are rebuilt by the importing server). */
   segments: TrackExportSegment[];
+  /** Health records its workouts brought (older files have them in `points[].metrics`). */
+  health?: HealthRecordData[];
+  /** Phone and watch readings (older files have them on the points). */
+  readings?: DeviceReading[];
   points: IngestPoint[];
 }
 
@@ -253,6 +277,29 @@ export interface UserDirectoryEntry {
 
 // ---------- devices ----------
 
+/** Whether a health metric is read from Health Connect, and which of its sources are sent. */
+export interface HealthChoice {
+  on: boolean;
+  /** App package names, and `PHONE_SOURCE` for the phone's own step counter. */
+  sources: string[];
+}
+
+/** What the phone records and sends besides its location (docs/07-mobile-app.md#what-the-phone-sends). */
+export interface CollectConfig {
+  battery: boolean;
+  network: boolean;
+  pressure: boolean;
+  /** Take readings this often while the phone is still; 0 = only with a fix. */
+  stillMinutes: number;
+  health: {
+    steps: HealthChoice;
+    hr: HealthChoice;
+    /** Read what Health Connect has from before the last 30 days too. */
+    history: boolean;
+    send: "hourly" | "daily" | "manual";
+  };
+}
+
 export interface DeviceConfig {
   mode: TrackerMode;
   modes: {
@@ -263,6 +310,7 @@ export interface DeviceConfig {
   upload: { policy: UploadPolicy; minIntervalS: number; batchSize: number };
   retainSentDays: number;
   heartbeatMinutes: number;
+  collect: CollectConfig;
 }
 
 export interface DeviceStatus {
@@ -365,6 +413,7 @@ export interface IngestPoint {
   net?: NetworkType;
   act?: string;
   actConf?: number;
+  /** Other readings taken with the fix (air pressure, a watch's temperature), by registry key. */
   metrics?: Record<string, number>;
   extra?: Record<string, unknown>;
 }
@@ -374,7 +423,58 @@ export interface IngestBatch {
   points: IngestPoint[];
 }
 
+/** Values by registry key (`METRICS`): `{ batt: 81, chg: false, net: "wifi", pressure: 1013.2 }`. */
+export type ReadingData = Record<string, number | string | boolean>;
+
+/**
+ * The phone (or watch) at one moment (`device_readings`). One taken with a fix has the fix's time; one
+ * taken while the phone was still stands on its own.
+ */
+export interface DeviceReading {
+  ts: number;
+  data: ReadingData;
+}
+
+export interface IngestReadingsBatch {
+  readings: DeviceReading[];
+}
+
+/**
+ * A health record as its source has it (docs/adr/0022): one `value` for the whole span (steps), or a
+ * series inside it (heart rate): `values[i]` measured at `startTs + offsetsMs[i]`.
+ */
+export interface HealthRecordData {
+  metric: HealthMetric;
+  /** The source's own id for the record: sending it again changes nothing. */
+  externalId: string;
+  /** The app or device that measured it, when known. */
+  origin?: string | null;
+  startTs: number;
+  endTs: number;
+  value?: number | null;
+  offsetsMs?: number[] | null;
+  values?: number[] | null;
+}
+
+export interface IngestHealthRecord extends HealthRecordData {
+  /** When the source last changed it: a newer edit replaces the stored record. */
+  modifiedAt?: number;
+}
+
+export interface IngestHealthBatch {
+  records: IngestHealthRecord[];
+}
+
 export type IngestRejectReason = "invalid" | "not_finite" | "lat_range" | "lon_range" | "ts_future" | "ts_ancient";
+
+/** `POST /ingest/readings` and `POST /ingest/health` (`updated`: edits that replaced a stored record). */
+export interface IngestDataResult {
+  accepted: number;
+  updated: number;
+  duplicates: number;
+  rejected: { index: number; reason: IngestRejectReason }[];
+  configRev: number;
+}
 
 export interface IngestResult {
   accepted: number;
@@ -398,6 +498,7 @@ export interface PointOut {
 }
 
 /** `GET /points/detail?track&ts`: everything known about one point, for the map's point popup. */
+/** On a shared track, what the share doesn't show is null (or missing, for readings). */
 export interface PointDetail {
   trackId: string;
   /** The raw point's time (the nearest to the asked time, within an hour). */
@@ -412,15 +513,15 @@ export interface PointDetail {
     spd: number | null;
     brg: number | null;
     src: string | null;
-    batt: number | null;
-    chg: boolean | null;
-    net: string | null;
     act: string | null;
     actConf: number | null;
-    receivedAt: number;
-    metrics: Record<string, number> | null;
+    receivedAt: number | null;
     extra: Record<string, unknown> | null;
   };
+  /** Each reading key's value nearest the point (within 30 min), with the time it was taken. */
+  readings: { key: string; value: number | string | boolean; ts: number }[];
+  /** Your own heart rate, cadence and power nearest the point (within 5 min), per origin. Never shared. */
+  health: { metric: HealthMetric; value: number; ts: number; origin: string | null }[];
   /** The active version's point at this time (null when cleaning dropped it, or there's no version). */
   processed: { lat: number; lon: number; spd: number | null; state: string | null; shiftM: number } | null;
   /** Why the active version flagged or dropped this point. */
@@ -438,7 +539,7 @@ export interface PointDetail {
     placeName: string | null;
     distanceM: number | null;
   } | null;
-  /** The import that brought this point (null for live uploads). */
+  /** The import that brought this point (null for live uploads, or if the share doesn't show it). */
   import: { id: string; label: string; createdAt: number } | null;
 }
 
@@ -456,7 +557,7 @@ export interface PointsResponse {
 export interface RawPointOut extends PointOut {
   act: string | null;
   actConf: number | null;
-  receivedAt: number;
+  receivedAt: number | null;
   extra: Record<string, unknown> | null;
 }
 
@@ -474,6 +575,33 @@ export interface RawPointsResponse {
   versionId: string | null;
   points: RawPointOut[];
   flags: PointFlagOut[];
+}
+
+/** `GET /readings?track&from&to` (up to 7 days). */
+export interface ReadingsResponse {
+  trackId: string;
+  readings: DeviceReading[];
+}
+
+// ---------- health data (yours only; docs/06-api.md#health-data) ----------
+
+export type HealthSource = "health-connect" | "import";
+
+export interface HealthRecord extends Required<HealthRecordData> {
+  id: string;
+  source: HealthSource;
+}
+
+/** `GET /health-data/summary`: what is stored, per metric and where it came from. */
+export interface HealthSummaryRow {
+  metric: HealthMetric;
+  source: HealthSource;
+  origin: string | null;
+  records: number;
+  /** Values: one per record, or every one in its series. */
+  values: number;
+  firstTs: number;
+  lastTs: number;
 }
 
 // ---------- processing (docs/09-processing.md) ----------
@@ -645,7 +773,7 @@ export interface SyncPullResult {
 // ---------- imports (docs/08-importers.md) ----------
 
 export type ImportStatus = "uploaded" | "analysing" | "ready" | "running" | "done" | "failed" | "cancelled" | "undone";
-export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features";
+export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features" | "readings" | "health";
 
 /** One field of an importer's options form (rendered generically by the web). */
 export interface ImporterOption {

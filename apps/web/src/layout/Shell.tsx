@@ -25,6 +25,7 @@ const NAV = [
   { to: "/tracks", label: "Tracks" },
   { to: "/devices", label: "Devices" },
   { to: "/imports", label: "Imports" },
+  { to: "/health-data", label: "Health data" },
 ];
 
 export function Shell() {

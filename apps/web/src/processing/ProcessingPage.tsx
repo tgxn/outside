@@ -526,7 +526,7 @@ function Inspector({
     ["source", p.src],
     ["battery", p.batt],
     ["activity", p.act ? `${p.act}${p.actConf !== null ? ` (${p.actConf}%)` : ""}` : null],
-    ["received", formatDateTime(p.receivedAt, tz)],
+    ["received", p.receivedAt !== null ? formatDateTime(p.receivedAt, tz) : null],
   ];
   const flagRows = (list: { ts: number; stage: string; flag: string; detail?: unknown }[], label: string) => {
     const mine = list.filter((f) => f.ts === p.ts);

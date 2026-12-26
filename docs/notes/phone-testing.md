@@ -50,16 +50,19 @@ The app accepts plain `http://` (it shows an "unencrypted" warning). Fine for te
 
 From [07 Mobile app](../07-mobile-app.md#reliability-test-plan). Compare the phone's count (Settings → Uploads, or Debug log → Uploads) with the track's point count on the web.
 
-| #   | Scenario                                             | Pass criteria                                                       | Result | Notes |
-| --- | ---------------------------------------------------- | ------------------------------------------------------------------- | ------ | ----- |
-| 1   | Airplane mode for 2 h while moving, then back online | Every fix from the period uploads; server count = local count       |        |       |
-| 2   | Server stopped for 24 h                              | Queue grows, nothing dropped, all uploads in order when it's back   |        |       |
-| 3   | Swipe the app away from recents while tracking       | Notification stays; no gap in the track                             |        |       |
-| 4   | Reboot the phone                                     | Tracking resumes without opening the app (Debug log: "boot")        |        |       |
-| 5   | Doze: screen off and still overnight, then walk      | Fixes resume within one interval of moving                          |        |       |
-| 6   | Off-VPN / away from home all day                     | Uploads fail quietly ("unreachable"), queue holds, drains on return |        |       |
-| 7   | Revoke the device on the web, then re-pair           | "Device authorised" warns; queue keeps growing; re-pair uploads     |        |       |
-| 8   | 7 days side-by-side with OwnTracks                   | Coverage ≥ OwnTracks; no unexplained gaps > 15 min while moving     |        |       |
-| 9   | Battery use in Auto mode on a normal day             | < 5 %/day attributable to Outside                                   |        |       |
+| #   | Scenario                                             | Pass criteria                                                          | Result | Notes |
+| --- | ---------------------------------------------------- | ---------------------------------------------------------------------- | ------ | ----- |
+| 1   | Airplane mode for 2 h while moving, then back online | Every fix from the period uploads; server count = local count          |        |       |
+| 2   | Server stopped for 24 h                              | Queue grows, nothing dropped, all uploads in order when it's back      |        |       |
+| 3   | Swipe the app away from recents while tracking       | Notification stays; no gap in the track                                |        |       |
+| 4   | Reboot the phone                                     | Tracking resumes without opening the app (Debug log: "boot")           |        |       |
+| 5   | Doze: screen off and still overnight, then walk      | Fixes resume within one interval of moving                             |        |       |
+| 6   | Off-VPN / away from home all day                     | Uploads fail quietly ("unreachable"), queue holds, drains on return    |        |       |
+| 7   | Revoke the device on the web, then re-pair           | "Device authorised" warns; queue keeps growing; re-pair uploads        |        |       |
+| 8   | 7 days side-by-side with OwnTracks                   | Coverage ≥ OwnTracks; no unexplained gaps > 15 min while moving        |        |       |
+| 9   | Battery use in Auto mode on a normal day             | < 5 %/day attributable to Outside                                      |        |       |
+| 10  | Update over the previous version with fixes queued   | Queued fixes still there, and upload                                   |        |       |
+| 11  | Still overnight with the screen off                  | Readings (battery, network, pressure) about every 15 min               |        |       |
+| 12  | Steps and heart rate on, app closed for a day        | Same as Health Connect; unticked sources and switched-off items absent |        |       |
 
 If something fails, **Settings → Export queue** shares the unsent and rejected points as NDJSON, and **Debug log** shows what the tracker did. Both are useful to send back.

@@ -1,5 +1,5 @@
 import { TRACK_SOURCE_TYPES, type TrackAccessEntry } from "@outside/shared";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Router } from "express";
 import type { AppContext } from "../../context";
 import { trackAccess, tracks, users } from "../../db/schema";
@@ -14,6 +14,7 @@ import {
   optStr,
   optUuidField,
   queryStr,
+  shareFieldsIn,
   str,
   uuidField,
 } from "../../lib/body";
@@ -21,6 +22,7 @@ import { badRequest, forbidden, notFound } from "../../lib/errors";
 import { trackContents } from "./contents";
 import { sendTrackExport } from "./export";
 import { insertTrack, listTracksForUser, renameDeviceAndTrack, requireTrackAccess, toTrackDto } from "./service";
+import { visibleContents } from "./visibility";
 
 export function trackRoutes(ctx: AppContext): Router {
   const r = Router();
@@ -36,8 +38,8 @@ export function trackRoutes(ctx: AppContext): Router {
 
   r.get("/tracks/:id/contents", requireUser, async (req, res) => {
     const user = userOf(req);
-    const { track } = await requireTrackAccess(ctx, user, idParam(req, "id", "Track"), "read");
-    res.json(await trackContents(ctx, track, user.timezone));
+    const { track, visible } = await requireTrackAccess(ctx, user, idParam(req, "id", "Track"), "read");
+    res.json(visibleContents(visible, await trackContents(ctx, track, user.timezone)));
   });
 
   // The whole track as one JSON file, to import on another server (docs/adr/0020). Owner only:
@@ -70,7 +72,7 @@ export function trackRoutes(ctx: AppContext): Router {
 
   r.patch("/tracks/:id", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
-    const { access, deviceId } = await requireTrackAccess(ctx, userOf(req), id, "write");
+    const { access, deviceId } = await requireTrackAccess(ctx, userOf(req), id, "owner");
     const b = bodyOf(req);
     const name = optStr(b, "name", { min: 1, max: 100 });
     const row = await ctx.db.transaction(async (tx) => {
@@ -106,33 +108,40 @@ export function trackRoutes(ctx: AppContext): Router {
     const id = idParam(req, "id", "Track");
     await requireTrackAccess(ctx, userOf(req), id, "owner");
     const rows = await ctx.db
-      .select({ userId: trackAccess.userId, username: users.username, access: trackAccess.access })
+      .select({ userId: trackAccess.userId, username: users.username, fields: trackAccess.fields })
       .from(trackAccess)
       .innerJoin(users, eq(users.id, trackAccess.userId))
-      .where(eq(trackAccess.trackId, id));
+      .where(eq(trackAccess.trackId, id))
+      .orderBy(asc(users.username));
     const items: TrackAccessEntry[] = rows;
     res.json({ items });
   });
 
+  // Share with someone, or change what their share shows (docs/adr/0023-read-only-shares.md). `fields`
+  // must be given: null follows the owner's default.
   r.put("/tracks/:id/access", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
     const { track } = await requireTrackAccess(ctx, userOf(req), id, "owner");
     const b = bodyOf(req);
     const userId = uuidField(b, "userId");
     if (userId === track.ownerId) throw badRequest("The owner always has access");
-    const access = b.access === null ? null : optEnum(b, "access", ["read", "write"] as const);
-    if (access === undefined) throw badRequest("access must be 'read', 'write' or null");
+    const fields = b.fields === null ? null : shareFieldsIn(b, "fields");
+    const [target] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, userId));
+    if (!target) throw notFound("User");
+    await ctx.db
+      .insert(trackAccess)
+      .values({ trackId: id, userId, fields })
+      .onConflictDoUpdate({ target: [trackAccess.trackId, trackAccess.userId], set: { fields } });
+    await ctx.live.publishAccess([userId]);
+    res.status(204).end();
+  });
 
-    if (access === null) {
-      await ctx.db.delete(trackAccess).where(and(eq(trackAccess.trackId, id), eq(trackAccess.userId, userId)));
-    } else {
-      const [target] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, userId));
-      if (!target) throw notFound("User");
-      await ctx.db
-        .insert(trackAccess)
-        .values({ trackId: id, userId, access })
-        .onConflictDoUpdate({ target: [trackAccess.trackId, trackAccess.userId], set: { access } });
-    }
+  r.delete("/tracks/:id/access/:userId", requireSession, async (req, res) => {
+    const id = idParam(req, "id", "Track");
+    const userId = idParam(req, "userId", "Share");
+    await requireTrackAccess(ctx, userOf(req), id, "owner");
+    await ctx.db.delete(trackAccess).where(and(eq(trackAccess.trackId, id), eq(trackAccess.userId, userId)));
+    await ctx.live.publishAccess([userId]);
     res.status(204).end();
   });
 

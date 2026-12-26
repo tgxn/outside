@@ -1,5 +1,5 @@
 import type { DeviceConfig } from "@outside/shared";
-import { DEFAULT_DEVICE_CONFIG } from "@outside/shared";
+import { DEFAULT_DEVICE_CONFIG, withConfigDefaults } from "@outside/shared";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState } from "react-native";
@@ -52,7 +52,7 @@ export function useTrackerStatus(intervalMs = 3000): { status: TrackerStatus | n
 export function parseConfig(json: string | null | undefined): DeviceConfig {
   if (!json) return DEFAULT_DEVICE_CONFIG;
   try {
-    return { ...DEFAULT_DEVICE_CONFIG, ...(JSON.parse(json) as Partial<DeviceConfig>) };
+    return withConfigDefaults(JSON.parse(json) as Partial<DeviceConfig>);
   } catch {
     return DEFAULT_DEVICE_CONFIG;
   }

@@ -1,4 +1,13 @@
-import type { CreateDeviceResult, Device, IngestResult, PairResult, PointsResponse, Track } from "@outside/shared";
+import {
+  type CreateDeviceResult,
+  DEFAULT_DEVICE_CONFIG,
+  type Device,
+  type IngestResult,
+  type PairResult,
+  PHONE_SOURCE,
+  type PointsResponse,
+  type Track,
+} from "@outside/shared";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setupTestEnv, type TestEnv, webAgent } from "./helpers";
@@ -180,6 +189,22 @@ describe("devices own their tracks", () => {
     expect(next.body.configRev).toBe(2);
   });
 
+  it("fills in settings a device was saved without, and keeps what it sends", async () => {
+    const device = () => request(env.app).get(`${API}/device/config`).set("Authorization", `Bearer ${paired.token}`);
+    await env.ctx.pool.query("UPDATE devices SET config = config - 'collect' WHERE id = $1", [created.device.id]);
+    expect((await device()).body.config.collect).toEqual(DEFAULT_DEVICE_CONFIG.collect);
+    const collect = {
+      ...DEFAULT_DEVICE_CONFIG.collect,
+      battery: false,
+      health: { ...DEFAULT_DEVICE_CONFIG.collect.health, steps: { on: true, sources: [PHONE_SOURCE] } },
+    };
+    await request(env.app)
+      .patch(`${API}/device/config`)
+      .set("Authorization", `Bearer ${paired.token}`)
+      .send({ config: { collect } });
+    expect((await device()).body.config).toMatchObject({ mode: "move", collect });
+  });
+
   it("keeps device and track names in sync", async () => {
     await admin.patch(`${API}/devices/${created.device.id}`, { name: "Pixel 9" });
     expect((await getTrack(created.track.id)).name).toBe("Pixel 9");
@@ -247,11 +272,11 @@ describe("permissions and sharing", () => {
     expect(res.body.items).toEqual([{ id: bobId, username: "bob", displayName: null }]);
   });
 
-  it("read shares allow viewing but not editing", async () => {
-    const share = await admin.put(`${API}/tracks/${created.track.id}/access`, { userId: bobId, access: "read" });
+  it("shares allow viewing but not editing", async () => {
+    const share = await admin.put(`${API}/tracks/${created.track.id}/access`, { userId: bobId, fields: null });
     expect(share.status).toBe(204);
     const access = await admin.get(`${API}/tracks/${created.track.id}/access`);
-    expect(access.body.items).toEqual([{ userId: bobId, username: "bob", access: "read" }]);
+    expect(access.body.items).toEqual([{ userId: bobId, username: "bob", fields: null }]);
 
     const list = (await bob.get(`${API}/tracks`)).body.items as Track[];
     expect(list.map((t) => [t.id, t.access])).toEqual([[created.track.id, "read"]]);

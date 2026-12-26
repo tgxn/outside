@@ -13,50 +13,52 @@ export async function trackContents(ctx: AppContext, track: TrackRow, timezone: 
   const versionId = track.activeVersionId;
   const q = <T extends object>(sql: string, params: unknown[]) => ctx.pool.query<T>(sql, params).then((r) => r.rows);
 
-  const [version, processed, segments, places, activities, years, pointImports, segmentImports] = await Promise.all([
-    versionId
-      ? q<{ id: string; status: string; pipelineVersion: string; createdAt: number }>(
-          `SELECT id, status, pipeline_version AS "pipelineVersion", ${msOf("created_at")} AS "createdAt"
+  const [version, processed, segments, places, activities, readings, years, pointImports, segmentImports] =
+    await Promise.all([
+      versionId
+        ? q<{ id: string; status: string; pipelineVersion: string; createdAt: number }>(
+            `SELECT id, status, pipeline_version AS "pipelineVersion", ${msOf("created_at")} AS "createdAt"
              FROM track_versions WHERE id = $1`,
-          [versionId],
-        )
-      : [],
-    versionId
-      ? q<{ n: number }>("SELECT count(*)::int AS n FROM processed_points WHERE version_id = $1", [versionId])
-      : [],
-    q<{ source: TrackContents["segments"][number]["source"]; kind: "stay" | "move"; count: number }>(
-      `SELECT source, kind, count(*)::int AS count FROM segments WHERE ${SEGMENTS_OF} GROUP BY 1, 2 ORDER BY 1, 2`,
-      [track.id, versionId],
-    ),
-    q<{ n: number }>(`SELECT count(DISTINCT place_id)::int AS n FROM segments WHERE ${SEGMENTS_OF} AND kind = 'stay'`, [
-      track.id,
-      versionId,
-    ]),
-    q<{ n: number }>("SELECT count(*)::int AS n FROM activities WHERE track_id = $1", [track.id]),
-    // Day summaries when the track has a processed version; raw points otherwise.
-    versionId
-      ? q<TrackContents["years"][number]>(
-          `SELECT extract(year FROM day)::int AS year, count(*)::int AS days, sum(point_count)::int AS points,
+            [versionId],
+          )
+        : [],
+      versionId
+        ? q<{ n: number }>("SELECT count(*)::int AS n FROM processed_points WHERE version_id = $1", [versionId])
+        : [],
+      q<{ source: TrackContents["segments"][number]["source"]; kind: "stay" | "move"; count: number }>(
+        `SELECT source, kind, count(*)::int AS count FROM segments WHERE ${SEGMENTS_OF} GROUP BY 1, 2 ORDER BY 1, 2`,
+        [track.id, versionId],
+      ),
+      q<{ n: number }>(
+        `SELECT count(DISTINCT place_id)::int AS n FROM segments WHERE ${SEGMENTS_OF} AND kind = 'stay'`,
+        [track.id, versionId],
+      ),
+      q<{ n: number }>("SELECT count(*)::int AS n FROM activities WHERE track_id = $1", [track.id]),
+      q<{ n: number }>("SELECT count(*)::int AS n FROM device_readings WHERE track_id = $1", [track.id]),
+      // Day summaries when the track has a processed version; raw points otherwise.
+      versionId
+        ? q<TrackContents["years"][number]>(
+            `SELECT extract(year FROM day)::int AS year, count(*)::int AS days, sum(point_count)::int AS points,
                   round(sum(distance_m))::float8 AS "distanceM"
              FROM track_days WHERE track_id = $1 AND version_id = $2 GROUP BY 1 ORDER BY 1`,
-          [track.id, versionId],
-        )
-      : q<TrackContents["years"][number]>(
-          `SELECT extract(year FROM d)::int AS year, count(*)::int AS days, sum(n)::int AS points, NULL::float8 AS "distanceM"
+            [track.id, versionId],
+          )
+        : q<TrackContents["years"][number]>(
+            `SELECT extract(year FROM d)::int AS year, count(*)::int AS days, sum(n)::int AS points, NULL::float8 AS "distanceM"
              FROM (SELECT (ts AT TIME ZONE $2)::date AS d, count(*) AS n FROM points WHERE track_id = $1 GROUP BY 1) x
             GROUP BY 1 ORDER BY 1`,
-          [track.id, timezone],
-        ),
-    q<{ importId: string | null; n: number }>(
-      `SELECT import_id AS "importId", count(*)::int AS n FROM points WHERE track_id = $1 GROUP BY 1`,
-      [track.id],
-    ),
-    q<{ importId: string; n: number }>(
-      `SELECT import_id AS "importId", count(*)::int AS n FROM segments
+            [track.id, timezone],
+          ),
+      q<{ importId: string | null; n: number }>(
+        `SELECT import_id AS "importId", count(*)::int AS n FROM points WHERE track_id = $1 GROUP BY 1`,
+        [track.id],
+      ),
+      q<{ importId: string; n: number }>(
+        `SELECT import_id AS "importId", count(*)::int AS n FROM segments
         WHERE track_id = $1 AND import_id IS NOT NULL GROUP BY 1`,
-      [track.id],
-    ),
-  ]);
+        [track.id],
+      ),
+    ]);
 
   const importIds = [
     ...new Set([...pointImports.map((r) => r.importId), ...segmentImports.map((r) => r.importId)].filter(Boolean)),
@@ -82,6 +84,7 @@ export async function trackContents(ctx: AppContext, track: TrackRow, timezone: 
     segments,
     placesVisited: places[0]?.n ?? 0,
     activities: activities[0]?.n ?? 0,
+    readings: readings[0]?.n ?? 0,
     years,
     imports: importRows
       .map((i) => ({

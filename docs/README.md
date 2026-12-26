@@ -6,9 +6,9 @@
 2. [01 Architecture](01-architecture.md): components and data flows
 3. [02 Tech stack](02-tech-stack.md): libraries and why they were chosen
 4. [03 Repo structure & conventions](03-repo-structure-and-conventions.md)
-5. [04 Data model](04-data-model.md): Postgres schema and Redis keyspace
+5. [04 Data model](04-data-model.md): what is stored where (Postgres, Redis, disk, phone) and what each table holds
 6. [05 Auth & permissions](05-auth-and-permissions.md)
-7. [06 API](06-api.md)
+7. [06 API](06-api.md): every endpoint, who may call it and what it does
 8. [07 Mobile app](07-mobile-app.md): Android app and the `outside-tracker` native module
 9. [08 Importers](08-importers.md)
 10. [09 Processing](09-processing.md): per-track cleaning pipeline
@@ -45,6 +45,8 @@
 | [0019](adr/0019-tag-driven-releases.md)                          | Releases: a GHCR image and an EAS-signed APK (amended: run by hand)          |
 | [0020](adr/0020-track-export-format.md)                          | Moving a track between servers: one JSON file, read back by an importer      |
 | [0021](adr/0021-fresh-start.md)                                  | A fresh start in 0.4: one baseline migration, collections named as such      |
+| [0022](adr/0022-fixes-readings-and-health.md)                    | Fixes, phone readings and health records are three stores                    |
+| [0023](adr/0023-read-only-shares.md)                             | Shares are read-only, and each shows what its owner chose                    |
 
 ## Conventions used in these docs
 

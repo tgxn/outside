@@ -8,6 +8,7 @@ import { pinoHttp } from "pino-http";
 import type { AppContext } from "../context";
 import { notFound } from "../lib/errors";
 import { authRoutes } from "../modules/auth/routes";
+import { healthRoutes } from "../modules/health/routes";
 import { importRoutes } from "../modules/imports/routes";
 import { collectionRoutes } from "../modules/places/collections";
 import { featureRoutes } from "../modules/places/features";
@@ -61,6 +62,7 @@ export function createApp(ctx: AppContext): Express {
   api.use(deviceRoutes(ctx));
   api.use(ingestRoutes(ctx));
   api.use(queryRoutes(ctx));
+  api.use(healthRoutes(ctx));
   api.use(liveRoutes(ctx));
   api.use(syncRoutes(ctx));
   api.use(importRoutes(ctx));

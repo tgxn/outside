@@ -2,11 +2,11 @@
 // untimed geometry (routes, waypoints) as a collection. docs/08-importers.md#watches-and-fitness-trackers
 import path from "node:path";
 import { Decoder, Stream } from "@garmin/fitsdk";
-import type { IngestPoint } from "@outside/shared";
+import type { DeviceReading, IngestPoint } from "@outside/shared";
 import type { GeoFeature, ImportFile } from "../types";
 import { openFile } from "../util/files";
 import { compact, parseTime, point, semicircles, validLatLon } from "../util/geo";
-import { activityFromPoints, metrics, normaliseSport, type Workout } from "../util/workout";
+import { activityFromPoints, metrics, normaliseSport, type SensorSample, type Workout } from "../util/workout";
 import { child, descendants, find, kids, numOf, parseXmlFile, textOf, type XmlNode } from "../util/xml";
 
 export interface Parsed {
@@ -28,9 +28,10 @@ const slug = (s: string): string =>
 // ---------------------------------------------------------------------------------------------
 // GPX
 
-function gpxMetrics(pt: XmlNode): Record<string, number> | undefined {
+/** A point's sensor values: the body's (hr, cad, power) and the device's (temp). */
+function gpxSensors(pt: XmlNode): { body?: Record<string, number>; device?: Record<string, number> } {
   const ext = child(pt, "extensions");
-  if (!ext) return undefined;
+  if (!ext) return {};
   const get = (...names: string[]) => {
     for (const n of names) {
       const d = descendants(ext, n)[0];
@@ -39,12 +40,19 @@ function gpxMetrics(pt: XmlNode): Record<string, number> | undefined {
     }
     return undefined;
   };
-  return metrics({
-    hr: get("hr", "heartrate"),
-    cad: get("cad", "cadence"),
-    power: get("power", "PowerInWatts"),
-    temp: get("atemp", "temp", "wtemp"),
-  });
+  return {
+    body: metrics({
+      hr: get("hr", "heartrate"),
+      cad: get("cad", "cadence"),
+      power: get("power", "PowerInWatts"),
+    }),
+    device: metrics({ temp: get("atemp", "temp", "wtemp") }),
+  };
+}
+
+/** Add a record's body sensors to `samples`, if it has any. */
+function addSample(samples: SensorSample[], ts: number, values: Record<string, number> | undefined): void {
+  if (values) samples.push({ ts, ...values });
 }
 
 function gpxPoint(pt: XmlNode): IngestPoint | null {
@@ -53,7 +61,7 @@ function gpxPoint(pt: XmlNode): IngestPoint | null {
   const ts = parseTime(textOf(pt, "time"));
   if (ts === null || !validLatLon(lat, lon)) return null;
   const speed = numOf(find(child(pt, "extensions"), "speed"));
-  return point({ ts, lat, lon, alt: numOf(pt, "ele"), spd: speed, src: "gps", metrics: gpxMetrics(pt) });
+  return point({ ts, lat, lon, alt: numOf(pt, "ele"), spd: speed, src: "gps", metrics: gpxSensors(pt).device });
 }
 
 const coordsOf = (pts: XmlNode[]): [number, number][] =>
@@ -76,16 +84,27 @@ export async function parseGpx(f: ImportFile, layerOnly = false): Promise<Parsed
     const pts = segs.flatMap((s) => kids(s, "trkpt"));
     const timed = layerOnly ? [] : pts.map(gpxPoint).filter((p): p is IngestPoint => p !== null);
     if (timed.length >= 2) {
+      const samples: SensorSample[] = [];
+      for (const pt of pts) {
+        const ts = parseTime(textOf(pt, "time"));
+        if (ts !== null) addSample(samples, ts, gpxSensors(pt).body);
+      }
       workouts.push({
         sourceKey: `gpx:${slug(creator)}`,
         sourceLabel: creator,
         points: timed,
-        activity: activityFromPoints(timed, {
-          name,
-          sport: normaliseSport(textOf(trk, "type")),
-          sourceFile: f.relPath,
-          stats: compact({ type: textOf(trk, "type") }),
-        }),
+        samples,
+        readings: [],
+        activity: activityFromPoints(
+          timed,
+          {
+            name,
+            sport: normaliseSport(textOf(trk, "type")),
+            sourceFile: f.relPath,
+            stats: compact({ type: textOf(trk, "type") }),
+          },
+          samples,
+        ),
       });
     } else {
       for (const s of segs) {
@@ -134,6 +153,8 @@ export async function parseTcx(f: ImportFile): Promise<Parsed> {
     const device = textOf(creator, "Name") ?? "TCX files";
     const unit = textOf(creator, "UnitId");
     const points: IngestPoint[] = [];
+    const samples: SensorSample[] = [];
+    const readings: DeviceReading[] = [];
     let distance = 0;
     let time = 0;
     let calories = 0;
@@ -147,8 +168,22 @@ export async function parseTcx(f: ImportFile): Promise<Parsed> {
         const lat = numOf(pos, "LatitudeDegrees");
         const lon = numOf(pos, "LongitudeDegrees");
         const ts = parseTime(textOf(tp, "Time"));
-        if (lat === undefined || lon === undefined || ts === null || !validLatLon(lat, lon)) continue;
+        if (ts === null) continue;
         const tpx = find(child(tp, "Extensions"), "TPX");
+        addSample(
+          samples,
+          ts,
+          metrics({
+            hr: numOf(child(tp, "HeartRateBpm"), "Value"),
+            cad: numOf(tp, "Cadence") ?? numOf(tpx, "RunCadence"),
+            power: numOf(tpx, "Watts"),
+          }),
+        );
+        const device = metrics({ dist: numOf(tp, "DistanceMeters") });
+        if (lat === undefined || lon === undefined || !validLatLon(lat, lon)) {
+          if (device) readings.push({ ts, data: device });
+          continue;
+        }
         points.push(
           point({
             ts,
@@ -157,12 +192,7 @@ export async function parseTcx(f: ImportFile): Promise<Parsed> {
             alt: numOf(tp, "AltitudeMeters"),
             spd: numOf(tpx, "Speed"),
             src: "gps",
-            metrics: metrics({
-              hr: numOf(child(tp, "HeartRateBpm"), "Value"),
-              cad: numOf(tp, "Cadence") ?? numOf(tpx, "RunCadence"),
-              power: numOf(tpx, "Watts"),
-              dist: numOf(tp, "DistanceMeters"),
-            }),
+            metrics: device,
           }),
         );
       }
@@ -179,13 +209,15 @@ export async function parseTcx(f: ImportFile): Promise<Parsed> {
       stats: compact({ sport: act.attrs.Sport, laps: laps.length, calories: calories || undefined }),
     };
     const activity =
-      activityFromPoints(points, base) ??
+      activityFromPoints(points, base, samples) ??
       (start !== null ? { ...base, startTs: start, endTs: start + time * 1000 } : null);
     workouts.push({
       sourceKey: `tcx:${slug(device)}${unit ? `:${unit}` : ""}`,
       sourceLabel: device,
       activity,
       points,
+      samples,
+      readings,
     });
   }
   return { workouts, features: [], mapName: fileTitle(f) };
@@ -238,20 +270,28 @@ export async function parseFit(f: ImportFile): Promise<Parsed> {
   const label = [manufacturer.charAt(0).toUpperCase() + manufacturer.slice(1), product].filter(Boolean).join(" ");
 
   const points: IngestPoint[] = [];
+  const samples: SensorSample[] = [];
+  const readings: DeviceReading[] = [];
   for (const r of (messages.recordMesgs ?? []) as FitRecord[]) {
-    if (!r.timestamp || r.positionLat === undefined || r.positionLong === undefined) continue;
-    const lat = semicircles(r.positionLat);
-    const lon = semicircles(r.positionLong);
-    if (!validLatLon(lat, lon)) continue;
+    if (!r.timestamp) continue;
+    const ts = r.timestamp.getTime();
+    addSample(samples, ts, metrics({ hr: r.heartRate, cad: r.cadence, power: r.power }));
+    const device = metrics({ temp: r.temperature, dist: r.distance });
+    const lat = r.positionLat === undefined ? NaN : semicircles(r.positionLat);
+    const lon = r.positionLong === undefined ? NaN : semicircles(r.positionLong);
+    if (!validLatLon(lat, lon)) {
+      if (device) readings.push({ ts, data: device });
+      continue;
+    }
     points.push(
       point({
-        ts: r.timestamp.getTime(),
+        ts,
         lat,
         lon,
         alt: r.enhancedAltitude ?? r.altitude,
         spd: r.enhancedSpeed ?? r.speed,
         src: "gps",
-        metrics: metrics({ hr: r.heartRate, cad: r.cadence, power: r.power, temp: r.temperature, dist: r.distance }),
+        metrics: device,
       }),
     );
   }
@@ -289,7 +329,7 @@ export async function parseFit(f: ImportFile): Promise<Parsed> {
     }),
   };
   const activity =
-    activityFromPoints(points, base) ??
+    activityFromPoints(points, base, samples) ??
     (start !== undefined ? { ...base, startTs: start, endTs: start + (s?.totalElapsedTime ?? 0) * 1000 } : null);
   return {
     workouts: [
@@ -298,6 +338,8 @@ export async function parseFit(f: ImportFile): Promise<Parsed> {
         sourceLabel: label || "FIT files",
         activity,
         points,
+        samples,
+        readings,
       },
     ],
     features: [],

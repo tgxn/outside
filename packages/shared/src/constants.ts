@@ -35,6 +35,12 @@ export function trackExportOriginId(key: string): string | null {
 }
 
 export const INGEST_MAX_POINTS = 1000;
+/** Per `POST /ingest/readings` batch. */
+export const INGEST_MAX_READINGS = 1000;
+/** Per `POST /ingest/health` batch (the 5 MB body limit is reached first by long series). */
+export const INGEST_MAX_HEALTH = 1000;
+/** Max span for `GET /health-data`. */
+export const HEALTH_MAX_SPAN_MS = 31 * 24 * 60 * 60 * 1000;
 /** How far ahead of the server's clock a client's time may be (ingest fixes, sync edits): clock skew. */
 export const MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 /** A point place's radius unless it says otherwise (metres): visits within it are matched to it. */
@@ -87,4 +93,27 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   upload: { policy: "auto", minIntervalS: 60, batchSize: 500 },
   retainSentDays: 30,
   heartbeatMinutes: 30,
+  collect: {
+    battery: true,
+    network: true,
+    pressure: true,
+    stillMinutes: 15,
+    health: {
+      steps: { on: false, sources: [] },
+      hr: { on: false, sources: [] },
+      history: false,
+      send: "hourly",
+    },
+  },
 };
+
+/** A stored config with defaults for the settings it was saved without (added since). */
+export function withConfigDefaults(config: Partial<DeviceConfig> | null | undefined): DeviceConfig {
+  const d = DEFAULT_DEVICE_CONFIG;
+  const collect = config?.collect;
+  return {
+    ...d,
+    ...config,
+    collect: { ...d.collect, ...collect, health: { ...d.collect.health, ...collect?.health } },
+  };
+}

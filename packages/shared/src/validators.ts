@@ -1,8 +1,22 @@
 // Runtime validation for untrusted edges only (docs/adr/0013-validation-at-edges.md).
 // Imported via "@outside/shared/validators" so web/mobile bundles don't pull in zod unless needed.
 import { z } from "zod";
-import { INGEST_MAX_POINTS, MAX_FUTURE_MS, NETWORK_TYPES, POINT_SOURCES } from "./constants";
-import { type IngestPoint, type IngestRejectReason, MARKER_ICONS } from "./types";
+import {
+  INGEST_MAX_HEALTH,
+  INGEST_MAX_POINTS,
+  INGEST_MAX_READINGS,
+  MAX_FUTURE_MS,
+  NETWORK_TYPES,
+  POINT_SOURCES,
+} from "./constants";
+import { HEALTH_METRICS } from "./metrics";
+import {
+  type DeviceReading,
+  type IngestHealthRecord,
+  type IngestPoint,
+  type IngestRejectReason,
+  MARKER_ICONS,
+} from "./types";
 
 /** Earliest accepted fix time (2000-01-01T00:00:00Z). */
 export const INGEST_MIN_TS = 946_684_800_000;
@@ -46,9 +60,73 @@ export function checkIngestPoint(raw: unknown, now: number = Date.now()): PointC
   const p = parsed.data as IngestPoint;
   if (p.lat < -90 || p.lat > 90) return { ok: false, reason: "lat_range" };
   if (p.lon < -180 || p.lon > 180) return { ok: false, reason: "lon_range" };
-  if (p.ts > now + MAX_FUTURE_MS) return { ok: false, reason: "ts_future" };
-  if (p.ts < INGEST_MIN_TS) return { ok: false, reason: "ts_ancient" };
-  return { ok: true, point: p };
+  const reason = badTime(p.ts, now);
+  return reason ? { ok: false, reason } : { ok: true, point: p };
+}
+
+/** Why a time can't be right, or null: the same bounds for fixes, readings and health records. */
+function badTime(ts: number, now: number): IngestRejectReason | null {
+  if (ts > now + MAX_FUTURE_MS) return "ts_future";
+  return ts < INGEST_MIN_TS ? "ts_ancient" : null;
+}
+
+export type Check<T> = { ok: true; value: T } | { ok: false; reason: IngestRejectReason };
+
+export const ingestReadingsShape = z.object({
+  readings: z.array(z.unknown()).min(1).max(INGEST_MAX_READINGS),
+});
+
+const readingSchema = z.object({
+  ts: z.number().int(),
+  // The keys we know are checked; any other is kept as it came.
+  data: z
+    .object({
+      batt: z.number().min(0).max(100).optional(),
+      chg: z.boolean().optional(),
+      net: z.enum(NETWORK_TYPES as [string, ...string[]]).optional(),
+      pressure: z.number().positive().optional(),
+      temp: z.number().optional(),
+    })
+    .catchall(z.union([z.number(), z.boolean(), z.string().max(200)]))
+    .refine((d) => Object.keys(d).length > 0),
+});
+
+export function checkReading(raw: unknown, now: number = Date.now()): Check<DeviceReading> {
+  const parsed = readingSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, reason: "invalid" };
+  const reason = badTime(parsed.data.ts, now);
+  return reason ? { ok: false, reason } : { ok: true, value: parsed.data as DeviceReading };
+}
+
+export const ingestHealthShape = z.object({
+  records: z.array(z.unknown()).min(1).max(INGEST_MAX_HEALTH),
+});
+
+const healthSchema = z
+  .object({
+    metric: z.enum(HEALTH_METRICS),
+    externalId: z.string().min(1).max(200),
+    origin: z.string().max(200).nullable().optional(),
+    startTs: z.number().int(),
+    endTs: z.number().int(),
+    modifiedAt: z.number().int().optional(),
+    value: z.number().nullable().optional(),
+    offsetsMs: z.array(z.number().int().min(0).max(2_147_483_647)).min(1).nullable().optional(),
+    values: z.array(z.number()).min(1).nullable().optional(),
+  })
+  .refine((r) => r.endTs >= r.startTs)
+  // One value for the span, or a series with a time for each value; never both or neither.
+  .refine((r) => {
+    const series = !!r.offsetsMs && !!r.values;
+    if (!!r.offsetsMs !== !!r.values) return false;
+    return series !== (typeof r.value === "number") && (!series || r.offsetsMs!.length === r.values!.length);
+  });
+
+export function checkHealthRecord(raw: unknown, now: number = Date.now()): Check<IngestHealthRecord> {
+  const parsed = healthSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, reason: "invalid" };
+  const reason = badTime(parsed.data.startTs, now) ?? badTime(parsed.data.endTs, now);
+  return reason ? { ok: false, reason } : { ok: true, value: parsed.data };
 }
 
 // ---------- offline sync (docs/06-api.md#sync) ----------

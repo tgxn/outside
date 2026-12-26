@@ -2,11 +2,15 @@
 // (docs/adr/0020-track-export-format.md). Each file is read in one streaming pass; the server
 // writes the header and settings first and the points last.
 import {
+  HEALTH_METRICS,
   NETWORK_TYPES,
   POINT_SOURCES,
   TRACK_EXPORT_FORMAT,
   TRACK_SOURCE_TYPES,
   trackExportOrigin,
+  type DeviceReading,
+  type HealthMetric,
+  type HealthRecordData,
   type IngestPoint,
   type TrackSourceType,
 } from "@outside/shared";
@@ -22,11 +26,14 @@ import { AnalysisBuilder } from "../util/analysis";
 import { ByteCounter, throwIfAborted, totalSize } from "../util/files";
 import { point, validLatLon } from "../util/geo";
 import { jsonMembers, type JsonMember } from "../util/json";
+import { activityKey, healthSeries, type SensorSample } from "../util/workout";
 
 /** The newest format version this importer reads. */
 const VERSION = 1;
 const POINT_BATCH = 5000;
 const SEGMENT_BATCH = 500;
+const HEALTH_BATCH = 200;
+const DAY_MS = 86_400_000;
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Obj) : null);
@@ -36,6 +43,8 @@ const oneOf = <T extends string>(v: unknown, values: readonly T[]): T | undefine
   values.includes(v as T) ? (v as T) : undefined;
 
 interface Header {
+  /** The track's id on the server that exported it. */
+  id: string;
   key: string;
   label: string;
   sourceType: TrackSourceType;
@@ -47,6 +56,7 @@ export function readHeader(v: unknown, file: string): Header {
   const id = str(t?.id);
   if (!t || !id || !/^[\w-]{1,64}$/.test(id)) throw new Error(`${file}: the track header has no valid id`);
   return {
+    id,
     key: trackExportOrigin(id),
     label: str(t.name)?.trim().slice(0, 100) || "Imported track",
     sourceType: oneOf(t.sourceType, TRACK_SOURCE_TYPES) ?? "import",
@@ -87,6 +97,88 @@ export function toPoint(v: unknown): IngestPoint | null {
       : undefined,
     extra: obj(o.extra) ?? undefined,
   });
+}
+
+/** The heart rate, cadence and power older exports kept on their points (`metrics`), taken off the point. */
+export function takeSensors(p: IngestPoint): SensorSample | null {
+  if (!p.metrics) return null;
+  const { hr, cad, power, ...rest } = p.metrics;
+  if (Object.keys(rest).length > 0) p.metrics = rest;
+  else delete p.metrics;
+  const s: SensorSample = { ts: p.ts };
+  for (const [k, v] of Object.entries({ hr, cad, power })) if (v !== undefined) s[k as HealthMetric] = v;
+  return Object.keys(s).length > 1 ? s : null;
+}
+
+/**
+ * Turns those values into health records, one per workout (or UTC day outside any), under the ids the
+ * same workout's file or a server upgrade gives them. Points come in time order, so a workout's record is
+ * complete, and let go of, once the points have passed its end.
+ */
+export class SensorCollector {
+  private readonly activities: { key: string; startTs: number; endTs: number }[] = [];
+  private readonly open = new Map<string, { endTs: number; samples: SensorSample[] }>();
+
+  constructor(private readonly trackId: string) {}
+
+  activity(a: NormalisedActivity): void {
+    this.activities.push({ key: activityKey(a), startTs: a.startTs, endTs: a.endTs });
+    this.activities.sort((x, y) => x.startTs - y.startTs);
+  }
+
+  /** Add a sample; returns the records it completed. */
+  add(s: SensorSample): HealthRecordData[] {
+    const done = this.finish(s.ts);
+    const a = this.activities.find((x) => x.startTs <= s.ts && x.endTs >= s.ts);
+    const day = Math.floor(s.ts / DAY_MS) * DAY_MS;
+    const key = a?.key ?? `track:${this.trackId}:${new Date(day).toISOString().slice(0, 10)}`;
+    let o = this.open.get(key);
+    if (!o) this.open.set(key, (o = { endTs: a?.endTs ?? day + DAY_MS, samples: [] }));
+    o.samples.push(s);
+    return done;
+  }
+
+  finish(before = Infinity): HealthRecordData[] {
+    const out: HealthRecordData[] = [];
+    for (const [key, o] of this.open) {
+      if (o.endTs >= before) continue;
+      out.push(...healthSeries(o.samples, key));
+      this.open.delete(key);
+    }
+    return out;
+  }
+}
+
+export function toReading(v: unknown): DeviceReading | null {
+  const o = obj(v);
+  const ts = num(o?.ts);
+  const data = obj(o?.data);
+  if (ts === null || !data) return null;
+  const kept = Object.entries(data).filter(
+    (e): e is [string, number | string | boolean] => num(e[1]) !== null || ["string", "boolean"].includes(typeof e[1]),
+  );
+  return kept.length > 0 ? { ts, data: Object.fromEntries(kept) } : null;
+}
+
+/** A health record; the server checks that its value or series makes sense. */
+export function toHealth(v: unknown): HealthRecordData | null {
+  const o = obj(v);
+  const metric = oneOf(o?.metric, HEALTH_METRICS);
+  const externalId = str(o?.externalId);
+  const startTs = num(o?.startTs);
+  const endTs = num(o?.endTs);
+  if (!o || !metric || !externalId || startTs === null || endTs === null) return null;
+  const numbers = (x: unknown) => (Array.isArray(x) && x.every((n) => num(n) !== null) ? (x as number[]) : null);
+  return {
+    metric,
+    externalId,
+    origin: str(o.origin),
+    startTs,
+    endTs,
+    value: num(o.value),
+    offsetsMs: numbers(o.offsetsMs),
+    values: numbers(o.values),
+  };
 }
 
 function toOverride(v: unknown): NonNullable<TrackSettings["overrides"]>[number] | null {
@@ -187,6 +279,8 @@ async function* members(f: ImportFile, onBytes?: (n: number) => void): AsyncGene
   if (!ours) throw new Error(`${f.relPath} is empty`);
 }
 
+const DATA_MEMBERS: ReadonlySet<string> = new Set(["activities", "segments", "health", "readings", "points"]);
+
 const needHeader = (h: Header | null, f: ImportFile): Header => {
   if (!h) throw new Error(`${f.relPath}: the track header must come before the track's data`);
   return h;
@@ -195,13 +289,14 @@ const needHeader = (h: Header | null, f: ImportFile): Header => {
 export const outsideTrack: Importer = {
   id: "outside-track",
   label: "Outside track export",
-  produces: ["points", "segments", "activities", "places"],
+  produces: ["points", "segments", "activities", "places", "readings", "health"],
   sourceType: "import",
   howTo: {
     source: "Another Outside server: Tracks → Export on the track's row",
     files: "One .json file per track (several at once is fine; .json.gz too)",
     notes: [
-      "Each file becomes one track with its raw points, imported visits and trips, workouts and the places they visited. The server re-processes it after the import.",
+      "Each file becomes one track with its raw points, phone readings, imported visits and trips, workouts and the places they visited. The server re-processes it after the import.",
+      "Heart rate, cadence and power from its workouts go to your health data, not the track.",
       "A new track keeps the file's name, colour, processing settings and manual corrections. Importing into a track you already have adds only the data.",
       "Importing the same file, or a newer export of the same track, again finds the track it made and adds only what's new. On the server that exported it, the file finds the original track.",
     ],
@@ -252,7 +347,8 @@ export const outsideTrack: Importer = {
             src.activities = (src.activities ?? 0) + 1;
             a.range(src, x.startTs, x.endTs);
           }
-        } else if (m.key === "overrides") settings++;
+        } else if (m.key === "health") a.count(toHealth(m.value) ? "health" : "skipped");
+        else if (m.key === "overrides") settings++;
       }
       needHeader(h, f);
     }
@@ -273,6 +369,9 @@ export const outsideTrack: Importer = {
       let settled = false;
       let points: IngestPoint[] = [];
       let segments: NormalisedSegment[] = [];
+      let readings: DeviceReading[] = [];
+      let health: HealthRecordData[] = [];
+      let sensors: SensorCollector | null = null;
       // The track's settings go first, so a run that stops part-way still made a track that has them.
       const settle = async (): Promise<string> => {
         const header = needHeader(h, f);
@@ -286,8 +385,12 @@ export const outsideTrack: Importer = {
         if (!h) return;
         if (segments.length > 0) await sink.segments(h.key, segments);
         if (points.length > 0) await sink.points(h.key, points);
+        if (readings.length > 0) await sink.readings(h.key, readings);
+        if (health.length > 0) await sink.health(h.key, health);
         segments = [];
         points = [];
+        readings = [];
+        health = [];
       };
       for await (const m of members(f, bytes.add)) {
         if ((++rows & 0x3fff) === 0) {
@@ -307,24 +410,41 @@ export const outsideTrack: Importer = {
           else sink.rejected("bad_override", f.relPath);
           continue;
         }
-        if (m.key !== "points" && m.key !== "segments" && m.key !== "activities") continue;
+        if (!DATA_MEMBERS.has(m.key)) continue;
         const key = await settle();
+        sensors ??= new SensorCollector(needHeader(h, f).id);
         if (m.key === "activities") {
           const x = toActivity(m.value);
-          if (x) await sink.activity(key, x);
-          else sink.rejected("bad_activity", f.relPath);
+          if (x) {
+            await sink.activity(key, x);
+            sensors.activity(x);
+          } else sink.rejected("bad_activity", f.relPath);
+        } else if (m.key === "readings") {
+          const r = toReading(m.value);
+          if (!r) sink.rejected("bad_reading", f.relPath);
+          else if (readings.push(r) >= POINT_BATCH) await flush();
+        } else if (m.key === "health") {
+          const r = toHealth(m.value);
+          if (!r) sink.rejected("bad_health_record", f.relPath);
+          else if (health.push(r) >= HEALTH_BATCH) await flush();
         } else if (m.key === "segments") {
           const s = toSegment(m.value);
           if (!s) sink.rejected("bad_segment", f.relPath);
           else if (segments.push(s) >= SEGMENT_BATCH) await flush();
         } else {
           const p = toPoint(m.value);
-          if (!p) sink.rejected("no_position", f.relPath);
-          else if (points.push(p) >= POINT_BATCH) await flush();
+          if (!p) {
+            sink.rejected("no_position", f.relPath);
+            continue;
+          }
+          const s = takeSensors(p);
+          if (s) health.push(...sensors.add(s));
+          if (points.push(p) >= POINT_BATCH || health.length >= HEALTH_BATCH) await flush();
         }
       }
       needHeader(h, f);
       await settle();
+      if (sensors) health.push(...sensors.finish());
       await flush();
     }
   },

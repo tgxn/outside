@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { Encoder, Profile } from "@garmin/fitsdk";
-import { checkIngestPoint } from "@outside/shared/validators";
+import { checkHealthRecord, checkIngestPoint } from "@outside/shared/validators";
 import { describe, expect, it } from "vitest";
 import { csvPoints, geojson, kml } from "../src/geo-files";
 import { owntracks } from "../src/owntracks";
@@ -19,7 +19,7 @@ async function importerOf(dir: string): Promise<string[]> {
 }
 
 describe("gpx", () => {
-  it("imports timed tracks as an activity with metrics; the rest as a collection", async () => {
+  it("imports timed tracks as an activity with sensor values; the rest as a collection", async () => {
     expect(await importerOf("gpx")).toEqual(["gpx"]);
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "points" }));
@@ -31,8 +31,15 @@ describe("gpx", () => {
       lon: 115.86,
       alt: 10,
       src: "gps",
-      metrics: { hr: 120, cad: 80, power: 200, temp: 18 },
+      metrics: { temp: 18 },
     });
+    // Heart rate, cadence and power are the person's, one series each under the workout's key.
+    expect(sink.health_.map((h) => [h.key, h.r.metric, h.r.externalId, h.r.values![0]])).toEqual([
+      ["gpx:garmin-connect", "hr", `run:${T("2024-05-01T00:00:00Z")}`, 120],
+      ["gpx:garmin-connect", "cad", `run:${T("2024-05-01T00:00:00Z")}`, 80],
+      ["gpx:garmin-connect", "power", `run:${T("2024-05-01T00:00:00Z")}`, 200],
+    ]);
+    for (const h of sink.health_) expect(checkHealthRecord(h.r).ok).toBe(true);
     for (const p of pts) expect(checkIngestPoint(p).ok).toBe(true);
     expect(sink.activities[0]!.a).toMatchObject({
       name: "Morning Run",
@@ -66,8 +73,16 @@ describe("tcx", () => {
     const sink = new MemorySink();
     await tcx.run(await fixtureFiles("tcx"), sink, ctx());
     const pts = sink.points_.get("tcx:edge-530:3333")!;
-    expect(pts).toHaveLength(2); // the trackpoint without a position is skipped
-    expect(pts[0]).toMatchObject({ spd: 6.5, metrics: { hr: 110, cad: 85, power: 180, dist: 0 } });
+    expect(pts).toHaveLength(2); // the third trackpoint has no position, but its heart rate is kept
+    expect(pts[0]).toMatchObject({ spd: 6.5, metrics: { dist: 0 } });
+    expect(pts[0]!.metrics).toEqual({ dist: 0 });
+    const externalId = "tcx:2024-06-01T00:00:00.000Z";
+    const startTs = T("2024-06-01T00:00:00Z");
+    expect(sink.health_.map((h) => h.r)).toEqual([
+      { metric: "hr", externalId, startTs, endTs: startTs + 90_000, offsetsMs: [0, 90_000], values: [110, 130] },
+      { metric: "cad", externalId, startTs, endTs: startTs, offsetsMs: [0], values: [85] },
+      { metric: "power", externalId, startTs, endTs: startTs, offsetsMs: [0], values: [180] },
+    ]);
     expect(sink.activities[0]!.a).toMatchObject({
       externalId: "tcx:2024-06-01T00:00:00.000Z",
       sport: "ride",
@@ -95,13 +110,12 @@ async function writeFit(dir: string, name: string, gz = false): Promise<ImportFi
       timeCreated: start,
     }),
   );
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     enc.onMesg(
       Profile.MesgNum.RECORD!,
       mesg({
         timestamp: new Date(start.getTime() + i * 1000),
-        positionLat: semi(-31.95 - i * 0.0001),
-        positionLong: semi(115.86 + i * 0.0001),
+        ...(i < 3 ? { positionLat: semi(-31.95 - i * 0.0001), positionLong: semi(115.86 + i * 0.0001) } : {}),
         altitude: 10 + i,
         heartRate: 100 + i,
         cadence: 80,
@@ -142,7 +156,11 @@ describe("fit", () => {
     expect(pts).toHaveLength(3);
     expect(pts[0]!.lat).toBeCloseTo(-31.95, 6);
     expect(pts[0]!.lon).toBeCloseTo(115.86, 6);
-    expect(pts[1]).toMatchObject({ alt: 11, spd: 3, metrics: { hr: 101, cad: 80, dist: 10 } });
+    expect(pts[1]).toMatchObject({ alt: 11, spd: 3, metrics: { dist: 10 } });
+    // The last record has no position: its heart rate and distance are kept all the same.
+    const hr = sink.health_.find((h) => h.r.metric === "hr")!.r;
+    expect(hr).toMatchObject({ offsetsMs: [0, 1000, 2000, 3000], values: [100, 101, 102, 103] });
+    expect(sink.readings_.get("fit:garmin:12345")).toEqual([{ ts: T("2024-09-01T00:00:03Z"), data: { dist: 30 } }]);
     expect(sink.activities[0]!.a).toMatchObject({
       externalId: `fit:12345:${T("2024-09-01T00:00:00Z")}`,
       sport: "run",

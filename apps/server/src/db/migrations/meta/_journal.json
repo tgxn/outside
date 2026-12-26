@@ -15,6 +15,13 @@
       "when": 1796745403121,
       "tag": "0001_init",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798277198602,
+      "tag": "0002_track_data",
+      "breakpoints": true
     }
   ]
 }

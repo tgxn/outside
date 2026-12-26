@@ -1,5 +1,4 @@
 import {
-  ActionIcon,
   Alert,
   Anchor,
   Badge,
@@ -10,7 +9,6 @@ import {
   Group,
   Modal,
   Paper,
-  Select,
   Stack,
   Table,
   Text,
@@ -19,12 +17,13 @@ import {
 } from "@mantine/core";
 import { PRESETS_INFO } from "@outside/pipeline";
 import { pickTrackColor, TRACK_COLORS, type Device, type Track } from "@outside/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { api, errorMessage, notifyError, qk } from "../api";
+import { api, errorMessage, notifyError } from "../api";
 import { useUser } from "../auth/session";
 import { formatCount, formatMonthRange } from "../lib/format";
+import { Sharing } from "./Sharing";
 import { TrackContentsDrawer } from "./TrackContents";
 import { useDevices, useInvalidateTracks, useTracks } from "../queries";
 
@@ -131,19 +130,19 @@ export function TracksPage() {
                     variant="light"
                     color={t.access === "owner" ? "orange" : "blue"}
                     style={{ minWidth: "max-content" }}>
-                    {t.access === "owner" ? "owner" : `shared · ${t.access}`}
+                    {t.access === "owner" ? "owner" : "shared with you"}
                   </Badge>
                 </Table.Td>
                 <Table.Td>
                   <Group gap="xs" justify="flex-end" wrap="nowrap">
-                    {t.access !== "read" && t.pointCount > 0 && (
+                    {t.access === "owner" && t.pointCount > 0 && (
                       <Button size="xs" variant="default" component={Link} to={`/tracks/${t.id}/processing`}>
                         Processing
                       </Button>
                     )}
-                    {t.access !== "read" && (
+                    {t.access === "owner" && (
                       <Button size="xs" variant="default" onClick={() => setEditing(t)}>
-                        {t.access === "owner" ? "Edit & share" : "Edit"}
+                        Edit & share
                       </Button>
                     )}
                     {t.access === "owner" && (
@@ -233,107 +232,10 @@ function EditTrack({ track, onClose, onSaved }: { track: Track; onClose: () => v
             Save
           </Button>
         </Group>
-        {track.access === "owner" && (
-          <>
-            <Divider label="Sharing" labelPosition="left" mt="sm" />
-            <Sharing trackId={track.id} />
-          </>
-        )}
+        <Divider label="Sharing" labelPosition="left" mt="sm" />
+        <Sharing trackId={track.id} />
       </Stack>
     </Modal>
-  );
-}
-
-/** Share a track with other users (read: view only; write: can rename/recolour). Owner only. */
-function Sharing({ trackId }: { trackId: string }) {
-  const queryClient = useQueryClient();
-  const accessKey = qk.trackAccess(trackId);
-  const access = useQuery({ queryKey: accessKey, queryFn: () => api.tracks.access(trackId) });
-  const directory = useQuery({ queryKey: qk.userDirectory, queryFn: () => api.users.directory() });
-  const [userId, setUserId] = useState<string | null>(null);
-  const [level, setLevel] = useState<"read" | "write">("read");
-
-  const set = useMutation({
-    mutationFn: (v: { userId: string; access: "read" | "write" | null }) =>
-      api.tracks.setAccess(trackId, v.userId, v.access),
-    onSuccess: () => {
-      setUserId(null);
-      void queryClient.invalidateQueries({ queryKey: accessKey });
-    },
-    onError: (e) => notifyError(e, "Couldn't update sharing"),
-  });
-
-  const sharedIds = new Set(access.data?.items.map((a) => a.userId));
-  const candidates = (directory.data?.items ?? []).filter((u) => !sharedIds.has(u.id));
-
-  return (
-    <Stack gap="xs">
-      {access.data?.items.length === 0 && (
-        <Text size="sm" c="dimmed">
-          Not shared with anyone.
-        </Text>
-      )}
-      {access.data?.items.map((a) => (
-        <Group key={a.userId} justify="space-between">
-          <Text size="sm" fw={600}>
-            {a.username}
-          </Text>
-          <Group gap="xs">
-            <Select
-              size="xs"
-              w={110}
-              data={[
-                { value: "read", label: "can view" },
-                { value: "write", label: "can edit" },
-              ]}
-              value={a.access}
-              allowDeselect={false}
-              onChange={(v) => v && v !== a.access && set.mutate({ userId: a.userId, access: v as "read" | "write" })}
-            />
-            <ActionIcon
-              variant="subtle"
-              color="red"
-              aria-label={`Stop sharing with ${a.username}`}
-              onClick={() => set.mutate({ userId: a.userId, access: null })}>
-              ✕
-            </ActionIcon>
-          </Group>
-        </Group>
-      ))}
-      <Group align="flex-end" gap="xs" mt="xs">
-        <Select
-          flex={1}
-          size="xs"
-          label="Share with"
-          placeholder={candidates.length ? "Choose a user" : "No other users"}
-          data={candidates.map((u) => ({
-            value: u.id,
-            label: u.displayName ? `${u.displayName} (${u.username})` : u.username,
-          }))}
-          value={userId}
-          onChange={setUserId}
-          searchable
-        />
-        <Select
-          size="xs"
-          w={110}
-          data={[
-            { value: "read", label: "can view" },
-            { value: "write", label: "can edit" },
-          ]}
-          value={level}
-          allowDeselect={false}
-          onChange={(v) => v && setLevel(v as "read" | "write")}
-        />
-        <Button
-          size="xs"
-          disabled={!userId}
-          loading={set.isPending}
-          onClick={() => userId && set.mutate({ userId, access: level })}>
-          Share
-        </Button>
-      </Group>
-    </Stack>
   );
 }
 

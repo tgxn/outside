@@ -1,12 +1,13 @@
 // Watch and fitness-tracker imports: GPX, TCX, FIT and Strava bulk exports.
-// Each workout becomes an activity on a per-device track; sensor data goes into points.metrics.
+// Each workout becomes an activity on a per-device track, with its points; heart rate, cadence and power
+// become the importing user's health records (docs/adr/0022-fixes-readings-and-health.md).
 import path from "node:path";
 import type { ImporterHowTo, ImporterOption } from "@outside/shared";
 import { parse as parseCsv } from "csv-parse/sync";
 import type { FileProbe, Importer, ImportFile, RunContext } from "../types";
 import { AnalysisBuilder } from "../util/analysis";
 import { readText, throwIfAborted } from "../util/files";
-import { normaliseSport } from "../util/workout";
+import { activityKey, healthSeries, normaliseSport } from "../util/workout";
 import { parseFit, parseGpx, parserFor, parseTcx, type Parsed } from "./parsers";
 
 const CHUNK = 5000;
@@ -24,7 +25,7 @@ function workoutImporter(def: WorkoutDef): Importer {
   return {
     id: def.id,
     label: def.label,
-    produces: ["activities", "points", "features"],
+    produces: ["activities", "points", "features", "health"],
     sourceType: "watch",
     howTo: def.howTo,
     options: def.options,
@@ -71,7 +72,13 @@ function workoutImporter(def: WorkoutDef): Importer {
         }
         for (const w of parsed.workouts) {
           for (let j = 0; j < w.points.length; j += CHUNK) await sink.points(w.sourceKey, w.points.slice(j, j + CHUNK));
-          if (w.activity) await sink.activity(w.sourceKey, w.activity);
+          for (let j = 0; j < w.readings.length; j += CHUNK)
+            await sink.readings(w.sourceKey, w.readings.slice(j, j + CHUNK));
+          if (w.activity) {
+            await sink.activity(w.sourceKey, w.activity);
+            const health = healthSeries(w.samples, activityKey(w.activity));
+            if (health.length > 0) await sink.health(w.sourceKey, health);
+          }
         }
         // Untimed routes, waypoints and tracks: one collection per file, in a folder named after the format.
         if (parsed.features.length > 0)
@@ -93,7 +100,7 @@ export const gpx = workoutImporter({
     source: "Most apps and devices: Garmin Connect, Strava, Komoot, OsmAnd, hiking and GPS logger apps",
     files: ".gpx files (or .gpx.gz)",
     notes: [
-      "Timed tracks become activities with their points (heart rate, cadence, power and temperature are kept).",
+      "Timed tracks become activities with their points (heart rate, cadence and power go to your health data).",
       "Routes, waypoints and tracks without times go to a collection named after the file, in the “GPX” folder (waypoints become places there); choose “Collection” to import everything that way.",
     ],
     verified: false,
@@ -120,7 +127,7 @@ export const tcx = workoutImporter({
   howTo: {
     source: "Garmin Connect (Export to TCX), older Garmin devices, Polar, TrainingPeaks",
     files: ".tcx files (or .tcx.gz)",
-    notes: ["Laps, heart rate, cadence and power are kept."],
+    notes: ["Laps are counted; heart rate, cadence and power go to your health data."],
     verified: false,
   },
   detect: (f) =>

@@ -67,7 +67,7 @@ Playback runs entirely in the client from the `/lines` data already loaded, so i
   - the current stay ("At Home since 18:42") or trip ("Driving · 23 km");
   - the place name when the stay is matched.
 - **Multi-day and multi-year:** with skip gaps, playback steps through days; a date badge shows the current day. At 10,000×, a typical year plays in about an hour of movement time.
-- **Activities:** when playing a day that has an `activity`, its name and stats appear in the panel. Later, live metric gauges (HR, cadence) can play from `points.metrics`.
+- **Activities:** when playing a day that has an `activity`, its name and stats appear in the panel. Later, live metric gauges (HR, cadence) can play from your health data.
 
 ## Day timeline view (planned: `/timeline/:date`, and the mobile day sheet)
 

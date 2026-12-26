@@ -5,7 +5,8 @@ import { api, qk } from "./api";
 
 /**
  * Subscribe to /live/stream (SSE). New positions update the live markers directly and
- * invalidate the affected track's point queries so a viewed day refreshes as points arrive.
+ * invalidate the affected track's point queries so a viewed day refreshes as points arrive. The server
+ * ends the stream when what you may see of a shared track changes, so reconnecting refetches that.
  */
 export function useLiveStream(): void {
   const queryClient = useQueryClient();
@@ -14,6 +15,15 @@ export function useLiveStream(): void {
     const es = new EventSource(api.live.streamUrl(), { withCredentials: true });
     let pending: number | undefined;
     const dirtyTracks = new Set<string>();
+
+    let opened = false;
+    es.addEventListener("open", () => {
+      if (opened) {
+        for (const queryKey of [qk.tracks, qk.live, qk.allPoints, qk.allSegments, qk.pointDetails])
+          void queryClient.invalidateQueries({ queryKey });
+      }
+      opened = true;
+    });
 
     es.addEventListener("position", (e) => {
       const pos = JSON.parse((e as MessageEvent<string>).data) as LivePosition;

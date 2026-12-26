@@ -1,4 +1,10 @@
-import type { CreateDeviceResult, DeviceConfig, DeviceConfigResponse, DeviceStatus } from "@outside/shared";
+import {
+  type CreateDeviceResult,
+  type DeviceConfig,
+  type DeviceConfigResponse,
+  type DeviceStatus,
+  withConfigDefaults,
+} from "@outside/shared";
 import { asc, eq, sql } from "drizzle-orm";
 import { type Request, Router } from "express";
 import type { AppContext } from "../../context";
@@ -149,7 +155,7 @@ export function deviceRoutes(ctx: AppContext): Router {
     const d = deviceOf(req);
     const body: DeviceConfigResponse = {
       trackId: d.trackId,
-      config: d.config,
+      config: withConfigDefaults(d.config),
       configRev: d.configRev,
       serverTime: Date.now(),
     };
@@ -170,7 +176,7 @@ export function deviceRoutes(ctx: AppContext): Router {
       .returning();
     const body: DeviceConfigResponse = {
       trackId: row!.trackId,
-      config: row!.config,
+      config: withConfigDefaults(row!.config),
       configRev: row!.configRev,
       serverTime: Date.now(),
     };

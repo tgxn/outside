@@ -5,6 +5,7 @@ import {
   type DeviceState,
   type PairingCode,
   type PairResult,
+  withConfigDefaults,
 } from "@outside/shared";
 import { eq } from "drizzle-orm";
 import type { AppContext } from "../../context";
@@ -34,7 +35,7 @@ export function toDeviceDto(d: DeviceRow): Device {
     platform: d.platform,
     trackId: d.trackId,
     state: deviceState(d),
-    config: d.config,
+    config: withConfigDefaults(d.config),
     configRev: d.configRev,
     pairedAt: d.pairedAt?.getTime() ?? null,
     lastSeenAt: d.lastSeenAt?.getTime() ?? null,
@@ -113,5 +114,5 @@ export async function issueDeviceToken(
 }
 
 export function pairResult(d: DeviceRow, token: string): PairResult {
-  return { deviceId: d.id, token, trackId: d.trackId, config: d.config, configRev: d.configRev };
+  return { deviceId: d.id, token, trackId: d.trackId, config: withConfigDefaults(d.config), configRev: d.configRev };
 }
