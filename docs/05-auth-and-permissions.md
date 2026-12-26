@@ -15,9 +15,9 @@
 ## Web sessions
 
 - `POST /auth/login { username, password }` → `Set-Cookie: outside_session=<token>`. The cookie is `HttpOnly`, `SameSite=Lax`, `Secure` when `PUBLIC_URL` is https, with a 30-day sliding expiry.
-- The Redis key is `sess:{sha256}` holding `{ userId, createdAt }`. Each request refreshes the TTL (at most once a minute).
+- The Redis key is `sess:{sha256}` holding `{ userId, createdAt }`. Each request refreshes the TTL.
 - `POST /auth/logout` deletes the key.
-- **CSRF:** `SameSite=Lax`, and every state-changing request must send `Content-Type: application/json` or `multipart/form-data` _and_ the header `X-Outside-Client: web`. A cross-site form post can't set that header.
+- **CSRF:** `SameSite=Lax`, and every write that uses the cookie must send the header `X-Outside-Client: web`, which a cross-site form post can't set. Bearer tokens don't need it.
 - The API also accepts `Authorization: Bearer <token>` with the same session tokens (for scripts and curl).
 
 ## Device tokens (mobile)
