@@ -45,9 +45,9 @@ const setDefault = (shareFields: string[]) => alice.patch(`${API}/auth/me`, { sh
 const share = (fields: unknown) => alice.put(`${API}/tracks/${trackId}/access`, { userId: bobId, fields });
 const unshare = () => alice.del(`${API}/tracks/${trackId}/access/${bobId}`);
 
-const range = `track=${"$"}&from=${T0 - MIN}&to=${T0 + 90 * MIN}`;
+const range = `track=TRACK&from=${T0 - MIN}&to=${T0 + 90 * MIN}`;
 const read = async <T>(who: typeof alice, path: string): Promise<T> => {
-  const res = await who.get(`${API}${path.replace("$", trackId)}`);
+  const res = await who.get(`${API}${path.replaceAll("TRACK", trackId)}`);
   expect(res.status, path).toBe(200);
   return res.body as T;
 };
@@ -55,11 +55,11 @@ const see = async (who: typeof alice) => ({
   points: (await read<PointsResponse>(who, `/points?${range}`)).points,
   raw: (await read<PointsResponse>(who, `/points?${range}&raw=1`)).points,
   full: await read<RawPointsResponse>(who, `/points?${range}&raw=1&detail=1`),
-  detail: await read<PointDetail>(who, `/points/detail?track=$&ts=${T0}`),
+  detail: await read<PointDetail>(who, `/points/detail?track=TRACK&ts=${T0}`),
   readings: (await read<ReadingsResponse>(who, `/readings?${range}`)).readings,
   live: (await read<{ items: LivePosition[] }>(who, "/live")).items,
   segments: (await read<{ items: SegmentOut[] }>(who, `/segments?${range}&source=all`)).items,
-  contents: await read<TrackContents>(who, "/tracks/$/contents"),
+  contents: await read<TrackContents>(who, "/tracks/TRACK/contents"),
 });
 
 beforeAll(async () => {
@@ -343,5 +343,15 @@ describe("the live stream", () => {
     await move();
     await new Promise((r) => setTimeout(r, 200));
     expect(fourth.positions).toEqual([]);
+  });
+
+  it("ends when the user is disabled, and doesn't open again", async () => {
+    await share(null);
+    const s = await open();
+    await alice.patch(`${API}/users/${bobId}`, { disabled: true });
+    await expect.poll(() => s.ended).toBe(true);
+    await move();
+    expect(s.positions).toEqual([]);
+    expect((await bob.get(`${API}/live/stream`)).status).toBe(401);
   });
 });

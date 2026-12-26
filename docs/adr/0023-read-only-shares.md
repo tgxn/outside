@@ -35,7 +35,7 @@ Why cleaning dropped a point is shown to viewers as the flag only: its details q
 
 ## Consequences
 
-- Migration `0005_share_fields` turns every existing share into one that follows the default, which shows nothing more. People you already share with stop seeing battery, accuracy and activity until you tick them.
+- Migration `0002_track_data` turns every existing share into one that follows the default, which shows nothing more. People you already share with stop seeing battery, accuracy and activity until you tick them.
 - Sharing the battery or air pressure includes readings taken while the phone was still.
 - A new endpoint that serves a track's data must pass it through `visibility.ts`; `apps/server/test/sharing.test.ts` compares the owner's and a viewer's answers for each one.
 - A new sensor in the registry gets its checkbox by itself, unticked everywhere.

@@ -38,7 +38,7 @@ What each share shows is chosen per share, from a default ([ADR 0023](0023-read-
 
 ## Consequences
 
-- Migration `0003_move_metrics` moves what was on `points`. Values inside a workout become a series under the workout's ID, which is what importing its file again uses, so a re-import finds them; values outside any workout are kept by UTC day (`track:<id>:<day>`).
+- Migration `0002_track_data` moves battery, charging, network and sensor values off `points`. Heart rate, cadence or power from earlier workout imports aren't turned into health records; import those files again.
 - Reading a fix's battery takes a join on `(track_id, ts)`, both primary keys.
 - Undoing an import removes its readings and health records. A value an import added to a reading that already existed stays.
 - Health data has its own page and API ([06](../06-api.md#health-data)), for the signed-in user only; admins get no view of anyone else's. Deleting a track leaves it.

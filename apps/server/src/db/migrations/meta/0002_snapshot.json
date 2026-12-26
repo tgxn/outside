@@ -1,5 +1,5 @@
 {
-  "id": "82660f39-4679-4e37-8c55-307220cc06ef",
+  "id": "1edb5852-5ce2-4e2c-964e-de51ef32d959",
   "prevId": "26bbb29a-c996-4ba2-a82c-04733ac3a381",
   "version": "7",
   "dialect": "postgresql",
@@ -52,6 +52,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'UTC'"
+        },
+        "share_fields": {
+          "name": "share_fields",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
         },
         "created_at": {
           "name": "created_at",
@@ -262,11 +269,11 @@
           "primaryKey": false,
           "notNull": true
         },
-        "access": {
-          "name": "access",
-          "type": "text",
+        "fields": {
+          "name": "fields",
+          "type": "text[]",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         }
       },
       "indexes": {
@@ -325,12 +332,7 @@
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "track_access_access_check": {
-          "name": "track_access_access_check",
-          "value": "\"track_access\".\"access\" in ('read', 'write')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.track_origins": {
@@ -820,24 +822,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "battery": {
-          "name": "battery",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "charging": {
-          "name": "charging",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "network": {
-          "name": "network",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "activity": {
           "name": "activity",
           "type": "text",
@@ -847,12 +831,6 @@
         "activity_confidence": {
           "name": "activity_confidence",
           "type": "smallint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "metrics": {
-          "name": "metrics",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

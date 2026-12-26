@@ -41,3 +41,23 @@ CREATE UNIQUE INDEX "health_records_external_uq" ON "health_records" USING btree
 CREATE INDEX "health_records_user_start_idx" ON "health_records" USING btree ("user_id","metric","start_ts");--> statement-breakpoint
 CREATE INDEX "health_records_device_idx" ON "health_records" USING btree ("device_id") WHERE "health_records"."device_id" is not null;--> statement-breakpoint
 CREATE INDEX "health_records_import_idx" ON "health_records" USING btree ("import_id") WHERE "health_records"."import_id" is not null;
+--> statement-breakpoint
+-- Battery, charging, network and sensor values move off points, keeping their times (docs/adr/0022-fixes-readings-and-health.md).
+INSERT INTO device_readings (track_id, ts, data, import_id, received_at)
+SELECT track_id, ts, data, import_id, received_at
+  FROM (SELECT track_id, ts, import_id, received_at,
+               COALESCE(metrics, '{}'::jsonb)
+                 || jsonb_strip_nulls(jsonb_build_object('batt', battery, 'chg', charging, 'net', network)) AS data
+          FROM points
+         WHERE battery IS NOT NULL OR charging IS NOT NULL OR network IS NOT NULL OR metrics IS NOT NULL) p
+ WHERE data <> '{}'::jsonb;
+--> statement-breakpoint
+ALTER TABLE "points" DROP COLUMN "battery";--> statement-breakpoint
+ALTER TABLE "points" DROP COLUMN "charging";--> statement-breakpoint
+ALTER TABLE "points" DROP COLUMN "network";--> statement-breakpoint
+ALTER TABLE "points" DROP COLUMN "metrics";
+--> statement-breakpoint
+ALTER TABLE "track_access" DROP CONSTRAINT "track_access_access_check";--> statement-breakpoint
+ALTER TABLE "users" ADD COLUMN "share_fields" text[] DEFAULT '{}' NOT NULL;--> statement-breakpoint
+ALTER TABLE "track_access" ADD COLUMN "fields" text[];--> statement-breakpoint
+ALTER TABLE "track_access" DROP COLUMN "access";
