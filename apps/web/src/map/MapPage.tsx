@@ -1,8 +1,8 @@
 // The main map (docs/adr/0018-tracks-and-collections.md). Two kinds of content: tracks (recorded over
-// time, with their visits & trips) and collections (places, notes, lines and areas you keep). What's on
+// time) and collections (places, notes, lines and areas you keep). What's on
 // is this browser's choice: your own tracks on and shared ones off by default, plus the collections you
 // add. Panels dock to the screen's edges; the timeline bar runs along the bottom when tracks are shown.
-import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Tabs, Text } from "@mantine/core";
+import { Box, Button, Divider, Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
 import { collectionColor, collectionOnByDefault } from "@outside/map-styles";
 import { notifications } from "@mantine/notifications";
@@ -26,7 +26,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, notifyError, qk } from "../api";
 import { useUser } from "../auth/session";
 import { formatCount } from "../lib/format";
-import { PanelRow, PanelSection, SidePanel } from "../layout/SidePanel";
+import { PanelSection, SidePanel } from "../layout/SidePanel";
 import { ColorLegend } from "./ColorLegend";
 import { type Viewport, viewportTest } from "../lib/geo";
 import { CollectionRows } from "./CollectionRows";
@@ -39,7 +39,6 @@ import { Timeline } from "./Timeline";
 import { type ColorBy, elevationDomain, lineAltitudes } from "./trackColor";
 import { TrackRows } from "./TrackRows";
 import { useMapContent } from "./useMapContent";
-import { VisitList } from "./VisitList";
 import { CollectionModal, myPlacesOf, NoteModal, PlaceModal } from "../collections/common";
 import { CollectionPicker } from "../collections/CollectionPicker";
 import { ItemActions } from "../collections/ItemActions";
@@ -82,8 +81,6 @@ export function MapPage() {
     defaultValue: null,
   });
   const [colorBy, setColorBy] = useLocalStorage<ColorBy>({ key: "outside.map.colorBy", defaultValue: "track" });
-  const [showVisits, setShowVisits] = useLocalStorage<boolean>({ key: "outside.map.visits", defaultValue: true });
-  const [rightTab, setRightTab] = useLocalStorage<string>({ key: "outside.map.rightTab", defaultValue: "places" });
   const [focus, setFocus] = useState<{ key: number; bounds: [number, number, number, number] } | null>(null);
   const [addAt, setAddAt] = useState<{ at: { lat: number; lon: number }; what: "place" | "note" } | null>(null);
   const [styling, setStyling] = useState<StyleTarget | null>(null);
@@ -120,10 +117,9 @@ export function MapPage() {
     const next = only ? Object.fromEntries(Object.keys(vis).map((k) => [k, false])) : { ...vis };
     for (const id of ids) next[id] = on;
     setVis(next);
-    if (on) setRightTab("places");
   };
 
-  const content = useMapContent(shownCollections, shownTracks, showVisits, colorBy, sel, tz);
+  const content = useMapContent(shownCollections, shownTracks, colorBy, sel, tz);
   const colorOf = (m: Collection) => collectionColor(m, Math.max(0, shownCollections.indexOf(m)));
 
   /** Fly to everything in a collection (loading it first if it isn't on). */
@@ -182,7 +178,6 @@ export function MapPage() {
     single && shownItem.data
       ? {
           id: `shown-${placeParam ?? noteParam}`,
-          kind: "collection",
           color: "#e8590c",
           size: 1.3,
           data: asCollection(shownItem.data),
@@ -360,47 +355,25 @@ export function MapPage() {
                   { value: "track", label: "Track" },
                   { value: "speed", label: "Speed" },
                   { value: "elevation", label: "Elevation" },
-                  { value: "activity", label: "Activity" },
                 ]}
               />
-              <ColorLegend by={colorBy} elevation={elevation} activityAvailable={content.visitsAvailable} />
+              <ColorLegend by={colorBy} elevation={elevation} />
               <TrackRows
                 tracks={allTracks}
                 isOn={trackOn}
                 userId={user.id}
                 counts={counts}
-                unit={content.lod ? "days" : "points"}
+                unit={content.dayLines ? "days" : "points"}
                 tz={tz}
                 onToggle={(t) => setTrackVis({ ...trackVis, [t.id]: !trackOn(t) })}
                 onOnly={(t) => setTrackVis(Object.fromEntries(allTracks.map((x) => [x.id, x.id === t.id])))}
                 onGo={(ms) => select(daySel(ms, tz))}
               />
-              {/* Visits & trips belong to the tracks: drawn on them, listed in the right-hand panel. */}
-              <PanelRow
-                checked={showVisits}
-                onToggle={() => setShowVisits(!showVisits)}
-                label="Show visits & trips"
-                mark={
-                  <Text c="dimmed" fz={14} lh={1}>
-                    ◎
-                  </Text>
-                }
-                title={
-                  <Text size="sm" fw={600}>
-                    Visits & trips
-                  </Text>
-                }
-                detail={
-                  <Text size="xs" c="dimmed">
-                    On the tracks shown, up to a month
-                  </Text>
-                }
-              />
               {content.trackIds.length > 0 && (
                 <Text size="xs" c="dimmed" pl={30}>
-                  {content.lod
-                    ? `Day lines (${content.lod === "hi" ? "full" : content.lod === "mid" ? "medium" : "overview"} detail), cleaned by processing.`
-                    : `Processed points (up to ${POINTS_MAX_DAYS} days at full detail). Tune the cleaning under Tracks → Processing.`}
+                  {content.dayLines
+                    ? "Day lines at full detail, cleaned by processing."
+                    : `Processed points (up to ${POINTS_MAX_DAYS} days). Tune the cleaning under Tracks → Processing.`}
                 </Text>
               )}
             </PanelSection>
@@ -425,10 +398,7 @@ export function MapPage() {
                   for (const id of ids) next[id] = true;
                   setVis(next);
                   const addedNow = ids.filter((id) => !vis[id]);
-                  if (addedNow.length) {
-                    setRightTab("places");
-                    setFitCollections(addedNow);
-                  }
+                  if (addedNow.length) setFitCollections(addedNow);
                 }}
               />
               <CollectionRows
@@ -490,46 +460,18 @@ export function MapPage() {
           )}
         </Box>
 
-        <SidePanel side="right" id="map-right" title="Details" width={310}>
-          <Tabs value={rightTab} onChange={(v) => setRightTab(v ?? "places")} keepMounted={false}>
-            <Tabs.List grow mb="sm">
-              <Tabs.Tab value="places">
-                Places & notes{viewPlaces.length ? ` (${formatCount(viewPlaces.length)})` : ""}
-              </Tabs.Tab>
-              <Tabs.Tab value="visits">Visits & trips</Tabs.Tab>
-            </Tabs.List>
-            <Tabs.Panel value="places">
-              <PlacesList
-                collections={listedCollections}
-                places={viewPlaces}
-                total={listedPlaces.length}
-                loading={collectionsLoading}
-                onPick={pickPlace}
-              />
-            </Tabs.Panel>
-            <Tabs.Panel value="visits">
-              {content.trackIds.length === 0 ? (
-                <Text size="sm" c="dimmed">
-                  Visits & trips come with your tracks: turn one on under Tracks.
-                </Text>
-              ) : !showVisits ? (
-                <Text size="sm" c="dimmed">
-                  Visits & trips are switched off (under Tracks).
-                </Text>
-              ) : content.visitsAvailable ? (
-                <VisitList
-                  visits={content.visits}
-                  tz={tz}
-                  multiDay={selection.to > selection.from}
-                  onPick={(bounds) => setFocus({ key: Date.now(), bounds })}
-                />
-              ) : (
-                <Text size="sm" c="dimmed">
-                  Pick a month or less to see visits & trips.
-                </Text>
-              )}
-            </Tabs.Panel>
-          </Tabs>
+        <SidePanel
+          side="right"
+          id="map-right"
+          title={`Places & notes${viewPlaces.length ? ` (${formatCount(viewPlaces.length)})` : ""}`}
+          width={310}>
+          <PlacesList
+            collections={listedCollections}
+            places={viewPlaces}
+            total={listedPlaces.length}
+            loading={collectionsLoading}
+            onPick={pickPlace}
+          />
         </SidePanel>
       </Box>
 

@@ -6,7 +6,7 @@ import type { Feature, FeatureCollection, LineString, Position } from "geojson";
 import { NO_DATA_COLOR } from "../lib/colors";
 import { distM } from "@outside/pipeline";
 
-export type ColorBy = "track" | "speed" | "elevation" | "activity";
+export type ColorBy = "track" | "speed" | "elevation";
 
 /**
  * Speed bands (km/h, from → colour): distinct steps rather than a blend, so 60 and 70 look different.
@@ -31,8 +31,6 @@ export const SPEED_BANDS: [number, string][] = [
   [160, "#9c36b5"],
   [200, "#5f3dc4"],
 ];
-/** Stretches with no speed, altitude or activity: grey, the same in every colouring. */
-
 /** The top of the speed scale: faster is drawn (and labelled) as 200+. */
 export const SPEED_CAP_KMH = 200;
 
@@ -93,74 +91,6 @@ export function gradientFeatures(points: PointOut[], by: "speed" | "elevation"):
         ],
       },
     });
-  }
-  return { type: "FeatureCollection", features };
-}
-
-/** Stretches of one mode as one line, carrying `color` (consecutive points with the same mode merge). */
-function modeRuns(
-  coords: { lon: number; lat: number; ts: number }[],
-  modeAt: (ts: number) => string,
-  colorOf: (mode: string) => string,
-): Feature<LineString>[] {
-  const out: Feature<LineString>[] = [];
-  let cur: Position[] = [];
-  let curMode: string | null = null;
-  const flush = () => {
-    if (cur.length > 1 && curMode)
-      out.push({
-        type: "Feature",
-        properties: { color: colorOf(curMode), mode: curMode },
-        geometry: { type: "LineString", coordinates: cur },
-      });
-  };
-  for (let i = 1; i < coords.length; i++) {
-    const a = coords[i - 1]!;
-    const b = coords[i]!;
-    if (isLineBreak(a, b)) {
-      flush();
-      cur = [];
-      curMode = null;
-      continue;
-    }
-    const m = modeAt((a.ts + b.ts) / 2);
-    if (m !== curMode) {
-      flush();
-      cur = [[a.lon, a.lat]];
-      curMode = m;
-    }
-    cur.push([b.lon, b.lat]);
-  }
-  flush();
-  return out;
-}
-
-/** A track's points coloured by the mode of the visit or trip each stretch falls in. */
-export function activityFeatures(
-  points: PointOut[],
-  modeAt: (ts: number) => string,
-  colorOf: (mode: string) => string,
-): FeatureCollection<LineString> {
-  return { type: "FeatureCollection", features: modeRuns(points, modeAt, colorOf) };
-}
-
-/** Day lines ([lon, lat, t] vertices) coloured the same way. */
-export function lineActivityFeatures(
-  fc: FeatureCollection,
-  modeAt: (ts: number) => string,
-  colorOf: (mode: string) => string,
-): FeatureCollection<LineString> {
-  const features: Feature<LineString>[] = [];
-  for (const f of fc.features) {
-    const parts = f.geometry.type === "MultiLineString" ? f.geometry.coordinates : [];
-    for (const part of parts)
-      features.push(
-        ...modeRuns(
-          part.map((c) => ({ lon: c[0]!, lat: c[1]!, ts: c[2] ?? 0 })),
-          modeAt,
-          colorOf,
-        ),
-      );
   }
   return { type: "FeatureCollection", features };
 }
@@ -257,8 +187,6 @@ export interface Snap {
   point: PointOut | null;
   /** km/h, reported or implied. */
   speed: number | null;
-  /** Travel mode key at this time, when visits & trips are loaded (activity colouring). */
-  mode?: string;
   /** Altitude (m): the loaded point's, or the day-line vertex's (elevation colouring). */
   alt: number | null;
 }

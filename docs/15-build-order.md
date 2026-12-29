@@ -14,21 +14,14 @@ Steps 1–4 and the work that grew out of step 3 (3b–3d, 3f) are built; 3e was
    3. Google's visited places hidden from the Notes & Places list, as on the web.
    4. A collection picker and favourite in the place and note editors.
 2. **Clean-up:**
-   1. Remove what isn't used (agreed 2026-12-26; nothing you imported is deleted):
-      - everything that shows Google's visits and trips: drawing them on the map, the Visits & trips tab and switch, their popups, and colouring by activity (the importer still stores them, for fitting into our own later);
-      - unused columns and routes: a track's icon, a note's place, a day's moving time and travel modes, `POST /tracks`;
-      - Home Assistant placeholders: `ha_publish`, the `ha` and `vehicle` track types;
-      - the `/places` and `/library` redirects, and what's left of names and handling for 0.3 and older apps.
-
-      Stays: every importer, with the workouts table, `watch` preset, cadence and power that Strava, FIT and TCX need; processing and its editor; track export and import.
-
+   1. ~~Remove what isn't used~~ (done 2026-12-29 in `true_up`, [below](#cleanup-2026-12-08)).
    2. One set of names: "visits" and "trips" in the app and docs, for what the code calls stays, moves and segments.
    3. `server_modules`: server modules by domain (collections, tracks).
    4. `web_split_pages`: the big pages and the map view in pieces, one confirm dialog, loading and error states.
 3. **New features:**
    1. Drawing on the web: lines, areas and circles (moved from step 7), and renaming them.
-   2. Place detection (user's idea, 2026-12-26): circles for places you know ("Sam's house", "The pub"), kept in **one built-in collection per user** called Place detection (`collections.system`, like My places). It holds only these circles, and they're separate from ordinary places: the pub's marker in a collection is a point, its detection circle is an area. Time spent inside a circle shows as a visit ("At the pub, 19:10–22:40"). To build:
-      - drawing, moving and resizing circles on the web, drawn as areas rather than markers;
+   2. Place detection (user's idea, 2026-12-26): circles for places you know ("Sam's house", "The pub"), kept in **one built-in collection per user** called Place detection (`collections.system = 'place-detection'`, like My places). A circle is a **place with a centre and `radius_m`** (decided 2026-12-29): visits already link to places, places already sync to the phone and have names, and matching already uses the radius. It's kept only in that collection, separate from ordinary places: the pub's marker in a collection is one place, its detection circle another. Time spent inside a circle shows as a visit ("At the pub, 19:10–22:40"). To build:
+      - drawing, moving and resizing circles on the web, drawn as circles from their centre and radius rather than as markers;
       - matching stays only against these circles (processing now matches any place within its `radius_m`), and again over past days when a circle is added or changed;
       - a visits list from our own stays;
       - the radius gone from ordinary places, which no longer need one;
@@ -211,7 +204,11 @@ A review of the docs against the code, and of the code for clarity, before new f
 - **Hardening** (2026-12-26), after a review of what someone without an account can do: JSON bodies are read only for signed-in callers (16 KB on the open routes) and never compressed, so tiny requests can't stall the server; password guesses at one account go one at a time, without keeping the owner out; `TRUST_PROXY` is off by default; the phone names the server and asks before pairing ([05](05-auth-and-permissions.md#threat-notes)).
 - **Phone sensors** (`phone_sensors`, 2026-12-26; needs a preview build and testing on the phone): **Settings → What this phone sends** chooses battery, network and air pressure (with each fix, and every 15 min while still), and steps and heart rate from Health Connect with their sources ([07](07-mobile-app.md#what-the-phone-sends)). Upgrade the server first: an older one takes only the fixes. The app now needs Android 8.
 - **API and data model docs** (2026-12-26): [06](06-api.md) and [04](04-data-model.md) rewritten to be read, and checked against the routes and schema.
-- **Still to come:** `server_modules`, `web_split_pages`, and removing what isn't used ([above](#where-things-stand-2026-12-26)).
+- **True-up** (`true_up`, 2026-12-29): a review of the data model against what Outside stores and will store ([04](04-data-model.md#where-each-kind-of-data-goes)), then removing what wasn't used, and lines that keep their detail. Nothing you imported is deleted. Every track is re-processed when the worker starts (pipeline 4). The server and the app can be upgraded in either order: each ignores what the other no longer sends.
+  - **Gone:** everything that showed Google's visits and trips (on the map, the Visits & trips tab and switch, their popups and colouring by activity; the importer still stores them, to fit with our own later); a track's icon and `ha_publish`; the `ha`, `vehicle` and `manual` track types (any such track became an import); a note's place; a day's moving time and travel modes; `POST /tracks`; the `/places` and `/library` redirects; raw placeholder versions; leftovers for 0.3 apps. Migration `0003_true_up`.
+  - **Stays:** every importer, with the workouts table, the `watch` preset, cadence and power that Strava, FIT and TCX need; processing and its editor; track export and import (older files still import); `tracks.origin_key`, as metadata.
+  - **Lines keep their detail:** a day's line is stored and served at full detail for every range ([ADR 0009](adr/0009-day-summaries-lod.md#amendment-2026-12-29-one-line-per-day-at-full-detail)), instead of simplifying to about 30 m past a week and 200 m past 120 days (a highway loop ramp became a few chords). Processing keeps short loops between two visits to the same place as a trip, and smoothing moves no point more than 10 m (`maxShiftM`), so turns aren't cut. Still to check on your data: which filter leaves the gaps and straight jumps you see (from the processing editor's flags on an exported day), and how long a year and every year take to draw on the web and the phone.
+- **Still to come:** `server_modules`, `web_split_pages`.
 
 ### 4. Processing + editor (built 2026-12-03; tuning on your known-bad days is yours)
 
@@ -236,7 +233,7 @@ Planned scope:
 
 **Partly built early (2026-12-02):** day summaries from raw points (one `raw` version per track, rebuilt by the worker after imports and every 30 s after live uploads; lines break at gaps over 1 h and jumps faster than 300 m/s), `GET /lines` (LOD auto) and per-track `GET /days`, the timeline bar (histogram + range brush, presets, zoom/pan) and range rendering on the web map. On the reference export: 2,899 days built in ~16–40 s; a year of lines in 37 ms, all 14 years in 170 ms. Still to do here: playback, the day timeline view, colour options, mobile, and Redis caching of `/lines`. Summaries now come from processed versions (step 4).
 
-- `/days`, `/lines` (EWKB → arrays, LOD auto, bbox, cache), `/segments`, `/activities`.
+- `/days`, `/lines` (EWKB → arrays at full detail since 2026-12-29, bbox, cache), `/segments`, `/activities`.
 - Time picker (including multi-month), calendar heatmap (built on web and phone, 2026-12-22), histogram (the phone's by week, in its day sheet, built 2026-12-22), colouring options, progressive multi-year loading.
 - Playback on web and mobile, the day timeline view, `lines_cache` on mobile.
 - **Lots of detail at once** (user, 2026-12-02): show raw points as well as lines over long ranges, efficiently. Lines by LOD when zoomed out; individual points only in view and at high zoom, served per tile or bbox rather than per day, so a dense year stays smooth.

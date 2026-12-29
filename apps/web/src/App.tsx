@@ -47,9 +47,6 @@ export function App() {
           <Route path="/health-data" element={<HealthPage />} />
           <Route path="/imports" element={<ImportsPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
-          {/* Places and the library became collections (docs/adr/0018-tracks-and-collections.md). */}
-          <Route path="/places" element={<Navigate to="/collections" replace />} />
-          <Route path="/library" element={<Navigate to="/collections" replace />} />
           <Route path="/admin" element={<AdminPage />} />
         </Route>
       </Route>

@@ -21,7 +21,7 @@ export interface StageParams {
     /** Non-empty: every move gets this mode (e.g. "vehicle" for car trackers). */
     forceMode: string;
   };
-  smooth: { processNoise: number; resetGapS: number };
+  smooth: { processNoise: number; resetGapS: number; maxShiftM: number };
 }
 
 export type ResolvedStages = { [K in StageId]: { enabled: boolean; params: StageParams[K] } };
@@ -53,7 +53,7 @@ const BASE: ResolvedStages = {
       forceMode: "",
     },
   },
-  smooth: { enabled: true, params: { processNoise: 1.5, resetGapS: 120 } },
+  smooth: { enabled: true, params: { processNoise: 1.5, resetGapS: 120, maxShiftM: 10 } },
 };
 
 type StagePatch = { [K in StageId]?: { enabled?: boolean; params?: Partial<StageParams[K]> } };
@@ -106,7 +106,7 @@ const PRESETS: Record<PresetId, PresetInfo & { patch: StagePatch }> = {
   vehicle: {
     id: "vehicle",
     label: "Vehicle",
-    description: "Car trackers (e.g. Home Assistant). Tight stays, every move is a vehicle trip.",
+    description: "Car trackers. Tight stays, every move is a vehicle trip.",
     patch: { stay: { params: { radiusM: 30 } }, mode: { params: { forceMode: "vehicle" } } },
   },
   watch: {
@@ -146,11 +146,6 @@ export function presetForSource(sourceType: TrackSourceType): PresetId {
       return "google-import";
     case "watch":
       return "watch";
-    case "vehicle":
-    case "ha":
-      return "vehicle";
-    case "manual":
-      return "phone-good";
   }
 }
 
@@ -359,11 +354,12 @@ export const STAGE_INFO: readonly StageInfo[] = [
   {
     id: "smooth",
     label: "Smoothing",
-    description: "Kalman smoothing of moving points (raw points are kept).",
+    description: "Kalman smoothing of moving points (raw points are kept). No point moves further than the max shift.",
     required: false,
     params: [
       num("processNoise", "Process noise", "m/s²", 0.1, 20, 0.1),
       num("resetGapS", "Restart after gaps over", "s", 10, 3600, 10),
+      num("maxShiftM", "Max shift", "m", 0, 100, 1),
     ],
   },
 ];

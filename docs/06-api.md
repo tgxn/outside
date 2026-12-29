@@ -96,15 +96,16 @@ The phone itself uses:
 
 ## Tracks
 
-| Endpoint                            | Auth               | What it does                                                                        |
-| ----------------------------------- | ------------------ | ----------------------------------------------------------------------------------- |
-| `GET /tracks`                       | any                | Your tracks and those shared with you (`Track`)                                     |
-| `POST /tracks`                      | session + uploader | Create a manual track. Devices and imports make their own                           |
-| `GET /tracks/:id`                   | any                | One track                                                                           |
-| `GET /tracks/:id/contents`          | any                | What it holds: counts of points, visits, trips and workouts, days per year, imports |
-| `PATCH /tracks/:id`                 | session, owner     | `name` (renames its device too), `color`, `icon`, `haPublish`                       |
-| `DELETE /tracks/:id?confirm=<name>` | session, owner     | Delete the track, all its data **and its device**                                   |
-| `GET /tracks/:id/export`            | session, owner     | Download the whole track as one file ([below](#track-export))                       |
+| Endpoint                            | Auth           | What it does                                                                        |
+| ----------------------------------- | -------------- | ----------------------------------------------------------------------------------- |
+| `GET /tracks`                       | any            | Your tracks and those shared with you (`Track`)                                     |
+| `GET /tracks/:id`                   | any            | One track                                                                           |
+| `GET /tracks/:id/contents`          | any            | What it holds: counts of points, visits, trips and workouts, days per year, imports |
+| `PATCH /tracks/:id`                 | session, owner | `name` (renames its device too), `color`                                            |
+| `DELETE /tracks/:id?confirm=<name>` | session, owner | Delete the track, all its data **and its device**                                   |
+| `GET /tracks/:id/export`            | session, owner | Download the whole track as one file ([below](#track-export))                       |
+
+A track is made by `POST /devices` (the device's own) or by an import, never on its own.
 
 **Sharing** ([ADR 0023](adr/0023-read-only-shares.md)). A share is read-only. Whoever it's for always sees position, time, speed, altitude and heading; the rest (`SHARE_OPTIONS`) only if the share shows it, and otherwise gets `null` or nothing at all. Health data is never shared.
 
@@ -156,14 +157,14 @@ The phone itself uses:
 
 `from` and `to` are epoch ms, `to` exclusive; only `/days` can leave them out. All read each track's **active version** unless noted.
 
-| Endpoint                                 | Auth | Longest range | Returns                                                                                  |
-| ---------------------------------------- | ---- | ------------- | ---------------------------------------------------------------------------------------- |
-| `GET /days?tracks=a,b&from&to`           | any  | none          | Days with data: `{ day, count, distanceM? }`                                             |
-| `GET /lines?tracks=a,b&from&to`          | any  | none          | Simplified lines per track and day, for drawing long ranges (`LinesResponse`)            |
-| `GET /points?track=a&from&to`            | any  | 7 days        | Every point (`PointsResponse`)                                                           |
-| `GET /points/detail?track=a&ts=`         | any  | n/a           | Everything about the raw point nearest `ts`, within an hour (`PointDetail`)              |
-| `GET /readings?track=a&from&to`          | any  | 7 days        | Battery, network and sensor readings, including those taken without a fix                |
-| `GET /segments?track=a&from&to&source=…` | any  | 31 days       | Visits and trips: `source=imported` (default), `pipeline` (found by processing) or `all` |
+| Endpoint                                 | Auth | Longest range | Returns                                                                                                             |
+| ---------------------------------------- | ---- | ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /days?tracks=a,b&from&to`           | any  | none          | Days with data: `{ day, count, distanceM? }`                                                                        |
+| `GET /lines?tracks=a,b&from&to`          | any  | none          | Lines per track and day at full detail, for drawing long ranges (`LinesResponse`)                                   |
+| `GET /points?track=a&from&to`            | any  | 7 days        | Every point (`PointsResponse`)                                                                                      |
+| `GET /points/detail?track=a&ts=`         | any  | n/a           | Everything about the raw point nearest `ts`, within an hour, and processing's visit or trip it's in (`PointDetail`) |
+| `GET /readings?track=a&from&to`          | any  | 7 days        | Battery, network and sensor readings, including those taken without a fix                                           |
+| `GET /segments?track=a&from&to&source=…` | any  | 31 days       | Visits and trips: `source=imported` (default), `pipeline` (found by processing) or `all`                            |
 
 **`/days`**
 
@@ -173,8 +174,8 @@ The phone itself uses:
 
 **`/lines`**
 
-- `{ lod, tracks: { [trackId]: { days: [{ day, parts }] } } }`. Each part is a list of `[lon, lat, t]`, `t` in epoch ms; `alt=1` adds the altitude as a fourth value where known.
-- `lod=auto` (default) picks the detail by span: `hi` up to 7 days, `mid` up to 120, `lo` beyond. `lod=hi|mid|lo` forces one.
+- `{ tracks: { [trackId]: { days: [{ day, parts }] } } }`. Each part is a list of `[lon, lat, t]`, `t` in epoch ms, rounded to 1e-6° (about 0.1 m); `alt=1` adds the altitude as a fourth value where known.
+- Every range gets the full detail: the processed line, less only points within about 1 m of a straight stretch.
 - `bbox=w,s,e,n` keeps only days that touch the box.
 - A track with no processed version has no lines.
 
@@ -266,7 +267,7 @@ interface SyncRow {
 
 - **`applied`** if the row is new or `updatedAt` is newer than the stored one. **`stale`** if not: `server` has the current row. **`rejected`** has a reason: `invalid`, `reference` (points at something that isn't yours), `not_found`, `updated_at_future` or `error`.
 - **Pull** until `hasMore` is false, then keep `cursor` for next time. Every write gives a row a new `seq`, the web's included, so phones pull web edits.
-- **Fields left out of an update stay as they are** (`externalIds`, `collectionIds`, `placeId`, `icon`), so an editor that doesn't show them can't erase them. `style`, `description` and `system` are only pulled, and a place's `source` is set once, when it's created.
+- **Fields left out of an update stay as they are** (`externalIds`, `collectionIds`, `icon`), so an editor that doesn't show them can't erase them. Fields the server doesn't know are ignored (0.4.12 phones still send a note's `placeId`). `style`, `description` and `system` are only pulled, and a place's `source` is set once, when it's created.
 - **A new place or note with no collections** goes into My places.
 
 ## Collections, places, notes, lines & areas
@@ -353,10 +354,10 @@ A comment is sent every 25 s to keep the connection open. The server ends the st
 
 Designed, each with the [step](15-build-order.md) that brings it:
 
-| Endpoint                                                                                         | Step |
-| ------------------------------------------------------------------------------------------------ | ---- |
-| `GET /activities`, `GET /activities/:id`: workouts, and one with its series                      | 5    |
-| `months=` and `year=` on range queries; a tight `bbox` raising the LOD; `/lines` cached in Redis | 5    |
-| `/integrations`, their mappings, test and backfill ([13](13-home-assistant.md))                  | 6    |
-| `GET /cells`: heatmap and fog of war                                                             | 7    |
-| `GET /places/suggestions`: places you often visit but haven't saved                              | 7    |
+| Endpoint                                                                        | Step |
+| ------------------------------------------------------------------------------- | ---- |
+| `GET /activities`, `GET /activities/:id`: workouts, and one with its series     | 5    |
+| `months=` and `year=` on range queries; `/lines` cached in Redis                | 5    |
+| `/integrations`, their mappings, test and backfill ([13](13-home-assistant.md)) | 6    |
+| `GET /cells`: heatmap and fog of war                                            | 7    |
+| `GET /places/suggestions`: places you often visit but haven't saved             | 7    |

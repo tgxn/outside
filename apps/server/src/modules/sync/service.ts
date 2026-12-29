@@ -33,7 +33,7 @@ const TABLES: Record<SyncEntity, TableDef> = {
   note: {
     table: "notes",
     data: `json_build_object('ts', ${msOf("ts")}, 'geom', ST_AsGeoJSON(geom)::json,
-             'title', title, 'body', body, 'placeId', place_id, 'collectionIds', collection_ids, 'style', style)`,
+             'title', title, 'body', body, 'collectionIds', collection_ids, 'style', style)`,
   },
   collection: {
     table: "collections",
@@ -90,27 +90,24 @@ const UPSERT: Record<SyncEntity, { sql: string; params: (d: never, myPlaces: str
     ],
   },
   note: {
-    sql: `INSERT INTO notes (id, owner_id, updated_at, deleted_at, ts, geom, title, body, place_id, collection_ids)
-          VALUES ($1, $2, ${atMs("$3")}, NULL, ${atMs("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7, $8,
-                  ${NEW_COLLECTION_IDS("$9", "$10")})
+    sql: `INSERT INTO notes (id, owner_id, updated_at, deleted_at, ts, geom, title, body, collection_ids)
+          VALUES ($1, $2, ${atMs("$3")}, NULL, ${atMs("$4")}, ST_SetSRID(ST_GeomFromGeoJSON($5), 4326), $6, $7,
+                  ${NEW_COLLECTION_IDS("$8", "$9")})
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
             ts = EXCLUDED.ts, geom = EXCLUDED.geom, title = EXCLUDED.title, body = EXCLUDED.body,
-            place_id = CASE WHEN $11::boolean THEN EXCLUDED.place_id ELSE notes.place_id END,
-            collection_ids = CASE WHEN $12::boolean THEN $9::uuid[] ELSE notes.collection_ids END`,
+            collection_ids = CASE WHEN $10::boolean THEN $8::uuid[] ELSE notes.collection_ids END`,
     params: (d: NoteData, myPlaces) => [
       d.ts,
       JSON.stringify(d.geom),
       d.title ?? null,
       d.body ?? null,
-      d.placeId ?? null,
       d.collectionIds ?? [],
       myPlaces,
-      d.placeId !== undefined,
       d.collectionIds !== undefined,
     ],
   },
   collection: {
-    // A client that doesn't know about icons (older app) leaves the icon as it is.
+    // A push without an icon leaves the icon as it is.
     sql: `INSERT INTO collections (id, owner_id, updated_at, deleted_at, name, color, folder_id, icon)
           VALUES ($1, $2, ${atMs("$3")}, NULL, $4, $5, $6, $7)
           ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, deleted_at = NULL, seq = nextval('sync_seq'),
@@ -137,11 +134,7 @@ async function readRow(c: PoolClient, entity: SyncEntity, id: string): Promise<S
 /** References must point at the same user's rows (an FK alone would accept someone else's). */
 async function referencesOk(c: PoolClient, ownerId: string, entity: SyncEntity, data: unknown): Promise<boolean> {
   const ref =
-    entity === "note"
-      ? { table: "places", id: (data as NoteData).placeId }
-      : entity === "collection"
-        ? { table: "folders", id: (data as { folderId?: string | null }).folderId }
-        : null;
+    entity === "collection" ? { table: "folders", id: (data as { folderId?: string | null }).folderId } : null;
   if (!ref?.id) return true;
   const { rowCount } = await c.query(`SELECT 1 FROM ${ref.table} WHERE id = $1 AND owner_id = $2`, [ref.id, ownerId]);
   return rowCount === 1;

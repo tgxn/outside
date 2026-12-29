@@ -1,39 +1,10 @@
-// What a track colouring (speed, elevation, activity) means.
+// What a track colouring (speed, elevation) means.
 import { Box, Group, Stack, Text, Tooltip } from "@mantine/core";
-import { MODES } from "./activity";
 import { type ColorBy, ELEVATION_COLORS, SPEED_BANDS, SPEED_CAP_KMH, speedBandLabel } from "./trackColor";
 
 /** What the speed or elevation colours mean. */
-export function ColorLegend({
-  by,
-  elevation,
-  activityAvailable,
-}: {
-  by: ColorBy;
-  elevation: [number, number] | null;
-  activityAvailable: boolean;
-}) {
+export function ColorLegend({ by, elevation }: { by: ColorBy; elevation: [number, number] | null }) {
   if (by === "track") return null;
-  if (by === "activity")
-    return activityAvailable ? (
-      <Stack gap={2}>
-        <Group gap={8} style={{ rowGap: 2 }}>
-          {MODES.map((m) => (
-            <Group key={m.key} gap={4} wrap="nowrap">
-              <Box w={14} h={4} style={{ borderRadius: 2, background: m.color }} />
-              <Text size="xs">{m.label}</Text>
-            </Group>
-          ))}
-        </Group>
-        <Text size="xs" c="dimmed">
-          Google Timeline's mode where there is one, otherwise what processing found from speed.
-        </Text>
-      </Stack>
-    ) : (
-      <Text size="xs" c="dimmed">
-        Activity needs a month or less; longer ranges use the track colour.
-      </Text>
-    );
   if (by === "elevation" && !elevation)
     return (
       <Text size="xs" c="dimmed">

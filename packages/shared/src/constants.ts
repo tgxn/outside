@@ -8,7 +8,7 @@ export const SESSION_COOKIE = "outside_session";
 export const DEVICE_TOKEN_PREFIX = "od_";
 
 export const ROLES: readonly Role[] = ["admin", "user"];
-export const TRACK_SOURCE_TYPES: readonly TrackSourceType[] = ["phone", "import", "ha", "vehicle", "watch", "manual"];
+export const TRACK_SOURCE_TYPES: readonly TrackSourceType[] = ["phone", "import", "watch"];
 export const POINT_SOURCES: readonly PointSource[] = [
   "gps",
   "fused",

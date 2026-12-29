@@ -48,13 +48,12 @@ test/markers.test.ts       # marker ids, default collections, every path parses,
 
 ## Overlay styles
 
-`overlays.ts` holds the paint both apps share for tracks: `trackLinePaint` (a thin opaque long-dash line, 1 → 3 px with zoom, so a recorded track never looks like a collection's solid line or a dotted trip), its casing, track points and the live dot. The web builds the rest itself ([11](11-web-frontend.md#how-layers-are-drawn)):
+`overlays.ts` holds the paint both apps share for tracks: `trackLinePaint` (a thin opaque long-dash line, 1 → 3 px with zoom, so a recorded track never looks like a collection's solid line), its casing, track points and the live dot. The web builds the rest itself ([11](11-web-frontend.md#how-layers-are-drawn)):
 
 | Overlay            | Style notes                                                                                                                                                              |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Track colouring    | By speed (10 km/h bands, magenta over 120, capped at 200), elevation (the view's own range) or activity, with legends; stretches with no value are grey                  |
+| Track colouring    | By speed (10 km/h bands, magenta over 120, capped at 200) or elevation (the view's own range), with legends; stretches with no value are grey                            |
 | Collections        | Places and notes as markers (below); lines and areas in the collection's colour, or each item's own style                                                                |
-| Visits & trips     | Ringed stays and dotted trips, in the track's colour (or the trip's mode's, when colouring by activity)                                                                  |
 | Processing editor  | Raw points coloured by what the pipeline did with them (kept, in a stay, or the flag that dropped them: `processing/flags.ts`), the preview line, the active line dashed |
 | Playback (planned) | Marker with a heading arrow, plus a fading trail                                                                                                                         |
 | Heatmap (planned)  | Sequential ramp per theme (dark-friendly on Dark and Muted)                                                                                                              |

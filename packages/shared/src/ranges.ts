@@ -2,7 +2,6 @@
 // days since 1970-01-01 on the calendar, with no timezone; which instants a day covers is the viewer's
 // timezone's business (dayRange). Also how much detail a span loads: points for a few days, day lines beyond.
 import { dayRange } from "./time";
-import type { Lod } from "./types";
 
 export const DAY_MS = 86_400_000;
 
@@ -129,11 +128,11 @@ export function presetRange(
   }
 }
 
-/** Spans up to this many days load full-resolution processed points; longer ones load day lines. */
+/**
+ * Spans up to this many days load processed points (with each point's speed, accuracy and battery for the
+ * hover card); longer ones load day lines, at the same full detail but position and time only.
+ */
 export const POINTS_MAX_DAYS = 3;
-
-/** The detail of day lines (GET /lines) for a span of this many days. */
-export const spanLod = (days: number): Lod => (days <= 7 ? "hi" : days <= 120 ? "mid" : "lo");
 
 /** A selection cut at calendar years, as [from, to) epoch ms: day lines load a year at a time. */
 export function yearChunks(s: DayRangeSel, timeZone: string): { from: number; to: number }[] {

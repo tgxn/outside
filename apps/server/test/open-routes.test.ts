@@ -41,7 +41,7 @@ describe("request bodies", () => {
       .send(big);
     expect(revoked.status).toBe(401);
     // Not even parsed: malformed JSON gets the same answer.
-    expect((await request(app).post(`${API}/tracks`).type("json").send("{nope")).status).toBe(401);
+    expect((await request(app).post(`${API}/collections`).type("json").send("{nope")).status).toBe(401);
   });
 
   it("takes only small bodies on the open routes, signed in or not", async () => {
@@ -55,7 +55,7 @@ describe("request bodies", () => {
   it("still takes large bodies from a signed-in caller", async () => {
     const web = webAgent(app);
     await web.post(`${API}/auth/login`, { username: "ian", password: PASSWORD });
-    const res = await web.post(`${API}/tracks`, { name: "Big", sourceType: "manual", extra: "x".repeat(3_000_000) });
+    const res = await web.post(`${API}/collections`, { name: "Big", extra: "x".repeat(3_000_000) });
     expect(res.status).toBe(201);
   });
 

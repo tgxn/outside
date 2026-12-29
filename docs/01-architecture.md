@@ -124,8 +124,8 @@ sequenceDiagram
   UI->>API: GET /days?tracks=a,b&from&to&byTrack=1
   API->>PG: SELECT … FROM track_days (active versions)
   API-->>UI: days with data (histogram)
-  UI->>API: GET /lines?tracks=a,b&from&to&lod=auto (one request per year)
-  API->>PG: SELECT line_mid FROM track_days …
+  UI->>API: GET /lines?tracks=a,b&from&to (one request per year)
+  API->>PG: SELECT line FROM track_days …
   API-->>UI: per-day [lon, lat, t] parts
   Note over UI: render lines (playback, planned, interpolates by t)
 ```

@@ -388,10 +388,9 @@ export class ServerSink implements ImportSink {
     const color = target?.kind === "new" && target.color ? null : s.color && COLOR_RE.test(s.color) ? s.color : null;
     const processing = normaliseConfig(s.processing);
     await pool.query(
-      `UPDATE tracks SET color = COALESCE($2, color), icon = COALESCE($3, icon),
-                         processing = COALESCE($4::jsonb, processing), updated_at = now()
+      `UPDATE tracks SET color = COALESCE($2, color), processing = COALESCE($3::jsonb, processing), updated_at = now()
         WHERE id = $1`,
-      [trackId, color, s.icon ?? null, processing ? JSON.stringify(processing) : null],
+      [trackId, color, processing ? JSON.stringify(processing) : null],
     );
     // Other sources that fed the track find it too, unless they already lead to a track here.
     const origins = (s.origins ?? []).filter((k) => k !== sourceKey);

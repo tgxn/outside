@@ -1,14 +1,17 @@
 // Per-day summaries (track_days) of a processed version, for long ranges and the timeline
-// (docs/10-timeline-and-playback.md, docs/adr/0009-day-summaries-lod.md). Built from
-// processed_points, so spikes are gone and stays are single vertices; simplified in PostGIS.
+// (docs/10-timeline-and-playback.md, docs/adr/0009-day-summaries-lod.md). Built from processed_points,
+// so spikes are gone and stays are single vertices. Each day keeps its line at full detail.
 import { resolveConfig } from "@outside/pipeline";
 import type { ProcessingConfig } from "@outside/shared";
 import { addDays, dayKey, dayRange } from "@outside/shared";
 import type { AppContext } from "../../context";
 import { atMs, inTx } from "../../db/sql";
 
-/** Simplification tolerances in degrees (≈ 5 m, 30 m, 200 m). */
-export const LOD_TOLERANCE = { hi: 0.00005, mid: 0.0003, lo: 0.002 } as const;
+/**
+ * Douglas–Peucker tolerance for a day's line, in degrees (≈ 1 m): it only drops points that sit on a
+ * straight stretch (and the repeats of a stay), so the line looks the same as every point at any zoom.
+ */
+export const LINE_TOLERANCE = 0.00001;
 
 /** Days of a chunk [from, to) (day-aligned in the owner's timezone), removed before they're rebuilt. */
 const CLEAR_SQL = `DELETE FROM track_days WHERE track_id = $1 AND version_id = $2 AND start_ts < ${atMs("$4")} AND end_ts >= ${atMs("$3")}`;
@@ -19,8 +22,7 @@ const CLEAR_SQL = `DELETE FROM track_days WHERE track_id = $1 AND version_id = $
  */
 const BUILD_SQL = `
 WITH pts AS (
-  SELECT ts, geom, state, (ts AT TIME ZONE $4)::date AS day,
-         lag(ts) OVER w AS prev_ts, lag(geom) OVER w AS prev_geom, lag(state) OVER w AS prev_state
+  SELECT ts, geom, (ts AT TIME ZONE $4)::date AS day, lag(ts) OVER w AS prev_ts, lag(geom) OVER w AS prev_geom
     FROM processed_points
    WHERE version_id = $5 AND ts >= ${atMs("$2")} AND ts < ${atMs("$3")}
   WINDOW w AS (ORDER BY ts)
@@ -29,15 +31,13 @@ WITH pts AS (
          CASE WHEN prev_ts IS NULL THEN 0 ELSE ST_DistanceSphere(geom, prev_geom) END AS step
     FROM pts
 ), marked AS (
-  SELECT ts, geom, day, secs, step, state, prev_state,
+  SELECT ts, geom, day, step,
          (prev_ts IS NULL OR (prev_ts AT TIME ZONE $4)::date <> day OR (secs > $6 AND step > $7)) AS brk
     FROM stepped
 ), parts AS (
   SELECT *, sum(CASE WHEN brk THEN 1 ELSE 0 END) OVER (ORDER BY ts) AS part FROM marked
 ), stats AS (
-  SELECT day, count(*)::int AS n, min(ts) AS a, max(ts) AS b,
-         sum(CASE WHEN brk THEN 0 ELSE step END) AS dist,
-         sum(CASE WHEN NOT brk AND state = 'moving' AND prev_state = 'moving' THEN secs ELSE 0 END) AS moving
+  SELECT day, count(*)::int AS n, min(ts) AS a, max(ts) AS b, sum(CASE WHEN brk THEN 0 ELSE step END) AS dist
     FROM parts GROUP BY day
 ), lines AS (
   SELECT day, part,
@@ -48,26 +48,14 @@ WITH pts AS (
   SELECT day, part, CASE WHEN ST_NPoints(l) = 1 THEN ST_AddPoint(l, ST_StartPoint(l)) ELSE l END AS l FROM lines
 ), per_day AS (
   SELECT day,
-         ST_Multi(ST_Collect(ST_Simplify(l, ${LOD_TOLERANCE.hi}, true) ORDER BY part)) AS hi,
-         ST_Multi(ST_Collect(ST_Simplify(l, ${LOD_TOLERANCE.mid}, true) ORDER BY part)) AS mid,
-         ST_Multi(ST_Collect(ST_Simplify(l, ${LOD_TOLERANCE.lo}, true) ORDER BY part)) AS lo,
+         ST_Multi(ST_Collect(ST_Simplify(l, ${LINE_TOLERANCE}, true) ORDER BY part)) AS line,
          ST_Envelope(ST_Collect(l)) AS bbox
     FROM fixed GROUP BY day
-), seg_modes AS (
-  SELECT (start_ts AT TIME ZONE $4)::date AS day, mode,
-         sum(distance_m) AS m, sum(extract(epoch FROM end_ts - start_ts)) AS s
-    FROM segments
-   WHERE version_id = $5 AND kind = 'move' AND mode IS NOT NULL
-     AND start_ts >= ${atMs("$2")} AND start_ts < ${atMs("$3")}
-   GROUP BY 1, 2
 )
-INSERT INTO track_days (track_id, version_id, day, start_ts, end_ts, point_count, distance_m, moving_s, bbox,
-                        line_hi, line_mid, line_lo, modes)
-SELECT $1, $5, s.day, s.a, s.b, s.n, s.dist, s.moving,
+INSERT INTO track_days (track_id, version_id, day, start_ts, end_ts, point_count, distance_m, bbox, line)
+SELECT $1, $5, s.day, s.a, s.b, s.n, s.dist,
        CASE WHEN GeometryType(d.bbox) = 'POLYGON' THEN d.bbox ELSE ST_Expand(d.bbox, 0.0001) END,
-       d.hi, d.mid, d.lo,
-       (SELECT jsonb_object_agg(mode, jsonb_build_object('m', round(m), 's', round(s)))
-          FROM seg_modes sm WHERE sm.day = s.day)
+       d.line
   FROM stats s JOIN per_day d USING (day)`;
 
 /**

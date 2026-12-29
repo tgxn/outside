@@ -106,7 +106,6 @@ export interface NormalisedActivity {
 /** What a file says about a track itself, beyond its data (an Outside track export). */
 export interface TrackSettings {
   color?: string | null;
-  icon?: string | null;
   /** A `ProcessingConfig` from the file: checked and normalised by the sink. */
   processing?: unknown;
   /** Other import source keys that should find this track (e.g. "google:deviceTag:123"). */

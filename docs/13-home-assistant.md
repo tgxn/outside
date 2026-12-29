@@ -1,6 +1,6 @@
 # 13: Home Assistant
 
-**Status: planned (step 6).** Nothing here is built yet; `tracks.ha_publish` is the only part in the schema ([04](04-data-model.md#planned-tables)).
+**Status: planned (step 6).** Nothing here is built yet, and none of it is in the schema: step 6 adds the integration tables, `tracks.ha_publish` and the `ha` track type ([04](04-data-model.md#planned-tables)). An earlier `ha_publish` column and the `ha` and `vehicle` types went in `0003_true_up`, since nothing used them.
 
 There are two directions:
 
@@ -83,7 +83,7 @@ Rules:
 - long-lived access token
 - "verify TLS" toggle and optional CA certificate
 
-**Mappings** (`integration_mappings`): pick entities from a list fetched from HA (`device_tracker.*` and `person.*` that have `latitude` and `longitude`), and map each to a new or existing track. Sensible `source_type` values are `ha` or `vehicle`, with presets `phone-good` or `vehicle`.
+**Mappings** (`integration_mappings`): pick entities from a list fetched from HA (`device_tracker.*` and `person.*` that have `latitude` and `longitude`), and map each to a new or existing track. Such a track's `source_type` is `ha` (added with this step), with the preset `phone-good` or `vehicle`.
 
 ### Live
 
@@ -122,4 +122,4 @@ The history is paged by day. Each state with coordinates becomes a point. It run
 
 ### Zones → places
 
-**Import zones** fetches `zone.*` states (`latitude`, `longitude`, `radius`, `friendly_name`) and upserts them as places with source `ha-zone` (`external_ids.haZone = entity_id`). Stays then match HA zones automatically.
+**Import zones** fetches `zone.*` states (`latitude`, `longitude`, `radius`, `friendly_name`) and upserts them as place-detection circles: places with source `ha-zone` (`external_ids.haZone = entity_id`) and the zone's radius as `radius_m`, in the built-in Place detection collection (step 3.2). Visits then match HA zones like any other circle.

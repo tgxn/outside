@@ -145,12 +145,11 @@ describe("processing", () => {
     const days = (await alice.get(`${API}/days?tracks=${trackId}`)).body.items as { day: string; count: number }[];
     expect(days.map((d) => d.day)).toEqual(["2024-03-01", "2024-03-02"]);
     expect(days[0]!.count).toBe(DAY.length - 20 - 1); // all but the next morning and the spike
-    const { rows } = await env.ctx.pool.query<{ moving: number; modes: Record<string, { m: number }> }>(
-      `SELECT moving_s AS moving, modes FROM track_days WHERE track_id = $1 AND day = '2024-03-01'`,
+    const { rows } = await env.ctx.pool.query<{ dist: number }>(
+      `SELECT distance_m AS dist FROM track_days WHERE track_id = $1 AND day = '2024-03-01'`,
       [trackId],
     );
-    expect(rows[0]!.moving).toBeGreaterThanOrEqual(700); // the walk, less its ends inside the stays
-    expect(rows[0]!.modes.walk!.m).toBeGreaterThan(1100);
+    expect(rows[0]!.dist).toBeGreaterThan(1100); // the walk
 
     const lines = (await alice.get(`${API}/lines?tracks=${trackId}&from=${FROM}&to=${TO}`)).body as LinesResponse;
     const d1 = lines.tracks[trackId]!.days[0]!;

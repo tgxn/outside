@@ -37,7 +37,6 @@ import type {
   ImporterInfo,
   InboxEntry,
   LinesResponse,
-  Lod,
   ListResponse,
   LivePosition,
   LoginRequest,
@@ -336,7 +335,6 @@ export class ApiClient {
     tracks: string[];
     from: number;
     to: number;
-    lod?: Lod | "auto";
     bbox?: [number, number, number, number];
     /** Add each vertex's altitude (elevation colouring). */
     alt?: boolean;

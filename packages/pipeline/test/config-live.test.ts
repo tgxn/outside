@@ -40,7 +40,7 @@ describe("config", () => {
   it("picks a preset per source type", () => {
     expect(presetForSource("phone")).toBe("phone-good");
     expect(presetForSource("import")).toBe("google-import");
-    expect(presetForSource("ha")).toBe("vehicle");
+    expect(presetForSource("watch")).toBe("watch");
   });
 });
 

@@ -1,16 +1,13 @@
 // What the map shows for a time selection (docs/adr/0018-tracks-and-collections.md): the tracks that are
-// switched on (with their visits & trips), and the collections that are on. A point in several of the
-// collections that are on is drawn once, by the first of them.
+// switched on, and the collections that are on. A point in several of the collections that are on is
+// drawn once, by the first of them.
 import {
   type Collection,
   dayNum,
   type GeoFeatureCollection,
   type LinesResponse,
-  type Lod,
   POINTS_MAX_DAYS,
-  type SegmentOut,
   selectionRange,
-  spanLod,
   type Track,
   yearChunks,
 } from "@outside/shared";
@@ -19,19 +16,13 @@ import { useQueries } from "@tanstack/react-query";
 import type { FeatureCollection } from "geojson";
 import { useMemo } from "react";
 import { api, qk } from "../api";
-import { modeInfo, segmentMode } from "./activity";
 import type { TrackData } from "./MapView";
 import type { ColorBy } from "./trackColor";
-import { asCollection, segmentFeatures, type Overlay } from "./overlays";
-
-/** Visits and trips are shown for spans up to this many days. */
-const SEGMENTS_MAX_DAYS = 31;
+import { asCollection, type Overlay } from "./overlays";
 
 export interface TrackLines {
   track: Track;
   data: FeatureCollection;
-  /** Visits & trips (imported and found), for activity colouring. */
-  segments?: SegmentOut[];
 }
 
 /** A collection that's on, its colour on the map, and its GeoJSON once loaded. */
@@ -44,16 +35,13 @@ export interface ShownCollection {
 export interface MapContent {
   data: TrackData[];
   lines: TrackLines[];
-  lod: Lod | null;
+  /** True when the tracks are drawn from day lines (spans over POINTS_MAX_DAYS) rather than points. */
+  dayLines: boolean;
   overlays: Overlay[];
   /** The collections that are on, with their data (for the side list). */
   collections: ShownCollection[];
   /** Tracks shown (for the timeline, days-with-data and fitting). */
   trackIds: string[];
-  /** Google Timeline visits & trips of the shown tracks, in time order (spans up to a month). */
-  visits: { track: Track; segment: SegmentOut }[];
-  /** Visits & trips are only loaded for spans up to SEGMENTS_MAX_DAYS. */
-  visitsAvailable: boolean;
   loading: boolean;
 }
 
@@ -62,9 +50,6 @@ export function useMapContent(
   collections: Collection[],
   /** Tracks that are switched on. */
   tracks: Track[],
-  /** Also load and draw the shown tracks' imported visits & trips (Google Timeline). */
-  showVisits: boolean,
-  /** "activity" also loads every visit & trip (imported and found) of the shown tracks. */
   colorBy: ColorBy,
   sel: { fromDay: string; toDay: string; days: number },
   tz: string,
@@ -75,30 +60,28 @@ export function useMapContent(
   );
   const rangeKey = `${sel.fromDay}_${sel.toDay}`;
   const usePoints = sel.days <= POINTS_MAX_DAYS;
-
-  const shownTracks = tracks.map((track) => ({ track }));
-  const trackIds = shownTracks.map((x) => x.track.id);
+  const trackIds = tracks.map((t) => t.id);
 
   const points = useQueries({
-    queries: (usePoints ? shownTracks : []).map(({ track }) => ({
+    queries: (usePoints ? tracks : []).map((track) => ({
       queryKey: qk.points(track.id, rangeKey),
       queryFn: () => api.points({ track: track.id, from: range.from, to: range.to }),
     })),
   });
 
-  // Longer spans: day lines, one request per calendar year so big ranges draw progressively.
-  const lod = spanLod(sel.days);
+  // Longer spans: day lines at full detail, one request per calendar year so big ranges draw progressively.
   const chunks = useMemo(
     () => (usePoints ? [] : yearChunks({ from: dayNum(sel.fromDay), to: dayNum(sel.toDay) }, tz)),
     [usePoints, sel.fromDay, sel.toDay, tz],
   );
+  const alt = colorBy === "elevation";
   const lineChunks = useQueries({
     queries:
       trackIds.length === 0
         ? []
         : chunks.map((c) => ({
-            queryKey: qk.lines(trackIds, c.from, c.to, lod, colorBy === "elevation"),
-            queryFn: () => api.lines({ tracks: trackIds, from: c.from, to: c.to, lod, alt: colorBy === "elevation" }),
+            queryKey: qk.lines(trackIds, c.from, c.to, alt),
+            queryFn: () => api.lines({ tracks: trackIds, from: c.from, to: c.to, alt }),
             staleTime: 60_000,
           })),
   });
@@ -111,41 +94,17 @@ export function useMapContent(
     })),
   });
 
-  // Visits & trips belong to the shown tracks.
-  const visitsAvailable = sel.days <= SEGMENTS_MAX_DAYS;
-  const visitTracks = showVisits && visitsAvailable ? tracks : [];
-  const visitQueries = useQueries({
-    queries: visitTracks.map((t) => ({
-      queryKey: qk.segments(t.id, rangeKey),
-      queryFn: () => api.segments({ track: t.id, from: range.from, to: range.to }),
-    })),
-  });
-  // Activity colouring: every visit & trip of the shown tracks, imported and found by processing.
-  const modeTracks = colorBy === "activity" && visitsAvailable ? tracks : [];
-  const modeQueries = useQueries({
-    queries: modeTracks.map((t) => ({
-      queryKey: qk.segments(t.id, rangeKey, "all"),
-      queryFn: () => api.segments({ track: t.id, from: range.from, to: range.to, source: "all" }),
-    })),
-  });
-  const segmentsOf = (id: string) => modeQueries[modeTracks.findIndex((t) => t.id === id)]?.data?.items;
-
   const data: TrackData[] = usePoints
-    ? shownTracks.map(({ track }, i) => ({
-        track,
-        points: points[i]?.data?.points ?? [],
-        segments: segmentsOf(track.id),
-      }))
+    ? tracks.map((track, i) => ({ track, points: points[i]?.data?.points ?? [] }))
     : [];
   const lines: TrackLines[] = usePoints
     ? []
-    : shownTracks.map(({ track }) => ({
+    : tracks.map((track) => ({
         track,
         data: linesToFeatures(
           lineChunks.map((q) => q.data),
           track.id,
         ),
-        segments: segmentsOf(track.id),
       }));
 
   const shown: ShownCollection[] = collections.map((collection, i) => ({
@@ -167,7 +126,6 @@ export function useMapContent(
     });
     overlays.push({
       id: collection.id,
-      kind: "collection",
       color,
       icon: collection.icon,
       size: collection.style?.size,
@@ -177,33 +135,8 @@ export function useMapContent(
     });
   }
 
-  const visits: MapContent["visits"] = [];
-  visitTracks.forEach((track, i) => {
-    const d = visitQueries[i]?.data;
-    if (!d) return;
-    for (const segment of d.items) visits.push({ track, segment });
-    overlays.push({
-      id: `visits-${track.id}`,
-      kind: "segments",
-      color: track.color,
-      // With activity colouring, Google's own trips take their mode's colour too.
-      data: segmentFeatures(d.items, colorBy === "activity" ? (s) => modeInfo(segmentMode(s)).color : undefined),
-    });
-  });
-  visits.sort((a, b) => a.segment.startTs - b.segment.startTs);
-
-  const loading = [...points, ...geojson, ...visitQueries, ...modeQueries, ...lineChunks].some((q) => q.isLoading);
-  return {
-    data,
-    lines,
-    lod: usePoints ? null : lod,
-    overlays,
-    collections: shown,
-    trackIds,
-    visits,
-    visitsAvailable,
-    loading,
-  };
+  const loading = [...points, ...geojson, ...lineChunks].some((q) => q.isLoading);
+  return { data, lines, dayLines: !usePoints, overlays, collections: shown, trackIds, loading };
 }
 
 /** One MultiLineString feature per day; vertices keep their time as a third coordinate. */

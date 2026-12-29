@@ -24,11 +24,11 @@ The stored config holds a preset plus **only what differs from it**, so improvin
 | `stay`     | `radiusM` 75, `minDurationS` 300, `mergeGapS` 600, `mergeDistM` 100                                                                                        |
 | `segment`  | `gapSplitS` 1800, `gapSplitMinDistM` 2000                                                                                                                  |
 | `mode`     | `walkMaxMps` 2.2, `runMaxMps` 4.5, `cycleMaxMps` 9, `flightMinMps` 60, `useSourceActivity` true, `minSourceConfidence` 60, `forceMode` "" (blank = detect) |
-| `smooth`   | `processNoise` 1.5, `resetGapS` 120                                                                                                                        |
+| `smooth`   | `processNoise` 1.5, `resetGapS` 120, `maxShiftM` 10                                                                                                        |
 
 - Stage order is fixed in code. The config only enables, disables or parameterises each stage. `segment` always runs.
-- Day lines (LOD) and place matching aren't pipeline stages: the server does both in PostGIS from the processed points (see the end of [Stages](#stages)). H3 cells (`cell_months`) are built in step 7, where the heatmap and fog of war use them.
-- **Presets** in `@outside/pipeline` (`config.ts`) give the starting values. A new track gets one by source type (phone → `phone-good`, import → `google-import`, watch → `watch`, vehicle/HA → `vehicle`); an importer can name a better one (OwnTracks → `owntracks-import`, on-device Timeline → `google-import`):
+- Day lines and place matching aren't pipeline stages: the server does both in PostGIS from the processed points (see the end of [Stages](#stages)). H3 cells (`cell_months`) are built in step 7, where the heatmap and fog of war use them.
+- **Presets** in `@outside/pipeline` (`config.ts`) give the starting values. A new track gets one by source type (phone → `phone-good`, import → `google-import`, watch → `watch`); an importer can name a better one (OwnTracks → `owntracks-import`, on-device Timeline → `google-import`):
 
 | Preset             | For                            | Notable defaults                                                                                                                                                                                                |
 | ------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,7 +36,7 @@ The stored config holds a preset plus **only what differs from it**, so improvin
 | `phone-noisy`      | Cheap phone, older devices     | Accuracy gate 60 m, stricter spike filter (`detourRatio` 3)                                                                                                                                                     |
 | `google-import`    | Google Records / Timeline      | Accuracy gate 250 m (wifi/cell common), keep `cell` up to 1500 m, `useSourceActivity` on                                                                                                                        |
 | `owntracks-import` | OwnTracks history              | Like `phone-good`. Older OwnTracks often lacks `acc` (assumed 30 m)                                                                                                                                             |
-| `vehicle`          | HA car trackers                | Stay radius 30 m, speed gate 70 m/s, mode forced to `vehicle`                                                                                                                                                   |
+| `vehicle`          | Car trackers (pick it by hand) | Stay radius 30 m, speed gate 70 m/s, mode forced to `vehicle`                                                                                                                                                   |
 | `watch`            | GPX/FIT/TCX                    | Accuracy gate off (often missing), spike filter on, source activity off                                                                                                                                         |
 | `none`             | Any track you want as recorded | **No filtering** (2026-12-06): accuracy, spike, speed, stay and smooth off. Every point stays where it was recorded; only `sanity` drops impossible coordinates and timestamps. Trips and modes are still found |
 
@@ -71,7 +71,7 @@ Each stage takes `(points, ctx) → { points, flags, segments? }`.
 5. **`stay`**
    - Stay-point detection (Li et al. 2008). From an anchor point, extend while within `radiusM`. If the duration is ≥ `minDurationS`, it's a stay.
    - The centroid is the accuracy-weighted median.
-   - Stays within `mergeDistM` separated by less than `mergeGapS` are merged.
+   - Stays within `mergeDistM` separated by less than `mergeGapS` are merged, but only when no point between them went further than `mergeDistM` from the merged centre (pipeline 4, 2026-12-29). GPS drift that splits one visit in two still merges. A quick walk round the block between two visits home stays a trip; pipeline 3 folded it into one long visit.
    - Points inside a stay are kept and marked `state=stationary`, with the stay's centroid as their processed position. On the processed line a stay is a single vertex, which removes the stationary "scribble".
    - Emits `segments(kind=stay)`.
 6. **`segment`**
@@ -101,11 +101,12 @@ Each stage takes `(points, ctx) → { points, flags, segments? }`.
 8. **`smooth`**
    - A constant-velocity Kalman filter in local ENU metres for moving points, with measurement noise from accuracy.
    - A forward Kalman pass plus a Rauch–Tung–Striebel backward pass, per axis, restarting after gaps over `resetGapS`.
+   - No point moves more than `maxShiftM` (10 m) from where it was recorded (pipeline 4, 2026-12-29). A constant-velocity model cuts corners, more so where accuracy is poor, and pipeline 3 pulled tight turns and loop ramps tens of metres inward.
    - Writes smoothed positions to `processed_points` and flags `smoothed` (preview only) when a point moved more than 2 m. Raw stays untouched.
 
 After the pipeline, the server:
 
-- **Day lines:** builds `track_days` per local day from `processed_points` in PostGIS (`ST_Simplify` at ≈ 5 / 30 / 200 m, each vertex keeping its time as M). Lines break at day boundaries and where the `segment` stage would split (a gap over `gapSplitS` covering over `gapSplitMinDistM`). It also stores `bbox`, distance, `moving_s` and a per-mode summary from the day's moves.
+- **Day lines:** builds `track_days` per local day from `processed_points` in PostGIS: one line at full detail (`ST_Simplify` at ≈ 1 m only drops points on a straight stretch and a stay's repeats), each vertex keeping its time as M. Lines break at day boundaries and where the `segment` stage would split (a gap over `gapSplitS` covering over `gapSplitMinDistM`). It also stores `bbox` and distance.
 - **Places:** matches stay centroids to the owner's places (inside a polygon, or within `radius_m`) and sets `segments.place_id`. Unmatched stays will feed `GET /places/suggestions` (step 7).
 - **Cells:** H3 `cell_months` come in step 7.
 
@@ -150,7 +151,7 @@ Requests (`requestFullRun`) bump a counter, `proc:full:{trackId}`, and queue one
 
 ### Algorithm upgrades
 
-`@outside/pipeline` exports `PIPELINE_VERSION`. When the worker starts, it queues a full run for every track whose active version has another `pipeline_version` (including the `raw` placeholder from before step 4) or none. Deploying a new pipeline version is enough to re-process everything.
+`@outside/pipeline` exports `PIPELINE_VERSION`. When the worker starts, it queues a full run for every track whose active version has another `pipeline_version`, or none. Deploying a new pipeline version is enough to re-process everything.
 
 ## Live filter
 

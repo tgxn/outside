@@ -15,7 +15,6 @@ describe("track lines", () => {
 
   it("reads day lines in order across years", () => {
     const r = (day: string, ts: number): LinesResponse => ({
-      lod: "mid",
       tracks: {
         t: {
           days: [

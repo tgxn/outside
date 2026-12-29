@@ -9,7 +9,7 @@ import {
   trackLinePaint,
   trackPointPaint,
 } from "@outside/map-styles";
-import type { LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
+import type { LivePosition, PointOut, Track } from "@outside/shared";
 import type { CircleLayerSpecification, LineLayerSpecification } from "maplibre-gl";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Map, {
@@ -26,14 +26,11 @@ import { CopyIcon, NoteIcon, PinIcon } from "../components/icons";
 import { MARKER_PREFIX, NOTE_MARKER, registerMarkerImages } from "./markers";
 import { FLAT_MAP } from "./maplibre";
 import type { Overlay } from "./overlays";
-import { modeInfo, modeLookup } from "./activity";
 import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
 import {
-  activityFeatures,
   type ColorBy,
   gradientColor,
   gradientFeatures,
-  lineActivityFeatures,
   lineElevationFeatures,
   lineSpeedFeatures,
   nearestPoint,
@@ -48,8 +45,6 @@ import { NEUTRAL_GREY } from "../lib/colors";
 export interface TrackData {
   track: Track;
   points: PointOut[];
-  /** Visits & trips (imported and found), for activity colouring. */
-  segments?: SegmentOut[];
 }
 
 interface Props {
@@ -61,11 +56,11 @@ interface Props {
   fitKey: string;
   /** The selection's data is still loading: the fit waits until it's all in. */
   loading?: boolean;
-  /** Collections and visits/trips, drawn beneath the tracks. */
+  /** The collections that are on: lines and areas beneath the tracks, markers above them. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
-  lines?: { track: Track; data: FeatureCollection; segments?: SegmentOut[] }[];
-  /** Fly to these bounds whenever `key` changes (e.g. a visit picked from the list). */
+  lines?: { track: Track; data: FeatureCollection }[];
+  /** Fly to these bounds whenever `key` changes (e.g. a place picked from the list). */
   focus?: { key: number; bounds: [number, number, number, number] } | null;
   /** Track colouring: each track's own colour, or a gradient by speed or elevation. */
   colorBy?: ColorBy;
@@ -87,7 +82,7 @@ interface Props {
 type LinePaint = NonNullable<LineLayerSpecification["paint"]>;
 type CirclePaint = NonNullable<CircleLayerSpecification["paint"]>;
 
-/** A non-track feature under the cursor: an overlay (place, note, line, area, visit, trip) or a live dot. */
+/** A non-track feature under the cursor: a collection's place, note, line or area, or a live dot. */
 type HoverFeature = {
   key: string;
   lon: number;
@@ -96,12 +91,10 @@ type HoverFeature = {
   live: boolean;
   /** Areas only change the cursor: a card pinned where you entered a big polygon just gets in the way. */
   card: boolean;
-  trackName?: string;
 };
 
 type Picked =
-  | { kind: "point"; snap: Snap }
-  | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown>; trackName?: string };
+  { kind: "point"; snap: Snap } | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown> };
 
 /** How close (screen pixels) a track's point must be to the cursor for the hover to snap to it. */
 const SNAP_PX = 24;
@@ -155,49 +148,31 @@ export function MapView({
 
   // GeoJSON is rebuilt only when the data changes, not on every hover re-render.
   const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data, lines]); // eslint-disable-line react-hooks/exhaustive-deps
-  const modeColor = (m: string) => modeInfo(m).color;
   const trackSources = useMemo(
     () =>
-      data.map((d) => {
-        const modeAt = d.segments ? modeLookup(d.segments) : null;
-        return {
-          ...d,
-          modeAt,
-          pts: pointFeatures(d.track.id, d.points),
-          line: lineFeatures(d.points),
-          grad:
-            colorBy === "track"
-              ? null
-              : colorBy === "activity"
-                ? modeAt && activityFeatures(d.points, modeAt, modeColor)
-                : gradientFeatures(d.points, colorBy),
-        };
-      }),
+      data.map((d) => ({
+        ...d,
+        pts: pointFeatures(d.track.id, d.points),
+        line: lineFeatures(d.points),
+        grad: colorBy === "track" ? null : gradientFeatures(d.points, colorBy),
+      })),
     [data, colorBy],
   );
   const rangeSources = useMemo(
     () =>
-      lines.map((l) => {
-        const modeAt = l.segments ? modeLookup(l.segments) : null;
-        return {
-          ...l,
-          modeAt,
-          grad:
-            colorBy === "speed"
-              ? lineSpeedFeatures(l.data)
-              : colorBy === "elevation"
-                ? lineElevationFeatures(l.data)
-                : colorBy === "activity" && modeAt
-                  ? lineActivityFeatures(l.data, modeAt, modeColor)
-                  : null,
-        };
-      }),
+      lines.map((l) => ({
+        ...l,
+        grad:
+          colorBy === "speed"
+            ? lineSpeedFeatures(l.data)
+            : colorBy === "elevation"
+              ? lineElevationFeatures(l.data)
+              : null,
+      })),
     [lines, colorBy],
   );
   const gradPaint = (by: ColorBy): LinePaint => ({
-    "line-color": (by === "activity"
-      ? ["get", "color"]
-      : gradientColor(by === "elevation" ? "elevation" : "speed", elevation)) as never,
+    "line-color": gradientColor(by === "elevation" ? "elevation" : "speed", elevation) as never,
     "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.5, 12, 2.5, 18, 4],
     "line-opacity": 1,
   });
@@ -261,7 +236,6 @@ export function MapView({
         ts: p.ts,
         point: p,
         speed: speedKmh(td.points, i),
-        mode: td.modeAt?.(p.ts),
         alt: p.alt,
       };
     }
@@ -275,7 +249,6 @@ export function MapView({
           ts: v.ts,
           point: null,
           speed: v.speed,
-          mode: ld?.modeAt?.(v.ts),
           alt: v.alt,
         }
       : null;
@@ -302,12 +275,6 @@ export function MapView({
     );
   }
 
-  /** Overlays the visits layer belongs to carry their track's name (`visits-<trackId>`). */
-  const overlayTrackName = (layerId: string) => {
-    const overlay = overlays.find((o) => layerId.endsWith(o.id));
-    return overlay?.id.startsWith("visits-") ? trackById(overlay.id.slice(7))?.name : undefined;
-  };
-
   /** The overlay or live dot under the cursor (tracks are handled by snapAt). */
   function featureAt(e: MapLayerMouseEvent): HoverFeature | null {
     const f = e.features?.find((x) => !x.layer.id.startsWith("hit-") && !x.layer.id.startsWith("range-hit-"));
@@ -326,7 +293,6 @@ export function MapView({
       props,
       live: f.layer.id === "live",
       card: !f.layer.id.startsWith("ov-fill-"),
-      trackName: overlayTrackName(f.layer.id),
     };
   }
 
@@ -354,11 +320,10 @@ export function MapView({
     if (!f || f.layer.id === "live") return setPicked(null);
     setHoverFeature(null);
     const props = { ...(f.properties ?? {}) };
-    const trackName = overlayTrackName(f.layer.id);
     if (f.geometry.type === "Point") {
       const [lon, lat] = f.geometry.coordinates as [number, number];
-      setPicked({ kind: "overlay", lon, lat, props, trackName });
-    } else setPicked({ kind: "overlay", lon: e.lngLat.lng, lat: e.lngLat.lat, props, trackName });
+      setPicked({ kind: "overlay", lon, lat, props });
+    } else setPicked({ kind: "overlay", lon: e.lngLat.lng, lat: e.lngLat.lat, props });
   }
 
   return (
@@ -403,24 +368,19 @@ export function MapView({
         />
       </Source>
 
-      {/* Slots in the layer stack, bottom → top: collections' lines & areas (and trips), tracks, then
+      {/* Slots in the layer stack, bottom → top: collections' lines & areas, tracks, then
           markers and labels, then live dots. Each is an invisible layer the others are inserted before,
           so the order holds whenever a collection or track is switched on. */}
       <Layer id="slot-markers" beforeId="live" type="background" layout={{ visibility: "none" }} />
       <Layer id="slot-tracks" beforeId="slot-markers" type="background" layout={{ visibility: "none" }} />
       <Layer id="slot-lines" beforeId="slot-tracks" type="background" layout={{ visibility: "none" }} />
 
-      {/* Collections and visits & trips: lines and areas beneath the tracks, markers above them. */}
+      {/* Collections: lines and areas beneath the tracks, markers above them. */}
       {(markersReady ? overlays : []).map((o) => {
-        const ofCollection = o.kind === "collection";
-        // Collections: an item's own style wins, else its collection's. Trips coloured by mode carry `color`.
-        const color = ofCollection
-          ? ["coalesce", ["get", "styleColor"], o.color]
-          : ["coalesce", ["get", "color"], o.color];
-        const opacity = ofCollection
-          ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_ITEM_STYLE.opacity]
-          : (o.opacity ?? DEFAULT_ITEM_STYLE.opacity);
-        const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
+        // An item's own style wins, else its collection's.
+        const color = ["coalesce", ["get", "styleColor"], o.color];
+        const opacity = ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_ITEM_STYLE.opacity];
+        const times = (f: number) => ["*", f, opacity];
         // Notes are a speech bubble unless they or their collection pick a marker.
         const icon = [
           "coalesce",
@@ -444,70 +404,46 @@ export function MapView({
               layout={{ "line-cap": "round", "line-join": "round" }}
               paint={{
                 "line-color": color as never,
-                // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
-                "line-width": (ofCollection
-                  ? ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_ITEM_STYLE.width]
-                  : 2) as never,
-                "line-opacity": times(ofCollection ? 0.85 : 0.95) as never,
-                ...(ofCollection ? {} : { "line-dasharray": [0, 2] }),
+                "line-width": ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_ITEM_STYLE.width] as never,
+                "line-opacity": times(0.85) as never,
               }}
             />
-            {!ofCollection ? (
-              <Layer
-                id={`ov-pt-${o.id}`}
-                beforeId="slot-markers"
-                type="circle"
-                filter={POINT_TYPES as never}
-                paint={{
-                  // Stays: a ring with a light centre, larger as you zoom in.
-                  "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7, 18, 10],
-                  "circle-color": "#ffffff",
-                  "circle-opacity": times(0.85) as never,
-                  "circle-stroke-color": color as never,
-                  "circle-stroke-width": 2.5,
-                }}
-              />
-            ) : (
-              <Layer
-                id={`ov-pt-${o.id}`}
-                beforeId="slot-markers"
-                type="symbol"
-                filter={POINT_TYPES as never}
-                layout={{
-                  // One image per shape and colour, e.g. outside-marker-star-db4436 (markers.ts).
-                  // One image per shape, colour and size, painted at the screen's own pixel density so it
-                  // shows 1:1 (scaling a bigger image down aliased), e.g. outside-marker-star-db4436-10.
-                  // Smaller when zoomed out, where many share the view: each zoom step has its own size.
-                  "icon-image": [
-                    "step",
-                    ["zoom"],
-                    ...MARKER_ZOOM_SIZES.flatMap(([z, f], i) => [
-                      ...(i === 0 ? [] : [z]),
+            <Layer
+              id={`ov-pt-${o.id}`}
+              beforeId="slot-markers"
+              type="symbol"
+              filter={POINT_TYPES as never}
+              layout={{
+                // One image per shape and colour, e.g. outside-marker-star-db4436 (markers.ts).
+                // One image per shape, colour and size, painted at the screen's own pixel density so it
+                // shows 1:1 (scaling a bigger image down aliased), e.g. outside-marker-star-db4436-10.
+                // Smaller when zoomed out, where many share the view: each zoom step has its own size.
+                "icon-image": [
+                  "step",
+                  ["zoom"],
+                  ...MARKER_ZOOM_SIZES.flatMap(([z, f], i) => [
+                    ...(i === 0 ? [] : [z]),
+                    [
+                      "concat",
+                      MARKER_PREFIX,
+                      icon,
+                      "-",
+                      ["downcase", ["slice", color, 1]],
+                      "-",
                       [
-                        "concat",
-                        MARKER_PREFIX,
-                        icon,
-                        "-",
-                        ["downcase", ["slice", color, 1]],
-                        "-",
-                        [
-                          "to-string",
-                          [
-                            "round",
-                            ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_ITEM_STYLE.size]],
-                          ],
-                        ],
+                        "to-string",
+                        ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_ITEM_STYLE.size]]],
                       ],
-                    ]),
-                  ] as never,
-                  // Pins stand on their point; discs and dots are centred on it.
-                  "icon-anchor": ["match", icon, "pin", "bottom", "center"] as never,
-                  "icon-allow-overlap": true,
-                  "icon-ignore-placement": true,
-                }}
-                paint={{ "icon-opacity": opacity as never }}
-              />
-            )}
+                    ],
+                  ]),
+                ] as never,
+                // Pins stand on their point; discs and dots are centred on it.
+                "icon-anchor": ["match", icon, "pin", "bottom", "center"] as never,
+                "icon-allow-overlap": true,
+                "icon-ignore-placement": true,
+              }}
+              paint={{ "icon-opacity": opacity as never }}
+            />
             <Layer
               id={`ov-label-${o.id}`}
               beforeId="slot-markers"
@@ -645,7 +581,7 @@ export function MapView({
                 tz={timezone}
               />
             ) : (
-              <OverlayHoverCard props={hoverFeature.props} tz={timezone} trackName={hoverFeature.trackName} />
+              <OverlayHoverCard props={hoverFeature.props} />
             )}
           </Popup>
         )}
@@ -671,7 +607,7 @@ export function MapView({
           // Don't focus its first button (a focus ring on a chip's ✕ just looks broken).
           focusAfterOpen={false}
           maxWidth="340px">
-          <OverlayDetails props={picked.props} tz={timezone} trackName={picked.trackName} />
+          <OverlayDetails props={picked.props} tz={timezone} />
           {itemActions &&
             ["place", "note", "feature"].includes(String(picked.props.kind)) &&
             typeof picked.props.id === "string" &&

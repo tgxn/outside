@@ -16,8 +16,6 @@ export function toTrackDto(t: TrackRow, access: TrackAccess, deviceId: string | 
     sourceType: t.sourceType,
     originKey: t.originKey,
     color: t.color,
-    icon: t.icon,
-    haPublish: t.haPublish,
     pointCount: t.pointCount,
     firstTs: t.firstTs?.getTime() ?? null,
     lastTs: t.lastTs?.getTime() ?? null,
@@ -88,7 +86,6 @@ export interface NewTrack {
   name: string;
   sourceType: TrackSourceType;
   color?: string;
-  icon?: string | null;
   originKey?: string | null;
   /** Processing preset; defaults by source type (an importer can name a better one). */
   preset?: string;
@@ -110,7 +107,6 @@ export async function insertTrack(db: DbOrTx, ownerId: string, input: NewTrack):
       sourceType: input.sourceType,
       originKey: input.originKey ?? null,
       color,
-      icon: input.icon ?? null,
       processing: defaultProcessing(isPresetId(input.preset) ? input.preset : presetForSource(input.sourceType)),
     })
     .returning();

@@ -110,14 +110,14 @@ export function queryRoutes(ctx: AppContext): Router {
             FROM points q WHERE q.track_id = $1 AND q.ts > $2::timestamptz ORDER BY q.ts LIMIT 1)`,
         [trackId, at],
       ),
-      // Imported visits & trips first (Google Timeline), else the active version's own.
+      // The active version's visit or trip (imported ones stay stored but aren't shown).
       ctx.pool.query(
-        `SELECT s.kind, s.source, ${msOf("s.start_ts")} AS "startTs", ${msOf("s.end_ts")} AS "endTs", s.mode,
+        `SELECT s.kind, ${msOf("s.start_ts")} AS "startTs", ${msOf("s.end_ts")} AS "endTs", s.mode,
                 pl.name AS "placeName", s.distance_m AS "distanceM"
            FROM segments s LEFT JOIN places pl ON pl.id = s.place_id
-          WHERE s.track_id = $1 AND s.start_ts <= $2::timestamptz AND s.end_ts >= $2::timestamptz
-            AND (s.version_id IS NULL OR s.version_id = $3)
-          ORDER BY (s.version_id IS NULL) DESC, s.start_ts DESC LIMIT 1`,
+          WHERE s.track_id = $1 AND s.version_id = $3
+            AND s.start_ts <= $2::timestamptz AND s.end_ts >= $2::timestamptz
+          ORDER BY s.start_ts DESC LIMIT 1`,
         [trackId, at, versionId],
       ),
       ctx.pool.query<PointDetail["readings"][number]>(

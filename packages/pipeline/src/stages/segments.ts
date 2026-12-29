@@ -24,7 +24,11 @@ function centroid(points: WorkPoint[], i0: number, i1: number): { lat: number; l
   return { lat: weightedMedian(lats, w), lon: weightedMedian(lons, w) };
 }
 
-/** Stay-point detection, then merging of stays that are close in time and space. */
+/**
+ * Stay-point detection, then merging of stays that are close in time and space. Two stays merge only
+ * when nothing between them went further than `mergeDistM` from the merged centre: GPS drift between two
+ * halves of one stay merges, a quick walk round the block between two visits home doesn't.
+ */
 export function detectStays(points: WorkPoint[], params: StageParams["stay"]): StayRange[] {
   const { radiusM, minDurationS, mergeGapS, mergeDistM } = params;
   const found: StayRange[] = [];
@@ -49,12 +53,30 @@ export function detectStays(points: WorkPoint[], params: StageParams["stay"]): S
       points[s.i0]!.ts - points[prev.i1]!.ts < mergeGapS * 1000 &&
       distM(prev.lat, prev.lon, s.lat, s.lon) < mergeDistM
     ) {
-      merged[merged.length - 1] = { i0: prev.i0, i1: s.i1, ...centroid(points, prev.i0, s.i1) };
-    } else {
-      merged.push(s);
+      const both = { i0: prev.i0, i1: s.i1, ...centroid(points, prev.i0, s.i1) };
+      if (stayedNear(points, prev.i1 + 1, s.i0 - 1, both, mergeDistM)) {
+        merged[merged.length - 1] = both;
+        continue;
+      }
     }
+    merged.push(s);
   }
   return merged;
+}
+
+/** Whether every point in [i0, i1] is within `maxM` of the centre (an empty range is). */
+function stayedNear(
+  points: WorkPoint[],
+  i0: number,
+  i1: number,
+  centre: { lat: number; lon: number },
+  maxM: number,
+): boolean {
+  for (let i = i0; i <= i1; i++) {
+    const p = points[i]!;
+    if (distM(centre.lat, centre.lon, p.lat, p.lon) > maxM) return false;
+  }
+  return true;
 }
 
 const emptySegment = (kind: Segment["kind"], startTs: number): Segment => ({
@@ -298,6 +320,8 @@ export function classifyModes(points: WorkPoint[], segments: Segment[], params: 
 /**
  * Constant-velocity Kalman filter plus a Rauch–Tung–Striebel backward pass, per axis in local
  * metres, over each run of moving points (restarting at gaps). Measurement noise is the accuracy.
+ * No point moves more than `maxShiftM` from where it was recorded, so turns and loops keep their shape
+ * (a constant-velocity model cuts corners, more so where accuracy is poor).
  */
 export function smooth(points: WorkPoint[], params: StageParams["smooth"], flags: Flags): void {
   const runs: WorkPoint[][] = [];
@@ -326,8 +350,16 @@ export function smooth(points: WorkPoint[], params: StageParams["smooth"], flags
     );
     for (let i = 0; i < run.length; i++) {
       const p = run[i]!;
-      const [lat, lon] = frame.toLatLon(out[0]![i]!, out[1]![i]!);
-      const moved = Math.hypot(out[0]![i]! - xy[i]![0], out[1]![i]! - xy[i]![1]);
+      let dx = out[0]![i]! - xy[i]![0]!;
+      let dy = out[1]![i]! - xy[i]![1]!;
+      let moved = Math.hypot(dx, dy);
+      if (moved > params.maxShiftM) {
+        const f = params.maxShiftM / moved;
+        dx *= f;
+        dy *= f;
+        moved = params.maxShiftM;
+      }
+      const [lat, lon] = frame.toLatLon(xy[i]![0]! + dx, xy[i]![1]! + dy);
       p.outLat = lat;
       p.outLon = lon;
       if (moved > 2) flags.push({ ts: p.ts, stage: "smooth", flag: "smoothed", detail: { m: round1(moved) } });

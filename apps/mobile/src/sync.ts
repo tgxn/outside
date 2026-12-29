@@ -71,8 +71,8 @@ function applyServerRow(r: SyncRow): void {
     }
     const d = r.data as NoteData;
     db.runSync(
-      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, place_id, collection_ids, style, updated_at, deleted_at, sync_state, sync_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
+      `INSERT OR REPLACE INTO notes (id, ts, lon, lat, title, body, collection_ids, style, updated_at, deleted_at, sync_state, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'synced', NULL)`,
       [
         r.id,
         d.ts,
@@ -80,7 +80,6 @@ function applyServerRow(r: SyncRow): void {
         d.geom.coordinates[1],
         d.title ?? null,
         d.body ?? null,
-        d.placeId ?? null,
         JSON.stringify(d.collectionIds ?? []),
         d.style ? JSON.stringify(d.style) : null,
         r.updatedAt,

@@ -1,5 +1,5 @@
 // Tracks over a range: visits & trips, days with data, and day lines (docs/10-timeline-and-playback.md).
-import type { DayCount, LinesResponse, ListResponse, Lod, SegmentOut } from "@outside/shared";
+import type { DayCount, LinesResponse, ListResponse, SegmentOut } from "@outside/shared";
 import { Router } from "express";
 import type { AppContext } from "../../context";
 import { requireUser, userOf } from "../../http/auth";
@@ -18,7 +18,7 @@ export function rangeRoutes(ctx: AppContext): Router {
 
   /**
    * A track's stays and moves for a range (step 5's endpoint, brought forward for one day at a time).
-   * Imported (Google) and manual ones by default; `source=pipeline` for the active processed
+   * Imported ones by default; `source=pipeline` for the active processed
    * version's, `source=all` for both.
    */
   r.get("/segments", requireUser, async (req, res) => {
@@ -128,8 +128,7 @@ export function rangeRoutes(ctx: AppContext): Router {
 
   /**
    * Day lines for a range (docs/10-timeline-and-playback.md#rendering-ranges): per track, per day,
-   * parts of [lon, lat, t] (plus altitude with `alt=1`). LOD "auto" picks by span: ≤ 7 days hi,
-   * ≤ 120 days mid, else lo.
+   * parts of [lon, lat, t] (plus altitude with `alt=1`), at full detail whatever the span.
    */
   r.get("/lines", requireUser, async (req, res) => {
     const user = userOf(req);
@@ -139,16 +138,6 @@ export function rangeRoutes(ctx: AppContext): Router {
     const from = queryInt(req, "from", true);
     const to = queryInt(req, "to", true);
     if (to <= from) throw badRequest("to must be after from");
-    const span = to - from;
-    const asked = queryStr(req, "lod");
-    const lod: Lod =
-      asked === "hi" || asked === "mid" || asked === "lo"
-        ? asked
-        : span <= 7 * DAY_MS
-          ? "hi"
-          : span <= 120 * DAY_MS
-            ? "mid"
-            : "lo";
     const bbox = (queryStr(req, "bbox") ?? "").split(",").map(Number);
     const params: unknown[] = [ids, from, to];
     let bboxSql = "";
@@ -157,15 +146,15 @@ export function rangeRoutes(ctx: AppContext): Router {
       bboxSql = " AND d.bbox && ST_MakeEnvelope($4, $5, $6, $7, 4326)";
     }
     const { rows } = await ctx.pool.query<{ track: string; day: string; line: string | null }>(
-      `SELECT d.track_id AS track, to_char(d.day, 'YYYY-MM-DD') AS day, d.line_${lod} AS line
+      `SELECT d.track_id AS track, to_char(d.day, 'YYYY-MM-DD') AS day, d.line
          FROM track_days d JOIN tracks t ON t.id = d.track_id AND t.active_version_id = d.version_id
         WHERE d.track_id = ANY($1::uuid[]) AND d.start_ts < ${atMs("$3")} AND d.end_ts >= ${atMs("$2")}${bboxSql}
         ORDER BY d.track_id, d.day`,
       params,
     );
-    const digits = lod === "hi" ? 1e6 : 1e5;
-    const round = (v: number) => Math.round(v * digits) / digits;
-    const body: LinesResponse = { lod, tracks: Object.fromEntries(ids.map((id) => [id, { days: [] }])) };
+    // 1e-6° is about 0.1 m.
+    const round = (v: number) => Math.round(v * 1e6) / 1e6;
+    const body: LinesResponse = { tracks: Object.fromEntries(ids.map((id) => [id, { days: [] }])) };
     for (const r of rows) {
       if (!r.line) continue;
       const g = parseEwkb(r.line);

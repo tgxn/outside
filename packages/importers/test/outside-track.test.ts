@@ -73,7 +73,6 @@ describe("outside-track", () => {
     expect(sink.calls_[0]).toBe("settings");
     expect(sink.settings_.get(KEY)).toEqual({
       color: "#2f9e44",
-      icon: null,
       processing: { preset: "phone-good", stages: [{ id: "accuracy", enabled: false, params: {} }] },
       origins: ["google:deviceTag:1", "google:deviceTag:2"],
       // The second one ends before it starts.

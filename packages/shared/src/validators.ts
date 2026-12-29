@@ -154,7 +154,6 @@ export const syncDataSchemas = {
     geom: geoPoint,
     title: optText(200),
     body: optText(50_000),
-    placeId: z.uuid().nullable().optional(),
     collectionIds,
   }),
   collection: z.object({

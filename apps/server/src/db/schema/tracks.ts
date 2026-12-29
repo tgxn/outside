@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
   bigint,
-  boolean,
   check,
   index,
   integer,
@@ -25,17 +24,15 @@ export const tracks = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    sourceType: text("source_type", { enum: ["phone", "import", "ha", "vehicle", "watch", "manual"] }).notNull(),
+    sourceType: text("source_type", { enum: ["phone", "import", "watch"] }).notNull(),
     /** The import source this track was created from (informational; lookups use track_origins). */
     originKey: text("origin_key"),
     color: text("color").notNull(),
-    icon: text("icon"),
     processing: jsonb("processing").$type<ProcessingConfig>().notNull(),
     processingRev: integer("processing_rev").notNull().default(1),
     activeVersionId: uuid("active_version_id").references((): AnyPgColumn => trackVersions.id, {
       onDelete: "set null",
     }),
-    haPublish: boolean("ha_publish").notNull().default(false),
     pointCount: bigint("point_count", { mode: "number" }).notNull().default(0),
     firstTs: tstz("first_ts"),
     lastTs: tstz("last_ts"),
@@ -44,7 +41,7 @@ export const tracks = pgTable(
   },
   (t) => [
     index("tracks_owner_idx").on(t.ownerId),
-    check("tracks_source_type_check", sql`${t.sourceType} in ('phone', 'import', 'ha', 'vehicle', 'watch', 'manual')`),
+    check("tracks_source_type_check", sql`${t.sourceType} in ('phone', 'import', 'watch')`),
   ],
 );
 

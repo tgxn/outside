@@ -62,7 +62,6 @@ export function readHeader(v: unknown, file: string): Header {
     sourceType: oneOf(t.sourceType, TRACK_SOURCE_TYPES) ?? "import",
     settings: {
       color: str(t.color),
-      icon: str(t.icon)?.slice(0, 64) ?? null,
       processing: t.processing,
       origins: Array.isArray(t.origins) ? t.origins.filter((o): o is string => typeof o === "string" && o !== "") : [],
     },

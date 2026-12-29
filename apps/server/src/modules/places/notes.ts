@@ -19,7 +19,7 @@ import {
 } from "./common";
 import { atMs, like, pageOf, TOUCH } from "../../db/sql";
 
-const NOTE_COLS = `n.id, n.title, n.body, n.ts, n.place_id AS "placeId", n.style,
+const NOTE_COLS = `n.id, n.title, n.body, n.ts, n.style,
   n.created_at AS "createdAt", n.updated_at AS "updatedAt",
   ST_Y(n.geom) AS lat, ST_X(n.geom) AS lon, ${LIVE_COLLECTION_IDS("n.collection_ids")} AS "collectionIds"`;
 

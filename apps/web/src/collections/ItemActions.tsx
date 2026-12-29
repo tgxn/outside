@@ -208,7 +208,6 @@ export function ItemActions({
     ts: num(props.ts) ?? Date.now(),
     lat,
     lon,
-    placeId: null,
     collectionIds,
     style,
     createdAt: createdAt ?? 0,

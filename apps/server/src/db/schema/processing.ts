@@ -135,7 +135,7 @@ export const segments = pgTable(
   ],
 );
 
-/** One row per track/version/local day with simplified lines at three LODs (M = epoch ms). */
+/** One row per track/version/local day, with its line at full detail (M = epoch ms). */
 export const trackDays = pgTable(
   "track_days",
   {
@@ -150,12 +150,9 @@ export const trackDays = pgTable(
     endTs: tstz("end_ts").notNull(),
     pointCount: integer("point_count").notNull(),
     distanceM: real("distance_m").notNull().default(0),
-    movingS: real("moving_s").notNull().default(0),
     bbox: geometryCol("Polygon")("bbox"),
-    lineHi: geometryCol("MultiLineStringM")("line_hi"),
-    lineMid: geometryCol("MultiLineStringM")("line_mid"),
-    lineLo: geometryCol("MultiLineStringM")("line_lo"),
-    modes: jsonb("modes").$type<Record<string, { m: number; s: number }>>(),
+    /** The day's processed line at full detail (only points within ~1 m of a straight line dropped). */
+    line: geometryCol("MultiLineStringM")("line"),
   },
   (t) => [
     primaryKey({ columns: [t.trackId, t.versionId, t.day] }),

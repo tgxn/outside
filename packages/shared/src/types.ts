@@ -5,7 +5,8 @@
 import type { HealthMetric } from "./metrics";
 
 export type Role = "admin" | "user";
-export type TrackSourceType = "phone" | "import" | "ha" | "vehicle" | "watch" | "manual";
+/** `phone`: a device records it; `import`: an import made it; `watch`: workout files (GPX, FIT, TCX, Strava). */
+export type TrackSourceType = "phone" | "import" | "watch";
 export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
 export type NetworkType = "wifi" | "cell" | "none";
 /** Shares are read-only (docs/adr/0023-read-only-shares.md): only the owner changes a track. */
@@ -105,8 +106,6 @@ export interface Track {
   sourceType: TrackSourceType;
   originKey: string | null;
   color: string;
-  icon: string | null;
-  haPublish: boolean;
   pointCount: number;
   firstTs: number | null;
   lastTs: number | null;
@@ -114,7 +113,7 @@ export interface Track {
   /** The processing preset, and whether any stage differs from it ("Phone (good GPS), custom"). */
   processing: { preset: string; custom: boolean };
   access: TrackAccess;
-  /** The device that owns this track (1:1), or null for import/manual tracks. */
+  /** The device that owns this track (1:1), or null for an imported track. */
   deviceId: string | null;
   createdAt: number;
   updatedAt: number;
@@ -145,20 +144,10 @@ export interface TrackContents {
   livePoints: number;
 }
 
-/** Tracks are normally created by a device or an import; this is for manual tracks. */
-export interface CreateTrackRequest {
-  name: string;
-  sourceType?: TrackSourceType;
-  color?: string;
-  icon?: string | null;
-  ownerId?: string; // admin only: create on behalf of another user
-}
-
+/** Tracks are created by a device (`POST /devices`) or an import, never on their own. */
 export interface UpdateTrackRequest {
   name?: string;
   color?: string;
-  icon?: string | null;
-  haPublish?: boolean;
 }
 
 export interface TrackAccessEntry {
@@ -204,13 +193,11 @@ export interface TrackExportTrack {
   name: string;
   sourceType: TrackSourceType;
   color: string;
-  icon: string | null;
   /** Informational "created from" key. */
   originKey: string | null;
   /** Import source keys routed to this track, so later imports of the same sources find it. */
   origins: string[];
   processing: ProcessingConfig;
-  haPublish: boolean;
   pointCount: number;
   firstTs: number | null;
   lastTs: number | null;
@@ -239,7 +226,6 @@ export interface TrackExportActivity {
 }
 
 export interface TrackExportSegment {
-  /** Files from Outside 0.3 and earlier say "google"; the importer doesn't read it. */
   source: "import";
   kind: "stay" | "move";
   startTs: number;
@@ -529,10 +515,9 @@ export interface PointDetail {
   /** The raw fixes either side: time gap, distance and the speed that implies. */
   prev: { dtMs: number; distM: number } | null;
   next: { dtMs: number; distM: number } | null;
-  /** The visit or trip this point falls in (imported first, else the one processing found). */
+  /** The visit or trip processing found that this point falls in. */
   segment: {
     kind: "stay" | "move";
-    source: string;
     startTs: number;
     endTs: number;
     mode: string | null;
@@ -620,7 +605,7 @@ export interface TrackVersion {
   trackId: string;
   status: VersionStatus;
   active: boolean;
-  /** "raw" for the placeholder version built before processing existed. */
+  /** The `PIPELINE_VERSION` that built it. */
   pipelineVersion: string;
   processingRev: number;
   config: ProcessingConfig;
@@ -710,7 +695,6 @@ export interface NoteData {
   geom: GeoPoint;
   title?: string | null;
   body?: string | null;
-  placeId?: string | null;
   collectionIds?: string[];
   /** Pulled only, like PlaceData.style. */
   style?: ItemStyle | null;
@@ -1093,7 +1077,6 @@ export interface NoteRow {
   ts: number;
   lat: number;
   lon: number;
-  placeId: string | null;
   /** The collections it's in. */
   collectionIds: string[];
   style: ItemStyle | null;
@@ -1232,11 +1215,8 @@ export interface DayCount {
   distanceM?: number;
 }
 
-export type Lod = "hi" | "mid" | "lo";
-
-/** GET /lines: per track, per day, the day's line parts as [lon, lat, t(ms)] vertices. */
+/** GET /lines: per track, per day, the day's line parts at full detail as [lon, lat, t(ms)] vertices. */
 export interface LinesResponse {
-  lod: Lod;
   /** Vertices are [lon, lat, t], plus the raw point's altitude with `alt=1` (when it has one). */
   tracks: Record<
     string,

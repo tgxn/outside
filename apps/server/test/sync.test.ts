@@ -58,6 +58,7 @@ describe("sync", () => {
         id: ids.note,
         op: "upsert",
         updatedAt: T,
+        // A 0.4.12 phone still sends the note's place: it's ignored.
         data: { ts: T - 60_000, geom: point(151.21, -33.86), title: "Coffee", placeId: ids.place },
       },
     ]);
@@ -80,7 +81,8 @@ describe("sync", () => {
     });
     // A new note that names no collection goes into My places.
     const note = all.changes.find((c) => c.entity === "note")!;
-    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", placeId: ids.place, collectionIds: [myPlaces] });
+    expect(note.data).toMatchObject({ ts: T - 60_000, title: "Coffee", collectionIds: [myPlaces] });
+    expect(note.data).not.toHaveProperty("placeId");
     expect((await pull(alice, all.cursor)).changes).toEqual([]);
   });
 
@@ -194,7 +196,6 @@ describe("sync", () => {
           ts: T,
           geom: point(151.3, -33.8),
           title: "Flat white",
-          placeId: place,
           collectionIds: [ids.collection],
         },
       },
@@ -228,7 +229,6 @@ describe("sync", () => {
     });
     expect(rows.find((c) => c.id === note)!.data).toMatchObject({
       title: "Long black",
-      placeId: place,
       collectionIds: [ids.collection],
     });
 
@@ -239,13 +239,10 @@ describe("sync", () => {
         id: note,
         op: "upsert",
         updatedAt: T + 2,
-        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", placeId: null, collectionIds: [] },
+        data: { ts: T, geom: point(151.3, -33.8), title: "Long black", collectionIds: [] },
       },
     ]);
-    expect((await pull(alice)).changes.find((c) => c.id === note)!.data).toMatchObject({
-      placeId: null,
-      collectionIds: [],
-    });
+    expect((await pull(alice)).changes.find((c) => c.id === note)!.data).toMatchObject({ collectionIds: [] });
   });
 
   it("keeps users apart", async () => {
@@ -253,10 +250,10 @@ describe("sync", () => {
     expect((await pull(bob)).changes.map((c) => [c.entity, (c.data as { system?: string }).system])).toEqual([
       ["collection", "my-places"],
     ]);
-    // Bob can't overwrite Alice's row, nor point his note at her place.
+    // Bob can't overwrite Alice's row, nor put his collection in her folder.
     const res = await push(bob, [
       { entity: "place", id: ids.place, op: "upsert", updatedAt: T + 9999, data: { name: "Mine", geom: point(0, 0) } },
-      { entity: "note", id: v7(), op: "upsert", updatedAt: T, data: { ts: T, geom: point(0, 0), placeId: ids.place } },
+      { entity: "collection", id: v7(), op: "upsert", updatedAt: T, data: { name: "Mine", folderId: ids.folder } },
     ]);
     expect(res.results.map((r) => r.reason)).toEqual(["not_found", "reference"]);
   });

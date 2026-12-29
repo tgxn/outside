@@ -719,7 +719,7 @@ function Versions({ trackId, versions, tz }: { trackId: string; versions: TrackV
                 {formatDateTime(v.createdAt, tz)} · rev {v.processingRev}
               </Text>
               <Text size="xs" c="dimmed">
-                {v.pipelineVersion === "raw" ? "raw placeholder" : `pipeline ${v.pipelineVersion}`}
+                {`pipeline ${v.pipelineVersion}`}
                 {typeof v.stats?.ms === "number" ? ` · ${Math.round(v.stats.ms / 1000)} s` : ""}
               </Text>
             </Stack>

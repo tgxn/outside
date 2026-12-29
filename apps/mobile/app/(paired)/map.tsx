@@ -43,7 +43,6 @@ import {
   rangeUnit,
   selectionDays,
   selectionRange,
-  spanLod,
   yearChunks,
 } from "@outside/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -164,16 +163,15 @@ export default function MapScreen() {
       queryFn: () => api.points({ track: id, from: range.from, to: range.to }),
     })),
   });
-  // Longer spans: every track's day lines, a calendar year per request.
-  const lod = spanLod(spanDays);
+  // Longer spans: every track's day lines (at full detail), a calendar year per request.
   const chunks = useMemo(() => (usePoints ? [] : yearChunks(sel, tz)), [usePoints, sel, tz]);
   const lineChunks = useQueries({
     queries:
       allIds.length === 0
         ? []
         : chunks.map((c) => ({
-            queryKey: ["lines", allIds, c.from, c.to, lod],
-            queryFn: () => api.lines({ tracks: allIds, from: c.from, to: c.to, lod }),
+            queryKey: ["lines", allIds, c.from, c.to],
+            queryFn: () => api.lines({ tracks: allIds, from: c.from, to: c.to }),
             staleTime: 60_000,
           })),
   });

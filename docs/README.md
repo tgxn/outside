@@ -32,7 +32,7 @@
 | [0006](adr/0006-durable-raw-data-and-versions.md)                | Durable raw data, non-destructive processing, versions                       |
 | [0007](adr/0007-separate-tracks-no-merging.md)                   | One track per device or source, no merging (amended by 0015)                 |
 | [0008](adr/0008-pure-ts-pipeline.md)                             | Pure-TS pipeline shared by browser and worker                                |
-| [0009](adr/0009-day-summaries-lod.md)                            | Per-day LOD summaries for long ranges and playback                           |
+| [0009](adr/0009-day-summaries-lod.md)                            | Per-day summaries for long ranges and playback (amended: full-detail lines)  |
 | [0010](adr/0010-android-expo-native-tracker.md)                  | Android-only Expo app with our own Kotlin tracker, built with EAS only       |
 | [0011](adr/0011-maplibre-osm-themes.md)                          | MapLibre + OSM + shared themes                                               |
 | [0012](adr/0012-offline-sync-lww.md)                             | Offline-first, last-write-wins sync for user content                         |

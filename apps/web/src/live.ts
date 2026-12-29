@@ -19,7 +19,7 @@ export function useLiveStream(): void {
     let opened = false;
     es.addEventListener("open", () => {
       if (opened) {
-        for (const queryKey of [qk.tracks, qk.live, qk.allPoints, qk.allSegments, qk.pointDetails])
+        for (const queryKey of [qk.tracks, qk.live, qk.allPoints, qk.pointDetails])
           void queryClient.invalidateQueries({ queryKey });
       }
       opened = true;

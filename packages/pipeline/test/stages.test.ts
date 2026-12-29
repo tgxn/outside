@@ -130,6 +130,21 @@ describe("stays, moves and modes", () => {
     expect(inStay.every((p) => p.state === "stationary" && p.lat === stay.lat && p.lon === stay.lon)).toBe(true);
   });
 
+  it("keeps a short loop between two visits to the same place", () => {
+    // Home, an 8-minute walk 300 m out and back, home again: two visits and the walk, not one long visit.
+    const b = new TrackBuilder().stay(900, 30, 10, 1).go(300, 0, 1.3).go(0, 0, 1.3).stay(900, 30, 10, 2);
+    const r = runPipeline(b.points, cfg);
+    expect(r.segments.map((s) => s.kind)).toEqual(["stay", "move", "stay"]);
+    expect(Math.max(...r.processed.map((p) => xy(p)[0]))).toBeGreaterThan(250);
+  });
+
+  it("still merges a visit that GPS drift broke in two", () => {
+    // Two fixes drift 90 m off (past the stay radius, within the merge distance), then it settles back.
+    const b = new TrackBuilder().stay(900, 30, 5, 1).glitch(90, 0, 30).glitch(90, 0, 30).stay(900, 30, 5, 2);
+    const r = runPipeline(b.points, cfg);
+    expect(r.segments.map((s) => s.kind)).toEqual(["stay"]);
+  });
+
   it("splits a move at a long gap that covers distance", () => {
     const b = new TrackBuilder().go(3000, 0, 15).gap(3600, 30_000, 0).go(33_000, 0, 15);
     const r = runPipeline(b.points, cfg);
@@ -225,6 +240,35 @@ describe("smoothing", () => {
     const before = err(pts.map((p) => xy(p)[1]));
     const after = err(r.processed.map((p) => xy(p)[1]));
     expect(after).toBeLessThan(before * 0.6);
+  });
+  it("keeps turns and loops within the max shift of where they were recorded", () => {
+    // A right-angle turn and a 50 m-radius loop at 15 m/s with poor accuracy: the filter alone cuts both.
+    const corner = new TrackBuilder().go(600, 0, 15, 2, { acc: 30 }).go(600, 600, 15, 2, { acc: 30 }).points;
+    const loop: RawPoint[] = [];
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * 2 * Math.PI;
+      loop.push(
+        pt(50 * Math.sin(a), 50 - 50 * Math.cos(a), T0 + i * 1000 * ((2 * Math.PI * 50) / 15 / 40), { acc: 20 }),
+      );
+    }
+    const loose = resolveConfig({
+      preset: "phone-good",
+      stages: [{ id: "smooth", enabled: true, params: { maxShiftM: 100 } }],
+    });
+    const maxShift = (pts: RawPoint[], c = cfg) => {
+      const byTs = new Map(pts.map((p) => [p.ts, xy(p)]));
+      return Math.max(
+        ...runPipeline(pts, c).processed.map((p) => {
+          const [x0, y0] = byTs.get(p.ts)!;
+          const [x, y] = xy(p);
+          return Math.hypot(x - x0, y - y0);
+        }),
+      );
+    };
+    for (const pts of [corner, loop]) {
+      expect(maxShift(pts, loose)).toBeGreaterThan(10);
+      expect(maxShift(pts)).toBeLessThanOrEqual(10.01);
+    }
   });
 });
 

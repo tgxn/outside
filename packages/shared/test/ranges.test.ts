@@ -9,7 +9,6 @@ import {
   rangeUnit,
   selectionLabel,
   selectionRange,
-  spanLod,
   stepRange,
   yearChunks,
 } from "../src/ranges";
@@ -75,12 +74,11 @@ describe("loading a selection", () => {
     });
   });
 
-  it("cuts at calendar years for day lines, in more detail the shorter the span", () => {
+  it("cuts at calendar years for day lines", () => {
     const chunks = yearChunks(sel("2023-12-30", "2024-01-02"), "UTC");
     expect(chunks).toEqual([
       { from: Date.parse("2023-12-30T00:00:00Z"), to: Date.parse("2024-01-01T00:00:00Z") },
       { from: Date.parse("2024-01-01T00:00:00Z"), to: Date.parse("2024-01-03T00:00:00Z") },
     ]);
-    expect([spanLod(7), spanLod(8), spanLod(120), spanLod(121)]).toEqual(["hi", "mid", "mid", "lo"]);
   });
 });

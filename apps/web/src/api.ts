@@ -1,4 +1,4 @@
-import { ApiClient, ApiError, type Lod } from "@outside/shared";
+import { ApiClient, ApiError } from "@outside/shared";
 import { notifications } from "@mantine/notifications";
 
 /** Same-origin client. "web" sets X-Outside-Client, which the server's CSRF guard requires on writes. */
@@ -39,11 +39,8 @@ export const qk = {
     range === undefined ? (["points", trackId] as const) : (["points", trackId, range] as const),
   pointDetails: ["point-detail"] as const,
   pointDetail: (trackId: string, ts: number) => ["point-detail", trackId, ts] as const,
-  allSegments: ["segments"] as const,
-  segments: (trackId: string, range: string, source: "imported" | "all" = "imported") =>
-    ["segments", trackId, source, range] as const,
-  lines: (trackIds: string[], from: number, to: number, lod: Lod, alt: boolean) =>
-    ["lines", trackIds.join(","), from, to, lod, alt] as const,
+  lines: (trackIds: string[], from: number, to: number, alt: boolean) =>
+    ["lines", trackIds.join(","), from, to, alt] as const,
   days: (trackIds: string[], from?: number, to?: number) => ["days", trackIds.join(","), from, to] as const,
   /** The processing editor's range: raw points with flags, and the active version's points and segments. */
   editor: (trackId: string, what: "raw" | "points" | "segments", from?: number, to?: number, version?: string | null) =>

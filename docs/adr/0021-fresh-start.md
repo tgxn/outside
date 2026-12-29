@@ -28,3 +28,7 @@ Nobody depended on keeping a 0.3 database: the one real installation could re-im
 - The phone's sync contract changed, so a 0.3 app can't sync notes and places with a 0.4 server (its GPS uploads still work). Phones must move to 0.4 with the server.
 - Track export files from 0.3 still import: their segments say `"google"`, which the importer doesn't read.
 - The history of the old schema lives in git and in ADRs 0014–0018, not in the migrations folder.
+
+## Amendment (2026-12-29)
+
+`tracks.ha_publish` went after all (migration `0003_true_up`), with the `ha`, `vehicle` and `manual` track types, a track's `icon` and a note's `place_id`: nothing used them, and carrying them in the DTO and the export file was the only reason to keep them. Step 6 adds `ha_publish` and the `ha` type back with the feature. `tracks.origin_key` stays, as metadata about where a track came from.

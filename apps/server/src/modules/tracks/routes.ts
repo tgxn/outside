@@ -1,27 +1,14 @@
-import { TRACK_SOURCE_TYPES, type TrackAccessEntry } from "@outside/shared";
+import type { TrackAccessEntry } from "@outside/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { Router } from "express";
 import type { AppContext } from "../../context";
 import { trackAccess, tracks, users } from "../../db/schema";
-import { requireSession, requireUploader, requireUser, userOf } from "../../http/auth";
-import {
-  bodyOf,
-  COLOR_RE,
-  idParam,
-  optBool,
-  optEnum,
-  optNullableStr,
-  optStr,
-  optUuidField,
-  queryStr,
-  shareFieldsIn,
-  str,
-  uuidField,
-} from "../../lib/body";
-import { badRequest, forbidden, notFound } from "../../lib/errors";
+import { requireSession, requireUser, userOf } from "../../http/auth";
+import { bodyOf, COLOR_RE, idParam, optStr, queryStr, shareFieldsIn, uuidField } from "../../lib/body";
+import { badRequest, notFound } from "../../lib/errors";
 import { trackContents } from "./contents";
 import { sendTrackExport } from "./export";
-import { insertTrack, listTracksForUser, renameDeviceAndTrack, requireTrackAccess, toTrackDto } from "./service";
+import { listTracksForUser, renameDeviceAndTrack, requireTrackAccess, toTrackDto } from "./service";
 import { visibleContents } from "./visibility";
 
 export function trackRoutes(ctx: AppContext): Router {
@@ -49,26 +36,7 @@ export function trackRoutes(ctx: AppContext): Router {
     await sendTrackExport(ctx, track, req, res);
   });
 
-  // Manual tracks (no device). Device tracks are created by POST /devices; import tracks by imports.
-  r.post("/tracks", requireSession, requireUploader, async (req, res) => {
-    const user = userOf(req);
-    const b = bodyOf(req);
-    let ownerId = user.id;
-    const requestedOwner = optUuidField(b, "ownerId");
-    if (requestedOwner && requestedOwner !== user.id) {
-      if (user.role !== "admin") throw forbidden("Only admins can create tracks for other users");
-      const [owner] = await ctx.db.select({ id: users.id }).from(users).where(eq(users.id, requestedOwner));
-      if (!owner) throw notFound("User");
-      ownerId = requestedOwner;
-    }
-    const track = await insertTrack(ctx.db, ownerId, {
-      name: str(b, "name", { min: 1, max: 100 }),
-      sourceType: optEnum(b, "sourceType", TRACK_SOURCE_TYPES) ?? "manual",
-      color: optStr(b, "color", { pattern: COLOR_RE }),
-      icon: optNullableStr(b, "icon", { max: 64 }),
-    });
-    res.status(201).json(toTrackDto(track, ownerId === user.id ? "owner" : "read", null));
-  });
+  // Tracks are made by POST /devices (a device's own track) and by imports, never on their own.
 
   r.patch("/tracks/:id", requireSession, async (req, res) => {
     const id = idParam(req, "id", "Track");
@@ -79,12 +47,7 @@ export function trackRoutes(ctx: AppContext): Router {
       if (name !== undefined) await renameDeviceAndTrack(tx, id, name); // device + track share a name
       const [updated] = await tx
         .update(tracks)
-        .set({
-          color: optStr(b, "color", { pattern: COLOR_RE }),
-          icon: optNullableStr(b, "icon", { max: 64 }),
-          haPublish: optBool(b, "haPublish"),
-          updatedAt: new Date(),
-        })
+        .set({ color: optStr(b, "color", { pattern: COLOR_RE }), updatedAt: new Date() })
         .where(eq(tracks.id, id))
         .returning();
       return updated!;

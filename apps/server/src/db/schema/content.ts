@@ -110,7 +110,6 @@ export const notes = pgTable(
     geom: pointGeom("geom").notNull(),
     title: text("title"),
     body: text("body"),
-    placeId: uuid("place_id").references(() => places.id, { onDelete: "set null" }),
     /** The collections it's in. */
     collectionIds: uuid("collection_ids")
       .array()

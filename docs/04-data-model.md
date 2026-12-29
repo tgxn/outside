@@ -83,6 +83,22 @@ erDiagram
 
 Places, notes, collections and folders are soft-deleted (`deleted_at`), so phones learn of it. Everything else is really deleted. There's no way to delete a user, only to disable one.
 
+## Where each kind of data goes
+
+Every kind of data Outside keeps has one home, decided by what it's about. A new kind goes in the first row that fits; if none does, it needs a decision (an ADR) before a table.
+
+| Kind of data                                  | Where                                                      | Adding more of it                                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| A location fix                                | `points`                                                   | A source's extra fields go in `extra`                                                                                             |
+| The phone or watch at a moment                | `device_readings.data`, by `METRICS` key                   | A `METRICS` entry, no migration                                                                                                   |
+| A number about the person (steps, heart rate) | `health_records`: one value over a span, or a series in it | A `METRICS` entry and the metric's CHECK (a migration). Sessions with no single number (sleep stages) don't fit and need a design |
+| A workout from a file                         | `activities`, with its points on the track                 |                                                                                                                                   |
+| A visit or trip                               | `segments`: imported, or found by processing               | Imported ones are kept but not shown; the app shows processing's                                                                  |
+| Something you keep: a place, note, line, area | `places`, `notes`, `collection_features`, in `collections` | Lines and areas have no name column or sync yet: drawing (step 3.1) and the phone (catch-up 1.1) add them                         |
+| A place-detection circle (planned, step 3.2)  | A place (centre + `radius_m`) in a built-in collection     | `collections.system` gains a value, like `my-places`. Visits already link to places                                               |
+| A picture or voice note (planned, step 3.3)   | Files under `DATA_DIR/media`, attached to a note           | Needs its design first                                                                                                            |
+| Home Assistant, heatmap cells (planned)       | [Planned tables](#planned-tables)                          | Each with its step                                                                                                                |
+
 ## Accounts, tracks, devices
 
 ### `users`
@@ -103,13 +119,12 @@ Places, notes, collections and folders are soft-deleted (`deleted_at`), so phone
 | Column                               | Type                       | Notes                                                                                     |
 | ------------------------------------ | -------------------------- | ----------------------------------------------------------------------------------------- |
 | `owner_id`                           | uuid → users               |                                                                                           |
-| `name`, `color`, `icon`              | text (`icon` NULL)         |                                                                                           |
-| `source_type`                        | text                       | `phone` \| `import` \| `ha` \| `vehicle` \| `watch` \| `manual`                           |
-| `origin_key`                         | text NULL                  | The import source it was created from. For information: lookups use `track_origins`       |
+| `name`, `color`                      | text                       |                                                                                           |
+| `source_type`                        | text                       | `phone` (a device records it) \| `import` \| `watch` (workout files)                      |
+| `origin_key`                         | text NULL                  | The import source it was created from. Metadata: lookups use `track_origins`              |
 | `processing`                         | jsonb                      | `{ preset, stages: [{ id, enabled, params }] }` ([09](09-processing.md#per-track-config)) |
 | `processing_rev`                     | int                        | Goes up on every config save                                                              |
 | `active_version_id`                  | uuid NULL → track_versions | The version everyone sees                                                                 |
-| `ha_publish`                         | boolean                    | For Home Assistant (step 6); nothing uses it yet                                          |
 | `point_count`, `first_ts`, `last_ts` | bigint, timestamptz NULL   | Cached; refreshed by ingest and imports                                                   |
 
 ### `track_access`
@@ -122,7 +137,7 @@ Which track an import source belongs to, so importing a newer export finds the s
 
 ### `devices`
 
-A device owns exactly one track, made with it and sharing its name. Tracks without a device came from an import or were made by hand.
+A device owns exactly one track, made with it and sharing its name. Tracks without a device came from an import. Nothing else makes a track.
 
 | Column                        | Type                    | Notes                                                                                                      |
 | ----------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -252,14 +267,13 @@ Imported ones are UNIQUE by `(track_id, kind, start_ts)`, so importing again add
 
 One row per local day (the owner's timezone), so years can be drawn without reading every point ([ADR 0009](adr/0009-day-summaries-lod.md)). PK `(track_id, version_id, day)`.
 
-| Column                           | Type                  | Notes                                                                                             |
-| -------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------- |
-| `start_ts`, `end_ts`             | timestamptz           | The day's first and last point                                                                    |
-| `point_count`                    | int                   |                                                                                                   |
-| `distance_m`, `moving_s`         | real                  |                                                                                                   |
-| `bbox`                           | Polygon NULL          | For finding days in view                                                                          |
-| `line_hi`, `line_mid`, `line_lo` | MultiLineStringM NULL | The day's line simplified to about 5, 30 and 200 m. **M is epoch ms**. Split where there are gaps |
-| `modes`                          | jsonb NULL            | `{ walk: { m, s }, … }`: metres and seconds per mode                                              |
+| Column               | Type                  | Notes                                                                                                                                               |
+| -------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start_ts`, `end_ts` | timestamptz           | The day's first and last point                                                                                                                      |
+| `point_count`        | int                   |                                                                                                                                                     |
+| `distance_m`         | real                  |                                                                                                                                                     |
+| `bbox`               | Polygon NULL          | For finding days in view                                                                                                                            |
+| `line`               | MultiLineStringM NULL | The day's processed line at full detail (only points within about 1 m of a straight stretch dropped). **M is epoch ms**. Split where there are gaps |
 
 ## User content
 
@@ -296,7 +310,7 @@ One row per local day (the owner's timezone), so years can be drawn without read
 | `collection_ids` | uuid[]           | The collections it's in                                                                         |
 | `style`          | jsonb NULL       | Its own style                                                                                   |
 
-**`notes`**: `ts` (when it's about), `geom` (a point), `title`, `body`, `place_id` NULL → places, `collection_ids`, `style`.
+**`notes`**: `ts` (when it's about), `geom` (a point), `title`, `body`, `collection_ids`, `style`.
 
 Membership is an array on the place or note, not a join table, which keeps sync to one row per item. A **style** is `{ color?, icon?, size?, opacity?, width? }`; what an item leaves unset follows its collection.
 
@@ -365,13 +379,14 @@ Not in the schema yet. Each comes with its step, as a generated migration.
 
 - **`cell_months`** (step 7, heatmap and fog of war): `track_id`, `version_id`, `month` date (first day of the month), `res` smallint (7 or 9), `cell` bigint (H3 index), `center` geometry(Point, 4326), `hits` int, `first_ts`, `last_ts`. PK `(track_id, version_id, month, res, cell)`. GiST `(center)`.
 - **`integrations`** (step 6, Home Assistant): `id`, `owner_id`, `kind` (`home-assistant` \| `mqtt`), `config` jsonb (secrets encrypted with AES-256-GCM using `APP_SECRET`), `enabled`, `status` jsonb.
-- **`integration_mappings`** (step 6): `integration_id`, `external_key` (e.g. `device_tracker.car`), `track_id`, `enabled`.
+- **`integration_mappings`** (step 6): `integration_id`, `external_key` (e.g. `device_tracker.car`), `track_id`, `enabled`. Step 6 also brings back `tracks.ha_publish` and the `ha` track type (removed in `0003_true_up` because nothing used them).
+- **Place detection** (step 3.2) needs no table: a circle is a place with a centre and `radius_m`, kept in a built-in collection (`collections.system = 'place-detection'`, one per user like My places). Matching then looks only at those places, and ordinary places lose their radius.
 
 ## Migration workflow
 
 1. Edit `apps/server/src/db/schema/*.ts`.
 2. `yarn workspace @outside/server db:generate` writes `migrations/NNNN_<name>.sql`. Review the SQL and commit it.
-3. If existing data has to move, add that SQL to the generated file (as `0002_track_data` does). What drizzle-kit can't express at all, so far only the extensions, gets a `drizzle-kit generate --custom` migration ([ADR 0021](adr/0021-fresh-start.md)).
+3. If existing data has to move, add that SQL to the generated file (as `0002_track_data` and `0003_true_up` do), before any constraint it has to satisfy. Stop `yarn dev` first: it applies a migration as soon as the file is saved, and never runs it again after an edit. What drizzle-kit can't express at all, so far only the extensions, gets a `drizzle-kit generate --custom` migration ([ADR 0021](adr/0021-fresh-start.md)).
 4. The server runs pending migrations on start, before listening.
 
 Geometry types other than `Point` are `customType`s in `db/geo.ts`. `extensionsFilters: ["postgis"]` in `drizzle.config.ts` keeps PostGIS's own tables out of it.
