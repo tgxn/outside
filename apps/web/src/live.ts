@@ -1,11 +1,12 @@
-import type { ListResponse, LivePosition, Track } from "@outside/shared";
+import type { ListResponse, LivePosition } from "@outside/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { api, qk } from "./api";
 
 /**
  * Subscribe to /live/stream (SSE). New positions update the live markers directly and
- * invalidate the affected track's point queries so a viewed day refreshes as points arrive.
+ * invalidate the affected track's point queries so a viewed day refreshes as points arrive. The server
+ * ends the stream when what you may see of a shared track changes, so reconnecting refetches that.
  */
 export function useLiveStream(): void {
   const queryClient = useQueryClient();
@@ -14,6 +15,15 @@ export function useLiveStream(): void {
     const es = new EventSource(api.live.streamUrl(), { withCredentials: true });
     let pending: number | undefined;
     const dirtyTracks = new Set<string>();
+
+    let opened = false;
+    es.addEventListener("open", () => {
+      if (opened) {
+        for (const queryKey of [qk.tracks, qk.live, qk.allPoints, qk.allSegments, qk.pointDetails])
+          void queryClient.invalidateQueries({ queryKey });
+      }
+      opened = true;
+    });
 
     es.addEventListener("position", (e) => {
       const pos = JSON.parse((e as MessageEvent<string>).data) as LivePosition;
@@ -24,7 +34,7 @@ export function useLiveStream(): void {
       dirtyTracks.add(pos.trackId);
       window.clearTimeout(pending);
       pending = window.setTimeout(() => {
-        for (const id of dirtyTracks) void queryClient.invalidateQueries({ queryKey: ["points", id] });
+        for (const id of dirtyTracks) void queryClient.invalidateQueries({ queryKey: qk.points(id) });
         dirtyTracks.clear();
         void queryClient.invalidateQueries({ queryKey: qk.tracks });
       }, 1500);
@@ -40,8 +50,4 @@ export function useLiveStream(): void {
       es.close();
     };
   }, [queryClient]);
-}
-
-export function useTrackColor(tracks: Track[] | undefined) {
-  return (id: string) => tracks?.find((t) => t.id === id)?.color ?? "#868e96";
 }

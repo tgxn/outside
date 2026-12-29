@@ -1,6 +1,6 @@
 import type { Override, PipelineResult, RawPoint, ResolvedConfig } from "@outside/pipeline";
 import { useEffect, useRef, useState } from "react";
-import type { PipelineRequest } from "./pipeline.worker";
+import type { PipelineRequest } from "./pipeline.worker.ts";
 
 export interface PreviewState {
   result: PipelineResult | null;

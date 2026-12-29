@@ -1,9 +1,11 @@
 import type { AppContext } from "./context";
-import { processWorkerQueue, workerQueue } from "./jobs/queues";
-import { processImportJob } from "./modules/imports/service";
+import { processWorkerQueue, importWorkerQueue } from "./jobs/queues";
+import { processImportJob, resumeImports } from "./modules/imports/service";
 import { processDirty, queueOutdated, runFull } from "./modules/processing/service";
 
 const DIRTY_TICK_MS = 30_000;
+/** Matches the queues' stallInterval: a job is retried after missing about two heartbeats. */
+const STALL_CHECK_MS = 30_000;
 
 /**
  * Worker role: processes Bee-Queue jobs. Imports run one at a time (they're I/O and DB heavy);
@@ -11,9 +13,10 @@ const DIRTY_TICK_MS = 30_000;
  * incremental run (docs/09-processing.md#versions-and-runs).
  */
 export async function startWorker(ctx: AppContext): Promise<{ stop: () => Promise<void> }> {
-  const imports = workerQueue(ctx.config.redisUrl);
+  const imports = importWorkerQueue(ctx.config.redisUrl);
   imports.on("error", (err) => ctx.log.error({ err }, "import queue error"));
   imports.on("failed", (job, err) => ctx.log.error({ err, job: job.data }, "import job failed"));
+  imports.on("stalled", (jobId) => ctx.log.warn({ jobId }, "import job was cut short; running it again"));
   imports.process(1, async (job) => {
     ctx.log.info({ job: job.data }, "import job started");
     await processImportJob(ctx, job.data);
@@ -28,6 +31,13 @@ export async function startWorker(ctx: AppContext): Promise<{ stop: () => Promis
   });
 
   await Promise.all([imports.ready(), processing.ready()]);
+
+  // An import job whose worker went away (a restart mid-run) goes back in the queue instead of
+  // leaving its import stuck; analyse, run and undo each cope with running again.
+  imports.checkStalledJobs(STALL_CHECK_MS).catch((err: unknown) => ctx.log.warn({ err }, "stalled job check failed"));
+  // And one whose job is gone altogether gets it back.
+  const resumed = await resumeImports(ctx);
+  if (resumed > 0) ctx.log.info({ imports: resumed }, "checked unfinished imports for lost jobs");
 
   // Tracks never processed (or processed by an older pipeline, or still on the raw placeholder).
   const outdated = await queueOutdated(ctx);

@@ -10,9 +10,105 @@
     <link rel="icon" type="image/png" href="/favicon.png" sizes="48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // Mantine sets this once it loads; setting it now keeps the loading screen from flashing the wrong
+      // background. Same key and rules as Mantine's localStorage colour-scheme manager.
+      try {
+        var scheme = localStorage.getItem("mantine-color-scheme-value");
+        if (scheme !== "light" && scheme !== "dark")
+          scheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-mantine-color-scheme", scheme);
+      } catch (e) {}
+    </script>
+    <style>
+      /* The loading screen, shown below until the app renders and then by the app's own <PageLoader>. These
+         rules apply before Mantine's CSS has loaded, so colours carry fallbacks (Mantine 9's body colours). */
+      html {
+        background: #fff;
+      }
+      html[data-mantine-color-scheme="dark"] {
+        background: #242424;
+      }
+      /* Pinned to the middle of the window, not of its container, so it never moves between stages: this
+         page (before styles.css gives #root its height), the sign-in check, then a page's code loading
+         inside the shell. It lets clicks through to the shell around it. */
+      .app-loader {
+        /* Navy; a lighter navy in the dark scheme, where the deep one would vanish into the background. */
+        --app-loader-accent: #1c3166;
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+      }
+      html[data-mantine-color-scheme="dark"] .app-loader {
+        --app-loader-accent: #7b97d4;
+      }
+      /* By height, keeping the mark's own shape (it's taller than wide). */
+      .app-loader img {
+        display: block;
+        height: 72px;
+        width: auto;
+      }
+      .app-loader-bar {
+        position: relative;
+        width: 120px;
+        height: 3px;
+        border-radius: 3px;
+        overflow: hidden;
+        background: rgba(134, 142, 150, 0.2);
+      }
+      /* A comet that keeps streaming through the bar, visible from the first frame: a strip two bars wide,
+         patterned once per bar width, slid one bar width per cycle so it loops seamlessly. It moves by
+         transform, so it runs off the main thread and keeps going while the app's JS is being parsed. */
+      .app-loader-bar::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 200%;
+        background: linear-gradient(90deg, transparent 35%, var(--app-loader-accent) 88%, transparent) 0 0 / 50% 100%
+          repeat-x;
+        animation: app-loader-stream 1.1s linear infinite;
+      }
+      @keyframes app-loader-stream {
+        from {
+          transform: translateX(-50%);
+        }
+        to {
+          transform: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .app-loader-bar::after {
+          animation-duration: 3s;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="app-loader" role="status" aria-label="Loading">
+        <img src="/src/assets/logo-muted-128.png" alt="" width="107" height="128" />
+        <div class="app-loader-bar"></div>
+      </div>
+    </div>
+    <script>
+      // Run the bar on the page's own clock (time since navigation), as <PageLoader> does, so it streams on
+      // unbroken when the app swaps in its own copy, instead of starting over at each stage.
+      try {
+        document
+          .querySelector(".app-loader")
+          .getAnimations({ subtree: true })
+          .forEach(function (a) {
+            a.startTime = 0;
+          });
+      } catch (e) {}
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

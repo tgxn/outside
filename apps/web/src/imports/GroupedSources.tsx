@@ -2,12 +2,12 @@
 // shared date axis, coloured by group. Sources in a group share one track; any source can be moved
 // to another group, given its own track, or skipped.
 import { Badge, Box, Group, Paper, Select, Stack, Text, Tooltip } from "@mantine/core";
-import type { AnalysisSource, ImportAnalysis, Track } from "@outside/shared";
-import { formatCount } from "../format";
-import { sampleColor } from "../map/sampleColor";
+import { type AnalysisSource, DAY_MS, dayOf, type ImportAnalysis, type Track } from "@outside/shared";
+import { formatCount } from "../lib/format";
+import { sampleColor } from "../lib/colors";
 import { TargetPicker, type TargetState } from "./targets";
+import { NEUTRAL_GREY } from "../lib/colors";
 
-const DAY_MS = 86_400_000;
 export const OWN = "own";
 export const SKIP = "skip";
 
@@ -81,11 +81,11 @@ export function GroupedSources({
       ? "var(--mantine-color-gray-4)"
       : assign && groupIndex.has(assign)
         ? sampleColor(groupIndex.get(assign)!)
-        : "#868e96";
+        : NEUTRAL_GREY;
   const members = (gid: string) => sources.filter((s) => state.assign[s.key] === gid);
   const years: number[] = [];
   for (let y = year(start); y <= year(end); y++) years.push(y);
-  const yearPos = (y: number) => ((Date.UTC(y, 0, 1) / DAY_MS - start) / span) * 100;
+  const yearPos = (y: number) => ((dayOf(y, 0) - start) / span) * 100;
 
   return (
     <Stack gap="sm">

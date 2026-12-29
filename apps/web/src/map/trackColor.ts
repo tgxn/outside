@@ -1,9 +1,10 @@
 // Colouring tracks by speed or elevation, and finding the point under the cursor (hover marker).
 // Gradients are drawn as one short line per pair of points, each with its value, so MapLibre can
 // colour them with a data-driven `interpolate` (a `line-gradient` can only follow line progress).
-import type { PointOut } from "@outside/shared";
+import { isLineBreak, LINE_BREAK_GAP_MS, type PointOut } from "@outside/shared";
 import type { Feature, FeatureCollection, LineString, Position } from "geojson";
-import { LINE_GAP_MS } from "./geo";
+import { NO_DATA_COLOR } from "../lib/colors";
+import { distM } from "@outside/pipeline";
 
 export type ColorBy = "track" | "speed" | "elevation" | "activity";
 
@@ -31,7 +32,6 @@ export const SPEED_BANDS: [number, string][] = [
   [200, "#5f3dc4"],
 ];
 /** Stretches with no speed, altitude or activity: grey, the same in every colouring. */
-export const NO_DATA_COLOR = "#adb5bd";
 
 /** The top of the speed scale: faster is drawn (and labelled) as 200+. */
 export const SPEED_CAP_KMH = 200;
@@ -46,22 +46,16 @@ export function speedBandLabel(i: number): string {
 /** Elevation: low to high across the view's own range (5th–95th percentile). */
 export const ELEVATION_COLORS = ["#2b8a3e", "#82c91e", "#fcc419", "#f76707", "#c92a2a", "#862e9c"];
 
-const R = 6_371_000;
-export function distM(a: Position, b: Position): number {
-  const toRad = Math.PI / 180;
-  const dLat = (b[1]! - a[1]!) * toRad;
-  const dLon = (b[0]! - a[0]!) * toRad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1]! * toRad) * Math.cos(b[1]! * toRad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-}
+/** Metres between two [lon, lat] positions (the pipeline's great-circle distance). */
+const legM = (a: Position, b: Position): number => distM(a[1]!, a[0]!, b[1]!, b[0]!);
 
 /** Speed at a point in km/h: the reported speed, else implied by the previous point. */
 export function speedKmh(points: PointOut[], i: number): number | null {
   const p = points[i]!;
   if (p.spd !== null && p.spd >= 0) return p.spd * 3.6;
   const q = points[i - 1];
-  if (!q || p.ts - q.ts <= 0 || p.ts - q.ts > LINE_GAP_MS) return null;
-  return (distM([q.lon, q.lat], [p.lon, p.lat]) / ((p.ts - q.ts) / 1000)) * 3.6;
+  if (!q || p.ts - q.ts <= 0 || p.ts - q.ts > LINE_BREAK_GAP_MS) return null;
+  return (legM([q.lon, q.lat], [p.lon, p.lat]) / ((p.ts - q.ts) / 1000)) * 3.6;
 }
 
 /** [low, high] altitude over the shown points, ignoring the extreme 5% each side (GPS altitude is noisy). */
@@ -79,13 +73,13 @@ export function elevationDomain(pointSets: PointOut[][], extra: number[] = []): 
   return hi - lo < 10 ? [lo - 5, lo + 5] : [lo, hi];
 }
 
-/** Each pair of consecutive points as a short line carrying `v` (km/h or metres); gaps are skipped. */
+/** Each pair of consecutive points as a short line carrying `v` (km/h or metres); line breaks are skipped. */
 export function gradientFeatures(points: PointOut[], by: "speed" | "elevation"): FeatureCollection<LineString> {
   const features: Feature<LineString>[] = [];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!;
     const b = points[i]!;
-    if (b.ts - a.ts > LINE_GAP_MS) continue;
+    if (isLineBreak(a, b)) continue;
     const v = by === "speed" ? speedKmh(points, i) : b.alt !== null && a.alt !== null ? (a.alt + b.alt) / 2 : null;
     // No value (no altitude, or no speed to report or imply): still drawn, in NO_DATA_COLOR.
     features.push({
@@ -123,7 +117,7 @@ function modeRuns(
   for (let i = 1; i < coords.length; i++) {
     const a = coords[i - 1]!;
     const b = coords[i]!;
-    if (b.ts - a.ts > LINE_GAP_MS) {
+    if (isLineBreak(a, b)) {
       flush();
       cur = [];
       curMode = null;
@@ -225,7 +219,7 @@ export function lineSpeedFeatures(fc: FeatureCollection): FeatureCollection<Line
         if (dt <= 0) continue;
         features.push({
           type: "Feature",
-          properties: { v: (distM(a, b) / dt) * 3.6 },
+          properties: { v: (legM(a, b) / dt) * 3.6 },
           geometry: {
             type: "LineString",
             coordinates: [
@@ -267,20 +261,6 @@ export interface Snap {
   mode?: string;
   /** Altitude (m): the loaded point's, or the day-line vertex's (elevation colouring). */
   alt: number | null;
-}
-
-/** The band a speed falls in (index into SPEED_BANDS). */
-export function speedBand(kmh: number): number {
-  let i = 0;
-  while (i + 1 < SPEED_BANDS.length && kmh >= SPEED_BANDS[i + 1]![0]) i++;
-  return i;
-}
-
-/** The elevation colour for an altitude, as the map draws it. */
-export function elevationColor(alt: number, domain: [number, number] | null): string {
-  const [lo, hi] = domain ?? [0, 100];
-  const f = Math.min(1, Math.max(0, (alt - lo) / (hi - lo || 1)));
-  return ELEVATION_COLORS[Math.round(f * (ELEVATION_COLORS.length - 1))]!;
 }
 
 /** Nearest point by ground distance (cheap equirectangular approximation). */
@@ -326,7 +306,7 @@ export function nearestVertex(
           lon: c[0]!,
           lat: c[1]!,
           ts: c[2] ?? 0,
-          speed: n && dt > 0 ? (distM(c, n) / dt) * 3.6 : null,
+          speed: n && dt > 0 ? (legM(c, n) / dt) * 3.6 : null,
           alt: typeof c[3] === "number" ? c[3] : null,
         };
       }

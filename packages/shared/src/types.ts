@@ -2,16 +2,27 @@
 // Conventions (docs/adr/0005-ids-and-time.md): ids are UUIDv7 strings, times are epoch ms UTC,
 // units are metres, m/s, degrees and %.
 
+import type { HealthMetric } from "./metrics";
+
 export type Role = "admin" | "user";
 export type TrackSourceType = "phone" | "import" | "ha" | "vehicle" | "watch" | "manual";
 export type PointSource = "gps" | "fused" | "network" | "wifi" | "cell" | "passive" | "manual" | "unknown";
 export type NetworkType = "wifi" | "cell" | "none";
-export type TrackAccess = "owner" | "write" | "read";
+/** Shares are read-only (docs/adr/0023-read-only-shares.md): only the owner changes a track. */
+export type TrackAccess = "owner" | "read";
 export type TrackerMode = "off" | "significant" | "move" | "auto";
-export type UploadPolicy = "auto" | "interval" | "wifi" | "charging" | "manual";
+/** When the phone uploads (docs/07-mobile-app.md#upload). `daily`: once a day, not after each fix. */
+export type UploadPolicy = "auto" | "daily" | "wifi" | "charging" | "manual";
 
 export type ApiErrorCode =
-  "validation_failed" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "payload_too_large" | "internal";
+  | "validation_failed"
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "conflict"
+  | "payload_too_large"
+  | "rate_limited"
+  | "internal";
 
 export interface ApiErrorBody {
   error: { code: ApiErrorCode; message: string; details?: unknown };
@@ -49,6 +60,12 @@ export interface LoginRequest {
 export interface MeResponse {
   user: User;
   device: Device | null;
+  /** What your shares show unless one has its own choice (`SHARE_OPTIONS` keys). */
+  shareFields: string[];
+}
+
+export interface UpdateMeRequest {
+  shareFields: string[];
 }
 
 export interface CreateUserRequest {
@@ -110,15 +127,20 @@ export interface TrackContents {
   /** The active processed version (null while the track has only raw points). */
   version: { id: string; status: string; pipelineVersion: string; createdAt: number } | null;
   /** Imported visits and trips, plus the active version's own (source "pipeline"). */
-  segments: { source: "pipeline" | "google" | "manual"; kind: "stay" | "move"; count: number }[];
+  segments: { source: "pipeline" | "import"; kind: "stay" | "move"; count: number }[];
   /** Distinct places among the visits. */
   placesVisited: number;
   /** Workouts (GPX, FIT, TCX, Strava). */
   activities: number;
+  /** Phone and watch readings (battery, network, air pressure, …); null if the share shows none. */
+  readings: number | null;
   /** Days with data per year (from the day summaries; raw points while the track has none). */
   years: { year: number; days: number; points: number; distanceM: number | null }[];
-  /** Imports that wrote to this track, newest first. Live uploads have no import. */
-  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[];
+  /**
+   * Imports that wrote to this track, newest first; null if the share doesn't show them. Live uploads
+   * have no import.
+   */
+  imports: { id: string; label: string; createdAt: number; points: number; segments: number }[] | null;
   /** Points that came from a device or the API rather than an import. */
   livePoints: number;
 }
@@ -142,7 +164,108 @@ export interface UpdateTrackRequest {
 export interface TrackAccessEntry {
   userId: string;
   username: string;
-  access: "read" | "write";
+  /** What this share shows besides the basics (`SHARE_OPTIONS` keys); null follows your default. */
+  fields: string[] | null;
+}
+
+export interface ShareTrackRequest {
+  userId: string;
+  fields: string[] | null;
+}
+
+// ---------- track export (docs/adr/0020-track-export-format.md) ----------
+
+/**
+ * An Outside track export (`GET /tracks/:id/export`), read back by the `outside-track` importer.
+ * The server writes the members in this order, header first and points last, so readers can stream
+ * it in one pass. Points are `IngestPoint`s, the same shape as live ingest.
+ */
+export interface TrackExportFile {
+  format: "outside-track";
+  version: 1;
+  exportedAt: number;
+  /** Server version that wrote it. */
+  generator: string;
+  track: TrackExportTrack;
+  overrides: TrackExportOverride[];
+  activities: TrackExportActivity[];
+  /** Imported visits and trips (processing's own are rebuilt by the importing server). */
+  segments: TrackExportSegment[];
+  /** Health records its workouts brought (older files have them in `points[].metrics`). */
+  health?: HealthRecordData[];
+  /** Phone and watch readings (older files have them on the points). */
+  readings?: DeviceReading[];
+  points: IngestPoint[];
+}
+
+export interface TrackExportTrack {
+  /** The track's id on the server that exported it. */
+  id: string;
+  name: string;
+  sourceType: TrackSourceType;
+  color: string;
+  icon: string | null;
+  /** Informational "created from" key. */
+  originKey: string | null;
+  /** Import source keys routed to this track, so later imports of the same sources find it. */
+  origins: string[];
+  processing: ProcessingConfig;
+  haPublish: boolean;
+  pointCount: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  createdAt: number;
+}
+
+export interface TrackExportOverride {
+  fromTs: number;
+  toTs: number;
+  action: "exclude" | "include";
+  note: string | null;
+}
+
+export interface TrackExportActivity {
+  externalId: string | null;
+  name: string | null;
+  sport: string;
+  startTs: number;
+  endTs: number;
+  distanceM: number | null;
+  durationS: number | null;
+  movingS: number | null;
+  elevationGainM: number | null;
+  stats: Record<string, unknown> | null;
+  sourceFile: string | null;
+}
+
+export interface TrackExportSegment {
+  /** Files from Outside 0.3 and earlier say "google"; the importer doesn't read it. */
+  source: "import";
+  kind: "stay" | "move";
+  startTs: number;
+  endTs: number;
+  /** GeoJSON geometry. */
+  geom: { type: string; coordinates: unknown } | null;
+  mode: string | null;
+  modeConfidence: number | null;
+  distanceM: number | null;
+  stats: Record<string, unknown> | null;
+  /** The visited place, whole. */
+  place: TrackExportPlace | null;
+}
+
+export interface TrackExportPlace {
+  name: string;
+  notes: string | null;
+  /** A point on the place (its centre for a point place). */
+  lat: number;
+  lon: number;
+  radiusM: number | null;
+  source: string;
+  externalIds: Record<string, string> | null;
+  details: Record<string, unknown> | null;
+  sourceTs: number | null;
+  style: ItemStyle | null;
 }
 
 /** Minimal user listing any user can see, for choosing who to share a track with. */
@@ -154,6 +277,29 @@ export interface UserDirectoryEntry {
 
 // ---------- devices ----------
 
+/** Whether a health metric is read from Health Connect, and which of its sources are sent. */
+export interface HealthChoice {
+  on: boolean;
+  /** App package names, and `PHONE_SOURCE` for the phone's own step counter. */
+  sources: string[];
+}
+
+/** What the phone records and sends besides its location (docs/07-mobile-app.md#what-the-phone-sends). */
+export interface CollectConfig {
+  battery: boolean;
+  network: boolean;
+  pressure: boolean;
+  /** Take readings this often while the phone is still; 0 = only with a fix. */
+  stillMinutes: number;
+  health: {
+    steps: HealthChoice;
+    hr: HealthChoice;
+    /** Read what Health Connect has from before the last 30 days too. */
+    history: boolean;
+    send: "hourly" | "daily" | "manual";
+  };
+}
+
 export interface DeviceConfig {
   mode: TrackerMode;
   modes: {
@@ -164,6 +310,7 @@ export interface DeviceConfig {
   upload: { policy: UploadPolicy; minIntervalS: number; batchSize: number };
   retainSentDays: number;
   heartbeatMinutes: number;
+  collect: CollectConfig;
 }
 
 export interface DeviceStatus {
@@ -266,6 +413,7 @@ export interface IngestPoint {
   net?: NetworkType;
   act?: string;
   actConf?: number;
+  /** Other readings taken with the fix (air pressure, a watch's temperature), by registry key. */
   metrics?: Record<string, number>;
   extra?: Record<string, unknown>;
 }
@@ -275,7 +423,58 @@ export interface IngestBatch {
   points: IngestPoint[];
 }
 
+/** Values by registry key (`METRICS`): `{ batt: 81, chg: false, net: "wifi", pressure: 1013.2 }`. */
+export type ReadingData = Record<string, number | string | boolean>;
+
+/**
+ * The phone (or watch) at one moment (`device_readings`). One taken with a fix has the fix's time; one
+ * taken while the phone was still stands on its own.
+ */
+export interface DeviceReading {
+  ts: number;
+  data: ReadingData;
+}
+
+export interface IngestReadingsBatch {
+  readings: DeviceReading[];
+}
+
+/**
+ * A health record as its source has it (docs/adr/0022): one `value` for the whole span (steps), or a
+ * series inside it (heart rate): `values[i]` measured at `startTs + offsetsMs[i]`.
+ */
+export interface HealthRecordData {
+  metric: HealthMetric;
+  /** The source's own id for the record: sending it again changes nothing. */
+  externalId: string;
+  /** The app or device that measured it, when known. */
+  origin?: string | null;
+  startTs: number;
+  endTs: number;
+  value?: number | null;
+  offsetsMs?: number[] | null;
+  values?: number[] | null;
+}
+
+export interface IngestHealthRecord extends HealthRecordData {
+  /** When the source last changed it: a newer edit replaces the stored record. */
+  modifiedAt?: number;
+}
+
+export interface IngestHealthBatch {
+  records: IngestHealthRecord[];
+}
+
 export type IngestRejectReason = "invalid" | "not_finite" | "lat_range" | "lon_range" | "ts_future" | "ts_ancient";
+
+/** `POST /ingest/readings` and `POST /ingest/health` (`updated`: edits that replaced a stored record). */
+export interface IngestDataResult {
+  accepted: number;
+  updated: number;
+  duplicates: number;
+  rejected: { index: number; reason: IngestRejectReason }[];
+  configRev: number;
+}
 
 export interface IngestResult {
   accepted: number;
@@ -299,6 +498,7 @@ export interface PointOut {
 }
 
 /** `GET /points/detail?track&ts`: everything known about one point, for the map's point popup. */
+/** On a shared track, what the share doesn't show is null (or missing, for readings). */
 export interface PointDetail {
   trackId: string;
   /** The raw point's time (the nearest to the asked time, within an hour). */
@@ -313,15 +513,15 @@ export interface PointDetail {
     spd: number | null;
     brg: number | null;
     src: string | null;
-    batt: number | null;
-    chg: boolean | null;
-    net: string | null;
     act: string | null;
     actConf: number | null;
-    receivedAt: number;
-    metrics: Record<string, number> | null;
+    receivedAt: number | null;
     extra: Record<string, unknown> | null;
   };
+  /** Each reading key's value nearest the point (within 30 min), with the time it was taken. */
+  readings: { key: string; value: number | string | boolean; ts: number }[];
+  /** Your own heart rate, cadence and power nearest the point (within 5 min), per origin. Never shared. */
+  health: { metric: HealthMetric; value: number; ts: number; origin: string | null }[];
   /** The active version's point at this time (null when cleaning dropped it, or there's no version). */
   processed: { lat: number; lon: number; spd: number | null; state: string | null; shiftM: number } | null;
   /** Why the active version flagged or dropped this point. */
@@ -339,7 +539,7 @@ export interface PointDetail {
     placeName: string | null;
     distanceM: number | null;
   } | null;
-  /** The import that brought this point (null for live uploads). */
+  /** The import that brought this point (null for live uploads, or if the share doesn't show it). */
   import: { id: string; label: string; createdAt: number } | null;
 }
 
@@ -357,7 +557,7 @@ export interface PointsResponse {
 export interface RawPointOut extends PointOut {
   act: string | null;
   actConf: number | null;
-  receivedAt: number;
+  receivedAt: number | null;
   extra: Record<string, unknown> | null;
 }
 
@@ -375,6 +575,33 @@ export interface RawPointsResponse {
   versionId: string | null;
   points: RawPointOut[];
   flags: PointFlagOut[];
+}
+
+/** `GET /readings?track&from&to` (up to 7 days). */
+export interface ReadingsResponse {
+  trackId: string;
+  readings: DeviceReading[];
+}
+
+// ---------- health data (yours only; docs/06-api.md#health-data) ----------
+
+export type HealthSource = "health-connect" | "import";
+
+export interface HealthRecord extends Required<HealthRecordData> {
+  id: string;
+  source: HealthSource;
+}
+
+/** `GET /health-data/summary`: what is stored, per metric and where it came from. */
+export interface HealthSummaryRow {
+  metric: HealthMetric;
+  source: HealthSource;
+  origin: string | null;
+  records: number;
+  /** Values: one per record, or every one in its series. */
+  values: number;
+  firstTs: number;
+  lastTs: number;
 }
 
 // ---------- processing (docs/09-processing.md) ----------
@@ -452,9 +679,9 @@ export interface ListResponse<T> {
   items: T[];
 }
 
-// ---------- offline sync (places, notes, tags) — docs/06-api.md#sync, docs/adr/0012 ----------
+// ---------- offline sync (places, notes, collections, folders) — docs/06-api.md#sync, docs/adr/0012 ----------
 
-export type SyncEntity = "place" | "note" | "tag" | "tag_group";
+export type SyncEntity = "place" | "note" | "collection" | "folder";
 
 export interface GeoPoint {
   type: "Point";
@@ -473,7 +700,7 @@ export interface PlaceData {
   radiusM?: number | null;
   source?: string;
   externalIds?: Record<string, string> | null;
-  tagIds?: string[];
+  collectionIds?: string[];
   /** Pulled only: the web sets it, and a push without it leaves it alone. */
   style?: ItemStyle | null;
 }
@@ -484,31 +711,31 @@ export interface NoteData {
   title?: string | null;
   body?: string | null;
   placeId?: string | null;
-  tagIds?: string[];
+  collectionIds?: string[];
   /** Pulled only, like PlaceData.style. */
   style?: ItemStyle | null;
 }
 
 /** A collection. */
-export interface TagData {
+export interface CollectionData {
   name: string;
   color?: string | null;
   /** Default marker for its points (null/absent = dot). */
   icon?: MarkerIcon | null;
   /** Its folder. */
-  groupId?: string | null;
+  folderId?: string | null;
   /** Pulled only: description, default style and system role are edited on the web. */
   description?: string | null;
   style?: ItemStyle | null;
   system?: CollectionSystem | null;
 }
 
-export interface TagGroupData {
+export interface FolderData {
   name: string;
   color?: string | null;
 }
 
-export type SyncData = PlaceData | NoteData | TagData | TagGroupData;
+export type SyncData = PlaceData | NoteData | CollectionData | FolderData;
 
 /** A change made on a client (id is a client-generated UUIDv7; updatedAt is the client edit time). */
 export interface SyncChangeIn {
@@ -546,7 +773,7 @@ export interface SyncPullResult {
 // ---------- imports (docs/08-importers.md) ----------
 
 export type ImportStatus = "uploaded" | "analysing" | "ready" | "running" | "done" | "failed" | "cancelled" | "undone";
-export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features";
+export type ImportRecordKind = "points" | "segments" | "activities" | "places" | "features" | "readings" | "health";
 
 /** One field of an importer's options form (rendered generically by the web). */
 export interface ImporterOption {
@@ -631,8 +858,8 @@ export interface RunSection {
   skip?: boolean;
   /** sourceKey → target. Unmapped sources get a new track named after the source. */
   mapping: Record<string, SourceTarget>;
-  /** Target for records without a source of their own. */
-  defaultTarget?: SourceTarget;
+  /** Target for records without a source of their own: never a new track (docs/adr/0016-tracks-hold-points.md). */
+  defaultTarget?: Extract<SourceTarget, { kind: "existing" | "skip" }>;
   options: Record<string, string | number | boolean>;
 }
 
@@ -690,9 +917,9 @@ export interface InboxEntry {
 }
 
 // ---------- collections (docs/adr/0018-tracks-and-collections.md) ----------
-// A collection is a tag and a folder is a tag group, the rows phones already sync. Its points are places
-// and notes (tag_ids membership, so one point can be in several collections); its lines and areas are
-// features that belong to it alone. Web edits bump seq, so /sync carries them to phones.
+// Collections and folders sync to phones. A collection's points are places and notes (collection_ids
+// membership, so one point can be in several collections); its lines and areas are features that belong to
+// it alone. Web edits bump seq, so /sync carries them to phones.
 
 /** Markers for points (places, notes): a dot, a pin, or a coloured disc with a symbol (like My Maps). */
 export const MARKER_ICONS = [
@@ -752,9 +979,9 @@ export interface Collection {
   icon: MarkerIcon | null;
   /** The rest of the default style: size, opacity, width. */
   style: ItemStyle | null;
-  /** Its folder (a tag group). */
-  groupId: string | null;
-  groupName: string | null;
+  /** Its folder. */
+  folderId: string | null;
+  folderName: string | null;
   system: CollectionSystem | null;
   placeCount: number;
   noteCount: number;
@@ -770,7 +997,7 @@ export interface Folder {
   id: string;
   name: string;
   color: string | null;
-  mapCount: number;
+  collectionCount: number;
   placeCount: number;
 }
 
@@ -792,7 +1019,7 @@ export interface PlaceRow {
   lon: number;
   source: string;
   /** The collections it's in. */
-  tagIds: string[];
+  collectionIds: string[];
   /** When the source says it was saved, reviewed or labelled (null: it doesn't say). */
   ts: number | null;
   /** Its own style (null: it follows its collection). */
@@ -816,8 +1043,9 @@ export interface PlaceListResponse {
 
 export interface PlaceListQuery {
   q?: string;
-  tag?: string;
-  tagGroup?: string;
+  /** A collection id, or `none` for places in none. */
+  collection?: string;
+  folder?: string;
   /** `google-visit` (visited places) only appears when asked for here. */
   source?: string;
   offset?: number;
@@ -829,7 +1057,7 @@ export interface CreatePlaceRequest {
   notes?: string | null;
   lat: number;
   lon: number;
-  tagIds?: string[];
+  collectionIds?: string[];
 }
 
 export interface UpdatePlaceRequest {
@@ -842,7 +1070,7 @@ export interface UpdatePlaceRequest {
 }
 
 /** Bulk collection membership: every place gains `add` and loses `remove`. */
-export interface PlaceTagsRequest {
+export interface PlaceCollectionsRequest {
   placeIds: string[];
   add?: string[];
   remove?: string[];
@@ -851,7 +1079,7 @@ export interface PlaceTagsRequest {
 }
 
 /** What a bulk membership change did: rows changed, and rows left in their only collection. */
-export interface TagsResult {
+export interface MembershipResult {
   updated: number;
   kept: number;
 }
@@ -867,7 +1095,7 @@ export interface NoteRow {
   lon: number;
   placeId: string | null;
   /** The collections it's in. */
-  tagIds: string[];
+  collectionIds: string[];
   style: ItemStyle | null;
   createdAt: number;
   updatedAt: number;
@@ -881,8 +1109,8 @@ export interface NoteListResponse {
 export interface NoteListQuery {
   q?: string;
   /** A collection id, or `none` for notes in none. */
-  tag?: string;
-  tagGroup?: string;
+  collection?: string;
+  folder?: string;
   offset?: number;
   limit?: number;
 }
@@ -894,7 +1122,7 @@ export interface CreateNoteRequest {
   lon: number;
   /** Defaults to now. */
   ts?: number;
-  tagIds?: string[];
+  collectionIds?: string[];
 }
 
 export interface UpdateNoteRequest {
@@ -906,7 +1134,7 @@ export interface UpdateNoteRequest {
   style?: ItemStyle | null;
 }
 
-export interface NoteTagsRequest {
+export interface NoteCollectionsRequest {
   noteIds: string[];
   add?: string[];
   remove?: string[];
@@ -916,7 +1144,7 @@ export interface NoteTagsRequest {
 /** A line or area of a collection. */
 export interface FeatureRow {
   id: string;
-  tagId: string;
+  collectionId: string;
   kind: "line" | "area" | "point";
   /** GeoJSON geometry type (LineString, MultiPolygon, …). */
   geometryType: string;
@@ -941,7 +1169,7 @@ export interface FeatureListResponse {
 
 export interface UpdateFeatureRequest {
   /** Move it to another collection. */
-  tagId?: string;
+  collectionId?: string;
   style?: ItemStyle | null;
 }
 
@@ -953,9 +1181,9 @@ export interface StyleRequest {
   style: ItemStyle | null;
 }
 
-export interface CreateTagRequest {
+export interface CreateCollectionRequest {
   name: string;
-  groupId?: string | null;
+  folderId?: string | null;
   description?: string | null;
   color?: string | null;
   icon?: MarkerIcon | null;
@@ -963,14 +1191,14 @@ export interface CreateTagRequest {
   style?: ItemStyle | null;
 }
 
-export type UpdateTagRequest = Partial<CreateTagRequest>;
+export type UpdateCollectionRequest = Partial<CreateCollectionRequest>;
 
-export interface TagGroupRequest {
+export interface FolderRequest {
   name?: string;
   color?: string | null;
 }
 
-/** GeoJSON returned by /tags/:id/geojson and /places. */
+/** GeoJSON returned by /collections/:id/geojson and /places. */
 export interface GeoFeatureCollection {
   type: "FeatureCollection";
   features: {
@@ -991,8 +1219,8 @@ export interface SegmentOut {
   mode: string | null;
   distanceM: number | null;
   placeName: string | null;
-  /** "pipeline" (the active processed version), "google" (imported) or "manual". */
-  source: "pipeline" | "google" | "manual";
+  /** "pipeline" (the active processed version) or "import" (imported visits and trips). */
+  source: "pipeline" | "import";
 }
 
 export interface DayCount {

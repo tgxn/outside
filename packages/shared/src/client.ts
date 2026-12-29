@@ -1,5 +1,6 @@
 // Typed fetch client for /api/v1, shared by web and mobile.
 import { API_PREFIX, CLIENT_HEADER } from "./constants";
+import type { HealthMetric } from "./metrics";
 import type {
   ApiErrorBody,
   ApiErrorCode,
@@ -13,30 +14,28 @@ import type {
   NoteListQuery,
   NoteListResponse,
   NoteRow,
-  NoteTagsRequest,
+  NoteCollectionsRequest,
   StyleRequest,
-  TagsResult,
+  MembershipResult,
   UpdateFeatureRequest,
   UpdateNoteRequest,
   CreatePlaceRequest,
-  CreateTagRequest,
+  CreateCollectionRequest,
   CreateOverrideRequest,
   CreateDeviceResult,
-  CreateTrackRequest,
   CreateUserRequest,
   Device,
   DeviceConfig,
   DeviceConfigResponse,
   DeviceLoginRequest,
-  DeviceStatus,
   DayCount,
   GeoFeatureCollection,
-  Health,
+  HealthRecord,
+  HealthSource,
+  HealthSummaryRow,
   ImportDto,
   ImporterInfo,
   InboxEntry,
-  IngestBatch,
-  IngestResult,
   LinesResponse,
   Lod,
   ListResponse,
@@ -48,16 +47,18 @@ import type {
   PlaceListQuery,
   PlaceListResponse,
   PlaceRow,
-  PlaceTagsRequest,
+  PlaceCollectionsRequest,
   PairRequest,
   PairResult,
   PointsResponse,
   ProcessingConfig,
   RawPointsResponse,
+  ReadingsResponse,
   RunImportRequest,
   SegmentOut,
   SetupRequest,
   SetupStatus,
+  ShareTrackRequest,
   SyncPullResult,
   SyncPushRequest,
   SyncPushResult,
@@ -70,8 +71,9 @@ import type {
   TrackVersion,
   UpdateDeviceRequest,
   UpdatePlaceRequest,
-  UpdateTagRequest,
-  TagGroupRequest,
+  UpdateCollectionRequest,
+  FolderRequest,
+  UpdateMeRequest,
   UpdateTrackRequest,
   UpdateUserRequest,
   User,
@@ -148,14 +150,13 @@ export class ApiClient {
 
   // ---- typed endpoint groups ----
 
-  health = () => this.get<Health>("/health");
-
   auth = {
     setupStatus: () => this.get<SetupStatus>("/auth/setup"),
     setup: (b: SetupRequest) => this.post<MeResponse>("/auth/setup", b),
     login: (b: LoginRequest) => this.post<MeResponse>("/auth/login", b),
     logout: () => this.post<void>("/auth/logout"),
     me: () => this.get<MeResponse>("/auth/me"),
+    updateMe: (b: UpdateMeRequest) => this.patch<MeResponse>("/auth/me", b),
     changePassword: (b: { currentPassword: string; newPassword: string }) => this.post<void>("/auth/password", b),
     deviceLogin: (b: DeviceLoginRequest) => this.post<PairResult>("/auth/device-login", b),
   };
@@ -173,12 +174,14 @@ export class ApiClient {
     get: (id: string) => this.get<Track>(`/tracks/${id}`),
     /** What a track holds: points, visits and trips, days per year, the imports that wrote to it. */
     contents: (id: string) => this.get<TrackContents>(`/tracks/${id}/contents`),
-    create: (b: CreateTrackRequest) => this.post<Track>("/tracks", b),
     update: (id: string, b: UpdateTrackRequest) => this.patch<Track>(`/tracks/${id}`, b),
     remove: (id: string, confirm: string) => this.del<void>(`/tracks/${id}`, { confirm }),
+    /** Download URL of the track as an Outside track export (`TrackExportFile`). Owner only. */
+    exportUrl: (id: string) => this.url(`/tracks/${id}/export`),
     access: (id: string) => this.get<ListResponse<TrackAccessEntry>>(`/tracks/${id}/access`),
-    setAccess: (id: string, userId: string, access: "read" | "write" | null) =>
-      this.put<void>(`/tracks/${id}/access`, { userId, access }),
+    /** Share with a user, or change what their share shows. */
+    share: (id: string, b: ShareTrackRequest) => this.put<void>(`/tracks/${id}/access`, b),
+    unshare: (id: string, userId: string) => this.del<void>(`/tracks/${id}/access/${userId}`),
     processing: (id: string) => this.get<TrackProcessing>(`/tracks/${id}/processing`),
     /** Saves the config (bumps processing_rev) and queues a full re-run. */
     setProcessing: (id: string, config: ProcessingConfig) =>
@@ -206,13 +209,10 @@ export class ApiClient {
     remove: (id: string) => this.del<void>(`/devices/${id}`),
   };
 
+  /** The paired phone's own endpoints (the tracker uploads and reports status itself, natively). */
   device = {
-    config: () => this.get<DeviceConfigResponse>("/device/config"),
     saveConfig: (config: Partial<DeviceConfig>) => this.patch<DeviceConfigResponse>("/device/config", { config }),
-    heartbeat: (b: DeviceStatus) => this.post<void>("/device/heartbeat", b),
   };
-
-  ingest = (b: IngestBatch) => this.post<IngestResult>("/ingest/points", b);
 
   points = (q: { track: string; from: number; to: number; raw?: boolean; version?: string }) =>
     this.get<PointsResponse>("/points", { ...q, raw: q.raw ? 1 : undefined });
@@ -223,6 +223,19 @@ export class ApiClient {
   /** Raw points with every field, plus the flags a version gave them (the processing editor). */
   rawPoints = (q: { track: string; from: number; to: number; version?: string }) =>
     this.get<RawPointsResponse>("/points", { ...q, raw: 1, detail: 1 });
+
+  /** Phone and watch readings on a track (up to 7 days). */
+  readings = (q: { track: string; from: number; to: number }) => this.get<ReadingsResponse>("/readings", q);
+
+  /** Your own health data (never another user's). */
+  health = {
+    records: (q: { metrics?: HealthMetric[]; from: number; to: number }) =>
+      this.get<ListResponse<HealthRecord>>("/health-data", { ...q, metrics: q.metrics?.join(",") }),
+    summary: () => this.get<ListResponse<HealthSummaryRow>>("/health-data/summary"),
+    /** Deletes one metric from one source and origin (one row of the summary). */
+    remove: (q: { metric: HealthMetric; source: HealthSource; origin: string | null }) =>
+      this.del<{ deleted: number }>("/health-data", { ...q, origin: q.origin ?? undefined, confirm: 1 }),
+  };
 
   live = {
     current: () => this.get<ListResponse<LivePosition>>("/live"),
@@ -238,72 +251,73 @@ export class ApiClient {
 
   imports = {
     list: () => this.get<ListResponse<ImportDto>>("/imports"),
-    get: (id: string) => this.get<ImportDto>(`/imports/${id}`),
     /** Uploads go through multipart (see the web's XHR uploader); this is the admin inbox variant. */
     fromInbox: (inboxPath: string) => this.post<ImportDto>("/imports", { inboxPath }),
     inbox: () => this.get<ListResponse<InboxEntry>>("/imports/inbox"),
     run: (id: string, b: RunImportRequest) => this.post<ImportDto>(`/imports/${id}/run`, b),
+    /** Stops it; a run takes back what it had written. */
     cancel: (id: string) => this.post<ImportDto>(`/imports/${id}/cancel`),
+    /** A cancelled import back to ready, to run again with other choices. */
+    retry: (id: string) => this.post<ImportDto>(`/imports/${id}/retry`),
     /** Undo: deletes everything the import wrote. */
     undo: (id: string) => this.del<ImportDto>(`/imports/${id}/data`),
+    /** Removes the record (undone, cancelled, or failed before it ran). */
+    remove: (id: string) => this.del<void>(`/imports/${id}`),
     uploadUrl: () => this.url("/imports"),
   };
 
-  /** Collections (tags) and folders (tag groups), with counts. */
-  collections = () => this.get<CollectionsResponse>("/tags");
+  /** Collections and their folders, with counts. */
+  collections = {
+    list: () => this.get<CollectionsResponse>("/collections"),
+    /** One collection's places, notes, lines and areas, each with its own style where it has one. */
+    geojson: (id: string) => this.get<GeoFeatureCollection>(`/collections/${id}/geojson`),
+    create: (b: CreateCollectionRequest) => this.post<Collection>("/collections", b),
+    update: (id: string, b: UpdateCollectionRequest) => this.patch<Collection>(`/collections/${id}`, b),
+    /** The collection goes with its lines and areas; its places and notes stay (in their other collections). */
+    remove: (id: string) => this.del<void>(`/collections/${id}`),
+    /** Everything in this collection moves to `into`, then this one is deleted. */
+    merge: (id: string, into: string) => this.post<Collection>(`/collections/${id}/merge`, { into }),
+  };
 
-  /** One collection's places, notes, lines and areas, each with its own style where it has one. */
-  collectionGeojson = (id: string) => this.get<GeoFeatureCollection>(`/tags/${id}/geojson`);
+  /** Folders of collections. */
+  folders = {
+    create: (b: FolderRequest & { name: string }) => this.post<Folder>("/folders", b),
+    update: (id: string, b: FolderRequest) => this.patch<Folder>(`/folders/${id}`, b),
+    /** The folder goes; its collections stay, outside any folder. */
+    remove: (id: string) => this.del<void>(`/folders/${id}`),
+  };
 
-  /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
-  places = (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q);
-
-  /** Places in collections (the map's GeoJSON is `places` / `collectionGeojson`). */
-  managePlaces = {
+  /** Places in collections. */
+  places = {
+    /** One place or note as GeoJSON (the map's `?place=` / `?note=`). */
+    geojson: (q: { place?: string; note?: string }) => this.get<GeoFeatureCollection>("/places", q),
     list: (q: PlaceListQuery) => this.get<PlaceListResponse>("/places/list", { ...q }),
     get: (id: string) => this.get<PlaceDetail>(`/places/${id}`),
     create: (b: CreatePlaceRequest) => this.post<PlaceRow>("/places", b),
     update: (id: string, b: UpdatePlaceRequest) => this.patch<PlaceRow>(`/places/${id}`, b),
     remove: (id: string) => this.del<void>(`/places/${id}`),
     /** Add places to, or remove them from, collections in bulk. */
-    setTags: (b: PlaceTagsRequest) => this.post<TagsResult>("/places/tags", b),
+    setCollections: (b: PlaceCollectionsRequest) => this.post<MembershipResult>("/places/collections", b),
   };
 
   notes = {
     list: (q: NoteListQuery) => this.get<NoteListResponse>("/notes/list", { ...q }),
-    get: (id: string) => this.get<NoteRow>(`/notes/${id}`),
     create: (b: CreateNoteRequest) => this.post<NoteRow>("/notes", b),
     update: (id: string, b: UpdateNoteRequest) => this.patch<NoteRow>(`/notes/${id}`, b),
     remove: (id: string) => this.del<void>(`/notes/${id}`),
-    setTags: (b: NoteTagsRequest) => this.post<TagsResult>("/notes/tags", b),
+    setCollections: (b: NoteCollectionsRequest) => this.post<MembershipResult>("/notes/collections", b),
   };
 
   /** A collection's lines and areas. */
   features = {
-    list: (q: { tag: string; offset?: number; limit?: number }) => this.get<FeatureListResponse>("/features/list", q),
+    list: (q: { collection: string; offset?: number; limit?: number }) =>
+      this.get<FeatureListResponse>("/features/list", q),
     update: (id: string, b: UpdateFeatureRequest) => this.patch<FeatureRow>(`/features/${id}`, b),
     remove: (id: string) => this.del<void>(`/features/${id}`),
   };
 
   /** Set or clear the own style of many places, notes and features at once. */
   styles = (b: StyleRequest) => this.post<{ updated: number }>("/styles", b);
-
-  tags = {
-    create: (b: CreateTagRequest) => this.post<Collection>("/tags", b),
-    update: (id: string, b: UpdateTagRequest) => this.patch<Collection>(`/tags/${id}`, b),
-    /** The collection goes with its lines and areas; its places and notes stay (in their other maps). */
-    remove: (id: string) => this.del<void>(`/tags/${id}`),
-    /** Everything in this collection moves to `into`, then this one is deleted. */
-    merge: (id: string, into: string) => this.post<Collection>(`/tags/${id}/merge`, { into }),
-  };
-
-  /** Folders of collections. */
-  tagGroups = {
-    create: (b: TagGroupRequest & { name: string }) => this.post<Folder>("/tag-groups", b),
-    update: (id: string, b: TagGroupRequest) => this.patch<Folder>(`/tag-groups/${id}`, b),
-    /** The folder goes; its collections stay, outside any folder. */
-    remove: (id: string) => this.del<void>(`/tag-groups/${id}`),
-  };
 
   segments = (q: { track: string; from: number; to: number; source?: "imported" | "pipeline" | "all" }) =>
     this.get<ListResponse<SegmentOut>>("/segments", q);

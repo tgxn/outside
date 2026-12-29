@@ -1,4 +1,5 @@
 // Create/edit a note or place. Saved locally first; synced in the background.
+import { DEFAULT_PLACE_RADIUS_M } from "@outside/shared";
 import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, ScrollView, StyleSheet } from "react-native";
@@ -16,7 +17,7 @@ export default function EditScreen() {
 
   const [title, setTitle] = useState(existingNote?.title ?? existingPlace?.name ?? "");
   const [body, setBody] = useState(existingNote?.body ?? existingPlace?.notes ?? "");
-  const [radius, setRadius] = useState(String(Math.round(existingPlace?.radiusM ?? 75)));
+  const [radius, setRadius] = useState(String(Math.round(existingPlace?.radiusM ?? DEFAULT_PLACE_RADIUS_M)));
   const valid =
     Number.isFinite(lon) &&
     Number.isFinite(lat) &&
@@ -33,7 +34,7 @@ export default function EditScreen() {
         notes: body,
         lon,
         lat,
-        radiusM: Number.isFinite(r) && r > 0 ? r : 75,
+        radiusM: Number.isFinite(r) && r > 0 ? r : DEFAULT_PLACE_RADIUS_M,
       });
     }
     router.back();

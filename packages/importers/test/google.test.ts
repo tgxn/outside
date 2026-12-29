@@ -84,7 +84,7 @@ describe("google-saved-lists", () => {
     expect(sections.map((s) => s.importerId)).toEqual(["google-saved-lists"]);
     const sink = new MemorySink();
     await googleSavedLists.run(files, sink, ctx());
-    expect(sink.places_.map((p) => [p.name, p.lat, p.lon, p.tags?.[0]?.tag, p.notes])).toEqual([
+    expect(sink.places_.map((p) => [p.name, p.lat, p.lon, p.collections?.[0]?.collection, p.notes])).toEqual([
       ["Dropped pin", -31.95, 115.86, "Default list", null],
       ["Dropped pin", -31.95, 115.86, "Tall Things", "Look up"],
       ["Pin with data", -30.0000001, 115.0000002, "Tall Things", null],
@@ -117,7 +117,7 @@ describe("google-maps-places", () => {
         lon: 151.2,
         notes: "3 Old St",
         externalIds: { googleMapsUrl: "http://maps.google.com/?cid=123", googleCid: "123" },
-        tags: [{ group: "Google Maps", tag: "Saved places" }],
+        collections: [{ folder: "Google Maps", collection: "Saved places" }],
       }),
       expect.objectContaining({ name: "New Format Place", notes: "4 New St\n\ntry it" }),
     ]);
@@ -131,19 +131,19 @@ describe("google-maps-places", () => {
     const sink = new MemorySink();
     await googleMapsPlaces.run(files, sink, ctx());
     const byName = new Map(sink.places_.map((p) => [p.name, p]));
-    const tags = (name: string) => byName.get(name)?.tags?.map((t) => `${t.group}/${t.tag}`);
+    const collections = (name: string) => byName.get(name)?.collections?.map((c) => `${c.folder}/${c.collection}`);
 
     // In two lists: one place, both list tags, not "Saved places"; the list's note is kept.
-    expect(tags("Cafe")).toEqual(["Google lists/Eating Places", "Google lists/Favourite places"]);
+    expect(collections("Cafe")).toEqual(["Google lists/Eating Places", "Google lists/Favourite places"]);
     expect(byName.get("Cafe")?.notes).toBe("2 B St\n\nGood coffee");
     // In no list: stays a starred "Saved places" place.
-    expect(tags("Only Saved")).toEqual(["Google Maps/Saved places"]);
+    expect(collections("Only Saved")).toEqual(["Google Maps/Saved places"]);
     // Dropped pin: matched by its spot, so it isn't imported twice.
-    expect(tags("-32.5, 115.7")).toEqual(["Google lists/Camp Spots"]);
+    expect(collections("-32.5, 115.7")).toEqual(["Google lists/Camp Spots"]);
     expect(sink.places_.filter((p) => p.name === "Dropped pin")).toHaveLength(0);
     // 0,0 in Saved Places.json, but the list's link has coordinates.
     expect(byName.get("Temple")).toMatchObject({ lat: 35.0116, lon: 135.7681 });
-    expect(tags("Temple")).toEqual(["Google lists/Favourite places"]);
+    expect(collections("Temple")).toEqual(["Google lists/Favourite places"]);
     // A list row with no coordinates takes them from the review with the same CID; the review stays too.
     expect(sink.places_.filter((p) => p.name === "Bakery").map((p) => [p.source, p.lat, p.lon])).toEqual([
       ["google-review", -32, 116],

@@ -1,6 +1,6 @@
 // Local notes & places. Every edit is written locally first (works offline), queued in the outbox,
 // and pushed by the sync engine. IDs are client-generated UUIDv7 (docs/adr/0005-ids-and-time.md).
-import type { GeoPoint, NoteData, PlaceData, SyncEntity } from "@outside/shared";
+import type { CollectionData, FolderData, GeoPoint, ItemStyle, NoteData, PlaceData, SyncEntity } from "@outside/shared";
 import { useSyncExternalStore } from "react";
 import { v7 } from "uuid";
 import { dataVersion, db, notifyDataChanged, subscribeData } from "./db";
@@ -15,6 +15,10 @@ export interface Note {
   lat: number;
   title: string | null;
   body: string | null;
+  /** The collections it's in (synced from the server; a new one is in My places). */
+  collectionIds: string[];
+  /** Its own style, set on the web (null: it follows its collection). */
+  style: ItemStyle | null;
   updatedAt: number;
   syncState: SyncState;
   syncError: string | null;
@@ -27,9 +31,18 @@ export interface Place {
   lon: number;
   lat: number;
   radiusM: number | null;
+  collectionIds: string[];
+  style: ItemStyle | null;
   updatedAt: number;
   syncState: SyncState;
   syncError: string | null;
+}
+
+/** A collection, as synced (its contents are the places' and notes' collectionIds). */
+export interface Collection extends CollectionData {
+  id: string;
+  /** Its folder's name, for ordering like the web. */
+  folderName: string | null;
 }
 
 interface NoteRow {
@@ -39,6 +52,8 @@ interface NoteRow {
   lat: number;
   title: string | null;
   body: string | null;
+  collection_ids: string;
+  style: string | null;
   updated_at: number;
   sync_state: SyncState;
   sync_error: string | null;
@@ -50,9 +65,20 @@ interface PlaceRow {
   notes: string | null;
   geom: string;
   radius_m: number | null;
+  collection_ids: string;
+  style: string | null;
   updated_at: number;
   sync_state: SyncState;
   sync_error: string | null;
+}
+
+function parseJson<T>(v: string | null): T | null {
+  if (!v) return null;
+  try {
+    return JSON.parse(v) as T;
+  } catch {
+    return null;
+  }
 }
 
 const toNote = (r: NoteRow): Note => ({
@@ -62,6 +88,8 @@ const toNote = (r: NoteRow): Note => ({
   lat: r.lat,
   title: r.title,
   body: r.body,
+  collectionIds: parseJson<string[]>(r.collection_ids) ?? [],
+  style: parseJson<ItemStyle>(r.style),
   updatedAt: r.updated_at,
   syncState: r.sync_state,
   syncError: r.sync_error,
@@ -85,6 +113,8 @@ const toPlace = (r: PlaceRow): Place => {
     lon,
     lat,
     radiusM: r.radius_m,
+    collectionIds: parseJson<string[]>(r.collection_ids) ?? [],
+    style: parseJson<ItemStyle>(r.style),
     updatedAt: r.updated_at,
     syncState: r.sync_state,
     syncError: r.sync_error,
@@ -127,15 +157,16 @@ export function saveNote(input: {
   const id = input.id ?? v7();
   const now = Date.now();
   const ts = input.ts ?? now;
+  const collections = newCollectionIds();
   const title = input.title.trim() || null;
   const body = input.body.trim() || null;
   db.withTransactionSync(() => {
     db.runSync(
-      `INSERT INTO notes (id, ts, lon, lat, title, body, updated_at, deleted_at, sync_state, sync_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL)
+      `INSERT INTO notes (id, ts, lon, lat, title, body, collection_ids, updated_at, deleted_at, sync_state, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'pending', NULL)
        ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, lon = excluded.lon, lat = excluded.lat, title = excluded.title,
          body = excluded.body, updated_at = excluded.updated_at, deleted_at = NULL, sync_state = 'pending', sync_error = NULL`,
-      [id, ts, input.lon, input.lat, title, body, now],
+      [id, ts, input.lon, input.lat, title, body, collections, now],
     );
     const data: NoteData = { ts, geom: point(input.lon, input.lat), title, body };
     enqueue("note", id, "upsert", now, data);
@@ -178,14 +209,15 @@ export function savePlace(input: {
   const now = Date.now();
   const geom = point(input.lon, input.lat);
   const notes = input.notes.trim() || null;
+  const collections = newCollectionIds();
   db.withTransactionSync(() => {
     db.runSync(
-      `INSERT INTO places (id, name, notes, geom, radius_m, source, updated_at, deleted_at, sync_state, sync_error)
-       VALUES (?, ?, ?, ?, ?, 'manual', ?, NULL, 'pending', NULL)
+      `INSERT INTO places (id, name, notes, geom, radius_m, source, collection_ids, updated_at, deleted_at, sync_state, sync_error)
+       VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, NULL, 'pending', NULL)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, notes = excluded.notes, geom = excluded.geom,
          radius_m = excluded.radius_m, updated_at = excluded.updated_at, deleted_at = NULL,
          sync_state = 'pending', sync_error = NULL`,
-      [id, input.name.trim(), notes, JSON.stringify(geom), input.radiusM, now],
+      [id, input.name.trim(), notes, JSON.stringify(geom), input.radiusM, collections, now],
     );
     const data: PlaceData = { name: input.name.trim(), notes, geom, radiusM: input.radiusM, source: "manual" };
     enqueue("place", id, "upsert", now, data);
@@ -203,6 +235,43 @@ export function deletePlace(id: string): void {
   });
   notifyDataChanged();
   scheduleSync();
+}
+
+// ---------- collections ----------
+
+/** Every collection, in the web's order: by folder (none first), My places first, then by name. */
+export function listCollections(): Collection[] {
+  const rows = db.getAllSync<{ entity: string; id: string; data: string }>(
+    "SELECT entity, id, data FROM synced_misc WHERE deleted_at IS NULL AND data IS NOT NULL",
+  );
+  const folders = new Map<string, string>();
+  for (const r of rows) {
+    const d = r.entity === "folder" ? parseJson<FolderData>(r.data) : null;
+    if (d) folders.set(r.id, d.name);
+  }
+  const out: Collection[] = [];
+  for (const r of rows) {
+    const d = r.entity === "collection" ? parseJson<CollectionData>(r.data) : null;
+    if (d) out.push({ ...d, id: r.id, folderName: d.folderId ? (folders.get(d.folderId) ?? null) : null });
+  }
+  const lower = (v: string) => v.toLowerCase();
+  return out.sort(
+    (a, b) =>
+      (a.folderName === null ? -1 : 0) - (b.folderName === null ? -1 : 0) ||
+      lower(a.folderName ?? "").localeCompare(lower(b.folderName ?? "")) ||
+      (a.system ? -1 : 0) - (b.system ? -1 : 0) ||
+      lower(a.name).localeCompare(lower(b.name)),
+  );
+}
+
+/**
+ * Where a place or note made here goes: My places, as the server will put it (it fills in My places for a new
+ * one that names no collection). Stored locally too, so the map shows it before the next sync. The push
+ * doesn't send it, so editing an existing one never changes its collections.
+ */
+function newCollectionIds(): string {
+  const mine = listCollections().find((c) => c.system === "my-places");
+  return JSON.stringify(mine ? [mine.id] : []);
 }
 
 /** Re-render when local data changes (edits or sync). */

@@ -1,5 +1,5 @@
-// One theme for the whole app: Paper's MD3 light/dark, with the navigation theme (tab bar,
-// headers, screen backgrounds) derived from it so expo-router's navigators don't stay light.
+// One theme for the whole app: Paper's MD3 light/dark, with the navigation theme (headers,
+// screen backgrounds) derived from it so expo-router's navigators don't stay light.
 import { DarkTheme as NavDark, DefaultTheme as NavLight } from "expo-router";
 import { MD3DarkTheme, MD3LightTheme, type MD3Theme } from "react-native-paper";
 

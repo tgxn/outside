@@ -6,5 +6,5 @@
     "verbatimModuleSyntax": true,
     "types": []
   },
-  "include": ["app", "src", "modules/outside-tracker/index.ts", "app.config.ts"]
+  "include": ["app", "src", "test", "modules/outside-tracker/index.ts", "app.config.ts"]
 }

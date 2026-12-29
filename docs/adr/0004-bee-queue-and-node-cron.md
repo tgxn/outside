@@ -26,3 +26,12 @@ Background work includes imports (long, with progress, cancellable), per-track p
 - Simple and fast. Fewer moving parts than BullMQ.
 - Bee-Queue opens its own node-redis v3 connection. That's harmless, but there are two Redis client libraries in the server.
 - Watch Bee-Queue's maintenance status. The queue code is isolated in `jobs/queues.ts`, so a switch to BullMQ stays local.
+
+## Amendment (2026-12-08, as built)
+
+Bee-Queue stayed; node-cron, delayed jobs and the `ha` queue didn't happen:
+
+- **Two queues:** `import` (analyse, run and undo, one at a time; a job cut short by a restart is retried, and imports whose job was lost are resumed when the worker starts) and `process` (full re-runs, one per track, job id `full:<trackId>`, so repeated requests collapse). `ha` comes with step 6.
+- **Incremental processing has no job:** live ingest records the track's earliest new point in a Redis hash (`summary:dirty`) and the worker runs those tracks on a 30 s `setInterval` tick. One run per track at a time holds `proc:lock:{trackId}`; full re-run requests bump `proc:full:{trackId}`, and a run that sees it change goes round again.
+- **No schedules:** pipeline upgrades are picked up when the worker starts (tracks processed by an older `PIPELINE_VERSION` get a full run), and versions are pruned after each full run. So there's no node-cron dependency.
+- Cancellation works as decided: `job:cancel:{importId}`, checked every second; a cancelled run removes what it wrote.

@@ -110,7 +110,7 @@ async function waypointPlaces(f: ImportFile): Promise<NormalisedPlace[]> {
       radiusM: w.rad && w.rad > 0 ? w.rad : null,
       source: "owntracks-waypoint",
       externalIds: compact({ owntracksTst: w.tst !== undefined ? String(w.tst) : undefined }) as Record<string, string>,
-      tags: [{ group: "OwnTracks", tag: "Regions" }],
+      collections: [{ folder: "OwnTracks", collection: "Regions" }],
       // The whole waypoint; `tst` is when the region was created on the phone.
       details: { ...w },
       ts: typeof w.tst === "number" ? w.tst * 1000 : null,

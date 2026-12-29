@@ -9,7 +9,11 @@ import {
   type SyncPullResult,
   type Track,
 } from "@outside/shared";
+import { getImporter } from "@outside/importers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { enqueueImport } from "../src/jobs/queues";
+import { resumeImports } from "../src/modules/imports/service";
+import { keys } from "../src/redis";
 import { startWorker } from "../src/worker";
 import { setupTestEnv, type TestEnv, webAgent } from "./helpers";
 
@@ -162,12 +166,84 @@ describe("imports", () => {
     expect((await alice.del(`${API}/imports/${first.id}/data`)).status).toBe(409);
   });
 
-  it("cancels an import that's waiting to run", async () => {
+  it("cancels an import that's waiting to run, and can try it again", async () => {
     const imp = await upload();
     await waitFor(imp.id, (i) => i.status === "ready");
     const res = await alice.post(`${API}/imports/${imp.id}/cancel`);
     expect(res.body.status).toBe("cancelled");
     expect((await alice.post(`${API}/imports/${imp.id}/run`, { sections: [] })).status).toBe(409);
+    // Its files and analysis were kept: back to ready, as it was.
+    const again = await alice.post(`${API}/imports/${imp.id}/retry`);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ status: "ready", error: null, stats: null });
+    expect((again.body as ImportDto).sections[0]!.analysis!.sources).toHaveLength(3);
+    expect((await alice.post(`${API}/imports/${imp.id}/retry`)).status).toBe(409); // not cancelled now
+    expect((await alice.post(`${API}/imports/${imp.id}/cancel`)).body.status).toBe("cancelled");
+  });
+
+  it("cancelling a run removes what it had written; it can then be tried again or deleted", async () => {
+    const imp = await upload();
+    await waitFor(imp.id, (i) => i.status === "ready");
+    const run = (mapping: Record<string, unknown>) =>
+      alice.post(`${API}/imports/${imp.id}/run`, {
+        sections: [{ importerId: "google-records", mapping, options: {} }],
+      });
+
+    // Cancel arrives once the importer has written everything (but before the run finishes).
+    const importer = getImporter("google-records")!;
+    const realRun = importer.run;
+    importer.run = async (files, sink, rc) => {
+      await realRun.call(importer, files, sink, rc);
+      await env.ctx.redis.set(keys.importCancel(imp.id), "1");
+      await new Promise((resolve) => rc.signal.addEventListener("abort", resolve));
+      throw rc.signal.reason;
+    };
+    try {
+      expect((await run({ [TAG_A]: { kind: "new", name: "Cancelled Pixel", sourceType: "import" } })).status).toBe(200);
+      const cancelled = await waitFor(imp.id, (i) => i.status !== "running");
+      expect(cancelled).toMatchObject({ status: "cancelled", stats: null, error: null, progress: null });
+    } finally {
+      importer.run = realRun;
+    }
+    expect(await countPoints("import_id = $1", [imp.id])).toBe(0);
+    const tracks = (await alice.get(`${API}/tracks`)).body.items as Track[];
+    expect(tracks.find((t) => t.name === "Cancelled Pixel")).toBeUndefined();
+    expect(tracks.find((t) => t.originKey === NO_TAG)).toBeUndefined();
+
+    // Try again with other choices: the last run's are offered, and this time it runs through.
+    const ready = (await alice.post(`${API}/imports/${imp.id}/retry`)).body as ImportDto;
+    expect(ready.status).toBe("ready");
+    expect(ready.run?.sections[0]!.mapping[TAG_A]).toMatchObject({ name: "Cancelled Pixel" });
+    await run({ [TAG_A]: { kind: "new", name: "Second Try", sourceType: "import" }, [TAG_B]: { kind: "skip" } });
+    const done = await waitFor(imp.id, (i) => i.status === "done");
+    expect(done.stats).toMatchObject({ inserted: { points: 3 } });
+
+    // A run a restart cut short comes back (stalled job): it clears what it wrote and starts over.
+    // Rebuild that state: the files a finished run removed, and the row as the run left it.
+    const pixel = done.stats!.createdTrackIds;
+    const stored = path.join(dataDir, "uploads", imp.id, "files", "Location History");
+    await mkdir(stored, { recursive: true });
+    for (const f of ["Records.json", "Settings.json"]) await copyFile(path.join(FIXTURES, f), path.join(stored, f));
+    await env.ctx.pool.query(
+      `UPDATE imports SET status = 'running', progress = '{"phase":"importing"}' WHERE id = $1`,
+      [imp.id],
+    );
+    for (let i = 0; i < 100 && (await env.ctx.queues.imports.getJob(`run:${imp.id}`)); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await enqueueImport(env.ctx.queues, imp.id, "run");
+    const rerun = await waitFor(imp.id, (i) => i.status === "done");
+    expect(rerun.stats).toMatchObject({ inserted: { points: 3 } }); // not duplicates: the first go was removed
+    expect(rerun.stats!.createdTrackIds.some((id) => pixel.includes(id))).toBe(false);
+
+    // A done import holds data: undo first, then delete.
+    expect((await alice.del(`${API}/imports/${imp.id}`)).status).toBe(409);
+    // An undo whose job was lost (left "undoing" for good) is picked up again when a worker starts.
+    await env.ctx.pool.query(`UPDATE imports SET progress = '{"phase":"undoing"}' WHERE id = $1`, [imp.id]);
+    expect(await resumeImports(env.ctx)).toBeGreaterThanOrEqual(1);
+    await waitFor(imp.id, (i) => i.status === "undone");
+    expect((await alice.del(`${API}/imports/${imp.id}`)).status).toBe(204);
+    expect((await alice.get(`${API}/imports/${imp.id}`)).status).toBe(404);
   });
 
   it("imports from the admin inbox, and refuses paths outside it", async () => {
@@ -227,7 +303,7 @@ describe("imports", () => {
     });
     const done = await waitFor(ready.id, (i) => i.status === "done");
     expect(done.stats).toMatchObject({ inserted: { segments: 5, places: 4 }, unresolved: 2, rejected: 1 });
-    // The same pin in two lists is one place with two tags.
+    // The same pin in two lists is one place in two collections.
     expect(done.stats!.duplicates).toMatchObject({ places: 2 });
 
     const segs = await env.ctx.pool.query<{
@@ -252,10 +328,10 @@ describe("imports", () => {
 
     const after = (await alice.get(`${API}/sync?since=${before.cursor}`)).body as SyncPullResult;
     const pin = after.changes.find((c) => c.entity === "place" && (c.data as { name: string }).name === "Dropped pin");
-    expect((pin!.data as { tagIds: string[] }).tagIds).toHaveLength(2);
+    expect((pin!.data as { collectionIds: string[] }).collectionIds).toHaveLength(2);
     expect(
       after.changes
-        .filter((c) => c.entity === "tag")
+        .filter((c) => c.entity === "collection")
         .map((c) => (c.data as { name: string }).name)
         .sort(),
     ).toEqual(["Default list", "Tall Things"]);
@@ -284,7 +360,7 @@ describe("imports", () => {
         .filter((c) => c.deletedAt !== null)
         .map((c) => c.entity)
         .sort(),
-    ).toEqual(["place", "place", "place", "place", "tag", "tag", "tag_group"]);
+    ).toEqual(["collection", "collection", "folder", "place", "place", "place", "place"]);
     expect(
       (await env.ctx.pool.query("SELECT count(*)::int AS n FROM segments WHERE import_id = $1", [ready.id])).rows[0]!.n,
     ).toBe(0);
@@ -411,6 +487,40 @@ describe("imports", () => {
       ],
     });
     expect(run.status).toBe(400);
+    // Other malformed run requests are refused too, before anything is queued.
+    const bad: object[] = [
+      {},
+      { sections: "all" },
+      { sections: [{ importerId: "google-semantic", mapping: { a: { kind: "merge" } }, options: {} }] },
+      {
+        sections: [{ importerId: "google-semantic", mapping: { a: { kind: "existing", trackId: "x" } }, options: {} }],
+      },
+      { sections: [{ importerId: "google-semantic", mapping: {}, options: { nested: {} } }] },
+      { sections: [], from: 1.5 },
+    ];
+    for (const body of bad) expect((await alice.post(`${API}/imports/${ready.id}/run`, body)).status).toBe(400);
     await alice.post(`${API}/imports/${ready.id}/cancel`);
+  });
+
+  it("keeps a source key named __proto__ as a plain key, not the request object's prototype", async () => {
+    const res = await alice.agent
+      .post(`${API}/imports`)
+      .set(CLIENT_HEADER, "web")
+      .attach(
+        "files",
+        path.join(IMPORTER_FIXTURES, "google-semantic/Semantic Location History/2021/2021_APRIL.json"),
+        keepPath("Semantic Location History/2021/2021_APRIL.json"),
+      );
+    const ready = await waitFor(res.body.id as string, (i) => i.status === "ready");
+    // JSON.parse makes "__proto__" an own key, as a hostile client's JSON body would.
+    const sections = JSON.parse(
+      '[{"importerId":"google-semantic","mapping":{"__proto__":{"kind":"skip"}},"options":{"__proto__":true},"defaultTarget":{"kind":"skip"}}]',
+    ) as object[];
+    const run = await alice.post(`${API}/imports/${ready.id}/run`, { sections });
+    expect(run.status).toBe(200);
+    const stored = (run.body as ImportDto).run!.sections[0]!;
+    expect(Object.keys(stored.mapping)).toEqual(["__proto__"]);
+    expect(Object.keys(stored.options)).toEqual(["__proto__"]);
+    await waitFor(ready.id, (i) => i.status !== "running");
   });
 });

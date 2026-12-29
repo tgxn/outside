@@ -1,15 +1,16 @@
 import { notifications } from "@mantine/notifications";
 import {
   buildStyle,
+  DEFAULT_ITEM_STYLE,
   livePointPaint,
+  MARKER_ZOOM_SIZES,
   themeInfo,
   type ThemeId,
   trackLinePaint,
   trackPointPaint,
 } from "@outside/map-styles";
-import type { ItemStyle, LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
-import { type CircleLayerSpecification, type LineLayerSpecification, setWorkerUrl } from "maplibre-gl";
-import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import type { LivePosition, PointOut, SegmentOut, Track } from "@outside/shared";
+import type { CircleLayerSpecification, LineLayerSpecification } from "maplibre-gl";
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Map, {
   Layer,
@@ -20,11 +21,11 @@ import Map, {
   ScaleControl,
   Source,
 } from "react-map-gl/maplibre";
-import { boundsOf, liveFeatures, lineFeatures, pointFeatures } from "./geo";
-import { CopyIcon, NoteIcon, PinIcon } from "../icons";
+import { boundsOf, featureBounds, liveFeatures, lineFeatures, pointFeatures, type Viewport } from "../lib/geo";
+import { CopyIcon, NoteIcon, PinIcon } from "../components/icons";
 import { MARKER_PREFIX, NOTE_MARKER, registerMarkerImages } from "./markers";
-import { FLAT_MAP } from "./flat";
-import { featureBounds, type Overlay } from "./overlays";
+import { FLAT_MAP } from "./maplibre";
+import type { Overlay } from "./overlays";
 import { modeInfo, modeLookup } from "./activity";
 import { HoverCard, LiveHoverCard, OverlayDetails, OverlayHoverCard, PointPopup } from "./PointPopup";
 import {
@@ -42,28 +43,13 @@ import {
 } from "./trackColor";
 import type { FeatureCollection } from "geojson";
 import { useMapConfig } from "./useMapConfig";
-
-// maplibre-gl 6 locates its worker with a dynamic `new URL(…, import.meta.url)` that bundlers can't
-// follow (it breaks under Vite's dep pre-bundling and in builds). Hand it a Vite-managed URL instead.
-setWorkerUrl(maplibreWorkerUrl);
+import { NEUTRAL_GREY } from "../lib/colors";
 
 export interface TrackData {
   track: Track;
   points: PointOut[];
   /** Visits & trips (imported and found), for activity colouring. */
   segments?: SegmentOut[];
-  /** Line width / opacity overrides. */
-  style?: ItemStyle | null;
-}
-
-/** Track line paint with an item's width/opacity applied. */
-function styledLine(color: string, style?: ItemStyle | null): LinePaint {
-  const base = trackLinePaint(color) as unknown as LinePaint;
-  return {
-    ...base,
-    ...(style?.width ? { "line-width": style.width } : {}),
-    ...(style?.opacity !== undefined ? { "line-opacity": style.opacity } : {}),
-  };
 }
 
 interface Props {
@@ -73,10 +59,12 @@ interface Props {
   timezone: string;
   /** Changes when the user picks a new day/selection: triggers fit-to-data once data arrives. */
   fitKey: string;
+  /** The selection's data is still loading: the fit waits until it's all in. */
+  loading?: boolean;
   /** Collections and visits/trips, drawn beneath the tracks. */
   overlays?: Overlay[];
   /** Long ranges: each track's day lines (no individual points). */
-  lines?: { track: Track; data: FeatureCollection; style?: ItemStyle | null; segments?: SegmentOut[] }[];
+  lines?: { track: Track; data: FeatureCollection; segments?: SegmentOut[] }[];
   /** Fly to these bounds whenever `key` changes (e.g. a visit picked from the list). */
   focus?: { key: number; bounds: [number, number, number, number] } | null;
   /** Track colouring: each track's own colour, or a gradient by speed or elevation. */
@@ -92,12 +80,14 @@ interface Props {
   onAddHere?: (at: { lat: number; lon: number }, what: "place" | "note") => void;
   /** Open a feature's popup (e.g. a place picked from a sidebar) whenever `key` changes. */
   open?: { key: number; lon: number; lat: number; props: Record<string, unknown> } | null;
+  /** What's on screen: once the map loads, then after each pan, zoom, rotation or resize. */
+  onViewChange?: (view: Viewport) => void;
 }
 
 type LinePaint = NonNullable<LineLayerSpecification["paint"]>;
 type CirclePaint = NonNullable<CircleLayerSpecification["paint"]>;
 
-/** A non-track feature under the cursor: an overlay (place, visit, trip, layer) or a live dot. */
+/** A non-track feature under the cursor: an overlay (place, note, line, area, visit, trip) or a live dot. */
 type HoverFeature = {
   key: string;
   lon: number;
@@ -112,14 +102,6 @@ type HoverFeature = {
 type Picked =
   | { kind: "point"; snap: Snap }
   | { kind: "overlay"; lon: number; lat: number; props: Record<string, unknown>; trackName?: string };
-
-/** Markers' size by zoom (from zoom, factor): smaller zoomed out, where many share the view. */
-const ZOOM_SIZES: [number, number][] = [
-  [0, 0.6],
-  [4, 0.75],
-  [8, 0.9],
-  [11, 1],
-];
 
 /** How close (screen pixels) a track's point must be to the cursor for the hover to snap to it. */
 const SNAP_PX = 24;
@@ -143,6 +125,7 @@ export function MapView({
   live,
   timezone,
   fitKey,
+  loading = false,
   overlays = [],
   lines = [],
   focus,
@@ -151,6 +134,7 @@ export function MapView({
   itemActions,
   onAddHere,
   open,
+  onViewChange,
 }: Props) {
   const mapConfig = useMapConfig();
   const mapRef = useRef<MapRef>(null);
@@ -162,14 +146,15 @@ export function MapView({
   const [markersReady, setMarkersReady] = useState(false);
   const style = useMemo(() => buildStyle(theme, mapConfig), [theme, mapConfig]);
   const palette = themeInfo(theme).palette;
-  const colorOf = (id: string) => data.find((d) => d.track.id === id)?.track.color ?? "#868e96";
+  // Points (short ranges) or day lines (longer ones): a track is in one or the other.
   const trackById = (id: string) =>
     (data.find((d) => d.track.id === id) ?? lines.find((l) => l.track.id === id))?.track;
+  const colorOf = (id: string) => trackById(id)?.color ?? NEUTRAL_GREY;
   const [hover, setHover] = useState<Snap | null>(null);
   const [hoverFeature, setHoverFeature] = useState<HoverFeature | null>(null);
 
   // GeoJSON is rebuilt only when the data changes, not on every hover re-render.
-  const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveData = useMemo(() => liveFeatures(live, colorOf), [live, data, lines]); // eslint-disable-line react-hooks/exhaustive-deps
   const modeColor = (m: string) => modeInfo(m).color;
   const trackSources = useMemo(
     () =>
@@ -217,9 +202,11 @@ export function MapView({
     "line-opacity": 1,
   });
 
-  // Fit once per (day, selection): to the day's points, or to the overlays when there are none.
+  // Fit once per (day, selection): to the day's points, or to the overlays when there are none. Only once
+  // everything has loaded: before the points arrive the fit would fall back to the overlays (often the
+  // whole world) and then stay there, and with several tracks or years it would fit to whichever came first.
   useEffect(() => {
-    if (fittedKey.current === fitKey) return;
+    if (fittedKey.current === fitKey || loading) return;
     const b =
       boundsOf(data.map((d) => d.points)) ??
       featureBounds(lines.map((l) => l.data)) ??
@@ -230,7 +217,7 @@ export function MapView({
     const wide = mapRef.current.getContainer().clientWidth > 900;
     const padding = wide ? 60 : 40;
     mapRef.current.fitBounds(b, { padding, maxZoom: 16, duration: 600 });
-  }, [data, lines, overlays, fitKey]);
+  }, [data, lines, overlays, fitKey, loading]);
 
   useEffect(() => {
     if (open) setPicked({ kind: "overlay", lon: open.lon, lat: open.lat, props: open.props });
@@ -292,6 +279,27 @@ export function MapView({
           alt: v.alt,
         }
       : null;
+  }
+
+  /** The screen's corners (a resize ends with `moveend` too, so panels opening and closing count). */
+  function reportView(map: {
+    getContainer(): HTMLElement;
+    unproject(p: [number, number]): { lng: number; lat: number };
+  }) {
+    if (!onViewChange) return;
+    const { clientWidth: w, clientHeight: h } = map.getContainer();
+    const corners: [number, number][] = [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ];
+    onViewChange(
+      corners.map((p) => {
+        const { lng, lat } = map.unproject(p);
+        return [lng, lat];
+      }),
+    );
   }
 
   /** Overlays the visits layer belongs to carry their track's name (`visits-<trackId>`). */
@@ -363,6 +371,7 @@ export function MapView({
       interactiveLayerIds={interactiveIds}
       onClick={onClick}
       onMouseMove={onMouseMove}
+      onMoveEnd={(e) => reportView(e.target)}
       onMouseLeave={() => {
         setHover(null);
         setHoverFeature(null);
@@ -378,6 +387,7 @@ export function MapView({
         // Marker images are drawn as they're first needed, in each colour asked for.
         registerMarkerImages(e.target);
         setMarkersReady(true);
+        reportView(e.target);
         // Dev-only handle for debugging / headless checks (window.__outsideMap).
         if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__outsideMap = e.target;
       }}
@@ -402,10 +412,14 @@ export function MapView({
 
       {/* Collections and visits & trips: lines and areas beneath the tracks, markers above them. */}
       {(markersReady ? overlays : []).map((o) => {
-        const custom = o.kind === "custom";
+        const ofCollection = o.kind === "collection";
         // Collections: an item's own style wins, else its collection's. Trips coloured by mode carry `color`.
-        const color = custom ? ["coalesce", ["get", "styleColor"], o.color] : ["coalesce", ["get", "color"], o.color];
-        const opacity = custom ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? 1] : (o.opacity ?? 1);
+        const color = ofCollection
+          ? ["coalesce", ["get", "styleColor"], o.color]
+          : ["coalesce", ["get", "color"], o.color];
+        const opacity = ofCollection
+          ? ["coalesce", ["get", "styleOpacity"], o.opacity ?? DEFAULT_ITEM_STYLE.opacity]
+          : (o.opacity ?? DEFAULT_ITEM_STYLE.opacity);
         const times = (f: number) => (typeof opacity === "number" ? f * opacity : ["*", f, opacity]);
         // Notes are a speech bubble unless they or their collection pick a marker.
         const icon = [
@@ -431,12 +445,14 @@ export function MapView({
               paint={{
                 "line-color": color as never,
                 // Trips (visits & trips) are a fine dotted line, so they never read as a recorded track.
-                "line-width": (custom ? ["coalesce", ["get", "styleWidth"], o.width ?? 3] : 2) as never,
-                "line-opacity": times(custom ? 0.85 : 0.95) as never,
-                ...(custom ? {} : { "line-dasharray": [0, 2] }),
+                "line-width": (ofCollection
+                  ? ["coalesce", ["get", "styleWidth"], o.width ?? DEFAULT_ITEM_STYLE.width]
+                  : 2) as never,
+                "line-opacity": times(ofCollection ? 0.85 : 0.95) as never,
+                ...(ofCollection ? {} : { "line-dasharray": [0, 2] }),
               }}
             />
-            {!custom ? (
+            {!ofCollection ? (
               <Layer
                 id={`ov-pt-${o.id}`}
                 beforeId="slot-markers"
@@ -465,7 +481,7 @@ export function MapView({
                   "icon-image": [
                     "step",
                     ["zoom"],
-                    ...ZOOM_SIZES.flatMap(([z, f], i) => [
+                    ...MARKER_ZOOM_SIZES.flatMap(([z, f], i) => [
                       ...(i === 0 ? [] : [z]),
                       [
                         "concat",
@@ -474,7 +490,13 @@ export function MapView({
                         "-",
                         ["downcase", ["slice", color, 1]],
                         "-",
-                        ["to-string", ["round", ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? 1]]]],
+                        [
+                          "to-string",
+                          [
+                            "round",
+                            ["*", 10 * f, ["coalesce", ["get", "styleSize"], o.size ?? DEFAULT_ITEM_STYLE.size]],
+                          ],
+                        ],
                       ],
                     ]),
                   ] as never,
@@ -506,7 +528,7 @@ export function MapView({
         );
       })}
 
-      {rangeSources.map(({ track, data: fc, style, grad }) => (
+      {rangeSources.map(({ track, data: fc, grad }) => (
         <Fragment key={track.id}>
           <Source id={`src-range-${track.id}`} type="geojson" data={fc}>
             {!grad && (
@@ -515,7 +537,7 @@ export function MapView({
                 beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={styledLine(track.color, style)}
+                paint={trackLinePaint(track.color) as unknown as LinePaint}
               />
             )}
             <Layer id={`range-hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
@@ -535,7 +557,7 @@ export function MapView({
       ))}
 
       {/* Tracks (bottom → top): range lines, then per track [points, line]; all in the tracks slot. */}
-      {trackSources.map(({ track, style, pts, line, grad }) => (
+      {trackSources.map(({ track, pts, line, grad }) => (
         <Fragment key={track.id}>
           <Source id={`src-pts-${track.id}`} type="geojson" data={pts}>
             <Layer
@@ -563,7 +585,7 @@ export function MapView({
                 beforeId="slot-tracks"
                 type="line"
                 layout={{ "line-cap": "round", "line-join": "round" }}
-                paint={styledLine(track.color, style)}
+                paint={trackLinePaint(track.color) as unknown as LinePaint}
               />
             )}
             <Layer id={`hit-${track.id}`} beforeId="slot-tracks" type="line" paint={HIT_PAINT} />
@@ -587,7 +609,7 @@ export function MapView({
             paint={{
               "circle-radius": 6,
               "circle-color": "#ffffff",
-              "circle-stroke-color": trackById(hover.trackId)?.color ?? "#868e96",
+              "circle-stroke-color": trackById(hover.trackId)?.color ?? NEUTRAL_GREY,
               "circle-stroke-width": 3,
             }}
           />

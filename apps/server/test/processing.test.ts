@@ -2,6 +2,7 @@ import { PIPELINE_VERSION } from "@outside/pipeline";
 import type {
   CreateDeviceResult,
   LinesResponse,
+  MeResponse,
   PairResult,
   PointsResponse,
   RawPointsResponse,
@@ -11,7 +12,8 @@ import type {
 } from "@outside/shared";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { KEEP_VERSIONS, processDirty, runFull } from "../src/modules/processing/service";
+import { processDirty, runFull } from "../src/modules/processing/service";
+import { keys } from "../src/redis";
 import { setupTestEnv, type TestEnv, webAgent } from "./helpers";
 
 const API = "/api/v1";
@@ -64,7 +66,8 @@ const ingest = (points: object[]) =>
   request(env.app).post(`${API}/ingest/points`).set("Authorization", `Bearer ${pair.token}`).send({ points });
 
 beforeAll(async () => {
-  env = await setupTestEnv();
+  // Not the default (2), so the test shows the setting is read.
+  env = await setupTestEnv({ KEEP_VERSIONS: "3" });
   alice = webAgent(env.app);
   await alice.post(`${API}/auth/setup`, { username: "alice", password: "correct horse", timezone: "Australia/Perth" });
   phone = (await alice.post(`${API}/devices`, { name: "Phone" })).body as CreateDeviceResult;
@@ -194,10 +197,11 @@ describe("processing", () => {
     expect(old.map((f) => f.flag)).toEqual(["spike"]);
   });
 
-  it(`keeps the active version plus ${KEEP_VERSIONS} others`, async () => {
-    for (let i = 0; i < 3; i++) await runFull(env.ctx, trackId);
+  it("keeps the active version plus KEEP_VERSIONS others", async () => {
+    for (let i = 0; i < 4; i++) await runFull(env.ctx, trackId);
     const versions = (await alice.get(`${API}/tracks/${trackId}/versions`)).body.items as TrackVersion[];
-    expect(versions).toHaveLength(1 + KEEP_VERSIONS);
+    expect(env.ctx.config.keepVersions).toBe(3);
+    expect(versions).toHaveLength(1 + 3);
     expect(versions.filter((v) => v.active)).toHaveLength(1);
   });
 
@@ -244,5 +248,26 @@ describe("processing", () => {
     await ingest([at(30_000, 0, t + 10_000)]); // 30 km in 10 s
     const live = (await alice.get(`${API}/live?tracks=${trackId}`)).body.items;
     expect(live).toEqual([expect.objectContaining({ ts: t })]);
+  });
+
+  // Last: it moves alice out of Perth.
+  it("changing the owner's timezone re-runs their tracks, so days split at the new midnight", async () => {
+    const day1 = async () =>
+      ((await alice.get(`${API}/days?tracks=${trackId}`)).body.items as { day: string; count: number }[]).find(
+        (d) => d.day === "2024-03-01",
+      )!.count;
+    const perth = await day1();
+    const requests = Number((await env.ctx.redis.get(keys.procFullReq(trackId))) ?? 0);
+    const me = ((await alice.get(`${API}/auth/me`)).body as MeResponse).user;
+
+    expect((await alice.patch(`${API}/users/${me.id}`, { timezone: "UTC" })).status).toBe(200);
+    expect(Number(await env.ctx.redis.get(keys.procFullReq(trackId)))).toBe(requests + 1);
+    // The same timezone again asks for nothing.
+    await alice.patch(`${API}/users/${me.id}`, { timezone: "UTC" });
+    expect(Number(await env.ctx.redis.get(keys.procFullReq(trackId)))).toBe(requests + 1);
+
+    await runFull(env.ctx, trackId);
+    // The next morning's 20 points (23:30 UTC, already 2 March in Perth) now fall on 1 March.
+    expect(await day1()).toBe(perth + 20);
   });
 });

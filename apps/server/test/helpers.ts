@@ -27,6 +27,8 @@ export async function setupTestEnv(extraEnv: Record<string, string> = {}): Promi
     APP_SECRET: "test-secret-0123456789abcdef0123456789",
     LOG_LEVEL: "silent",
     TRUST_PROXY: "false",
+    // Test files sign in more often than a person would; rate-limit.test.ts checks the real limit.
+    AUTH_RATE_LIMIT: "1000",
     ...extraEnv,
   });
   const ctx = await createContext(config, createLogger("silent"));

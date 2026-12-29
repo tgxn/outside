@@ -1,27 +1,15 @@
-// Google Timeline visits & trips for the selected range, in time order (the personal map's timelines).
+// Imported visits & trips of the shown tracks for the selected range, in time order.
 // Click one to fly the map to it.
 import { Box, Group, Stack, Text, UnstyledButton } from "@mantine/core";
 import type { SegmentOut, Track } from "@outside/shared";
 import type { FeatureCollection } from "geojson";
-import { formatDistance } from "../format";
-import { featureBounds } from "./overlays";
+import { formatDay, formatDistance, formatDuration, formatHm } from "../lib/format";
+import { featureBounds } from "../lib/geo";
 
 const MAX_ROWS = 300;
 const MIN_SPAN_DEG = 0.003; // a stay is one point: show ~300 m around it
 
-const hm = (ms: number, tz: string) =>
-  new Date(ms).toLocaleTimeString(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit" });
-const dayLabel = (ms: number, tz: string) =>
-  new Date(ms).toLocaleDateString(undefined, { timeZone: tz, weekday: "short", day: "numeric", month: "short" });
-
-function duration(ms: number): string {
-  const m = Math.round(ms / 60_000);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
-}
-
-export function segmentBounds(s: SegmentOut): [number, number, number, number] | null {
+function segmentBounds(s: SegmentOut): [number, number, number, number] | null {
   if (!s.geom) return null;
   const fc = { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: s.geom }] };
   const b = featureBounds([fc as unknown as FeatureCollection]);
@@ -57,14 +45,14 @@ export function VisitList({
     <Stack gap={2}>
       {visits.slice(0, MAX_ROWS).map(({ track, segment: s }) => {
         const bounds = segmentBounds(s);
-        const day = dayLabel(s.startTs, tz);
+        const day = formatDay(s.startTs, tz);
         const header = multiDay && day !== lastDay ? day : null;
         lastDay = day;
         const title =
           s.kind === "stay" ? (s.placeName ?? "Visit") : (s.mode ?? "Trip").replace(/_/g, " ").toLowerCase();
         const detail = [
-          `${hm(s.startTs, tz)}–${hm(s.endTs, tz)}`,
-          duration(s.endTs - s.startTs),
+          `${formatHm(s.startTs, tz)}–${formatHm(s.endTs, tz)}`,
+          formatDuration(s.endTs - s.startTs),
           s.kind === "move" && s.distanceM ? formatDistance(s.distanceM) : null,
           bounds ? null : "no location",
         ]
@@ -78,7 +66,7 @@ export function VisitList({
               </Text>
             )}
             <UnstyledButton
-              className="map-picker-row"
+              className="hover-row"
               w="100%"
               px={4}
               py={3}

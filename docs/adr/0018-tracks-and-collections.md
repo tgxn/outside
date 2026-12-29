@@ -62,3 +62,7 @@ Decided with the user while building step 3f:
 - **The migration** (`0008`–`0010`) made one collection per layer in a folder per importer ("My Maps", "GeoJSON", "GPX"), reusing the pin list a My Maps import had already made, turned the layers' pins into places (one place for a pin in several files: points are shared), put OwnTracks regions and the phone Timeline's labelled places into collections, moved map item styles onto what they styled, and gave starred lists a star. The folder names Google imports use ("Google lists", "Google Maps") are unchanged, so re-imports still find their lists.
 - **Markers look like My Maps'** (a coloured disc with a white Material Icons symbol, a pin, or a dot); My Maps icon codes map onto them on import, so a file's pins keep their icons.
 - **Browser state** is `outside.map.collections` (which collections are added, and which of them are shown) next to `outside.map.timelines`. With nothing chosen, My places and starred lists are on.
+
+## Amendment (2026-12-08, 0.4)
+
+The names above are from 0.3. Since [ADR 0021](0021-fresh-start.md) the tables are `collections`, `folders` and `collection_features` (`collection_ids`, `folder_id`, `collection_id`), the API is `/collections` and `/folders`, and phones sync `collection` and `folder`. The 0008–0010 migration is gone with the rest of the old migrations: 0.4 starts from a fresh database.

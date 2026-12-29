@@ -4,9 +4,18 @@ import { DARK, LIGHT, MUTED, OSM_RASTER, type Palette } from "./palette";
 import { buildVectorStyle } from "./vector";
 
 export * from "./config";
+export * from "./markers";
+export {
+  encodePng,
+  HEADING_ARROW_SIZE,
+  headingArrowDataUri,
+  markerDataUri,
+  markerPixels,
+  rasterizeHeadingArrow,
+  rasterizeMarker,
+} from "./markerRaster";
 export * from "./overlays";
-export { DARK, LIGHT, MUTED, OSM_RASTER, type Palette } from "./palette";
-export { VECTOR_ATTRIBUTION } from "./vector";
+export type { Palette } from "./palette";
 
 export type ThemeId = "osm" | "light" | "dark" | "muted";
 

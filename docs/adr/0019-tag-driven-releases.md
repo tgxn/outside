@@ -1,6 +1,6 @@
 # ADR 0019: Tag-driven releases: a GHCR image and an EAS-signed APK on GitHub Releases
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-22 (a release is started by hand with its version, and the workflow makes the tag; see the amendment below)
 - **Date:** 2026-12-07
 
 ## Context
@@ -33,3 +33,14 @@ The repository is public, and other people should be able to run Outside without
 - The EAS keystore is now what public installs depend on. It needs an offline backup, and it must never be regenerated.
 - Builds from the repo (preview APKs, local images) report `0.0.0-dev`, which tells them apart from releases.
 - The image runs its entrypoint as root, only to make a bind-mounted `DATA_DIR` writable, and then drops to `node`.
+
+## Amendment (2026-12-22): started by hand, the workflow makes the tag
+
+Pushing a tag meant tagging locally first, and a tag pushed for a build that then failed stayed behind, pointing at a release that didn't exist. Now:
+
+- **The release workflow is started by hand** (`workflow_dispatch`, Actions → Release → Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`) on `main`, with the version as its input. Pushing a `v*` tag no longer starts anything.
+- **The version is still set in one place:** the input replaces the tag as what `scripts/set-version.mjs` stamps in. The committed `package.json` files stay at `0.0.0-dev`.
+- **The workflow makes the tag, last.** Every job builds the commit `main` was at when the run started, and only once the image and the APK have built does the release job create `vX.Y.Z` on that commit, together with the GitHub Release. A run that fails earlier leaves no tag. The first job refuses a version whose tag already exists on another commit; one on the same commit is a re-run.
+- Runs are on `main` only, and one at a time.
+
+To release: merge into `main`, then run the workflow with `X.Y.Z`.

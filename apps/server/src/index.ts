@@ -11,7 +11,10 @@ async function main() {
   const log = createLogger(config.logLevel);
   const ctx = await createContext(config, log);
 
-  await runMigrations(ctx.db, config.migrationsDir);
+  // A database this server can't migrate (e.g. one made by Outside 0.3 or earlier) stops it here: exit 1.
+  await runMigrations(ctx.db, config.migrationsDir).catch((err: unknown) => {
+    throw new Error("database migration failed", { cause: err });
+  });
   log.info("migrations applied");
 
   let server: Server | undefined;

@@ -12,5 +12,5 @@ export default function Index() {
       </View>
     );
   }
-  return <Redirect href={creds ? "/(tabs)/tracking" : "/pair"} />;
+  return <Redirect href={creds ? "/map" : "/pair"} />;
 }

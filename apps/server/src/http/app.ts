@@ -8,6 +8,7 @@ import { pinoHttp } from "pino-http";
 import type { AppContext } from "../context";
 import { notFound } from "../lib/errors";
 import { authRoutes } from "../modules/auth/routes";
+import { healthRoutes } from "../modules/health/routes";
 import { importRoutes } from "../modules/imports/routes";
 import { collectionRoutes } from "../modules/places/collections";
 import { featureRoutes } from "../modules/places/features";
@@ -25,6 +26,7 @@ import { trackRoutes } from "../modules/tracks/routes";
 import { userRoutes } from "../modules/users/routes";
 import { csrfGuard, resolveAuth } from "./auth";
 import { errorHandler } from "./errors";
+import { OPEN_ROUTES, openRouteLimiter } from "./rateLimit";
 import "./types";
 
 export function createApp(ctx: AppContext): Express {
@@ -46,10 +48,16 @@ export function createApp(ctx: AppContext): Express {
   );
 
   const api = express.Router();
-  api.use(express.json({ limit: "5mb" }));
   api.use(cookieParser());
+  // Parsing JSON blocks the whole process, so strangers get little of it: the routes that need no sign-in
+  // are limited per client and take small bodies, and any other body is read only once the caller is known
+  // (without that it stays unread, and the route's guard answers 401). Our clients never compress, and a few
+  // compressed bytes can hold megabytes of JSON, so `inflate` is off.
+  api.post(OPEN_ROUTES, openRouteLimiter(ctx.config), express.json({ limit: "16kb", inflate: false }));
   api.use(resolveAuth(ctx));
   api.use(csrfGuard);
+  const signedInBody = express.json({ limit: "5mb", inflate: false });
+  api.use((req, res, next) => (req.auth ? signedInBody(req, res, next) : next()));
   api.use(systemRoutes(ctx));
   api.use(authRoutes(ctx));
   api.use(userRoutes(ctx));
@@ -58,6 +66,7 @@ export function createApp(ctx: AppContext): Express {
   api.use(deviceRoutes(ctx));
   api.use(ingestRoutes(ctx));
   api.use(queryRoutes(ctx));
+  api.use(healthRoutes(ctx));
   api.use(liveRoutes(ctx));
   api.use(syncRoutes(ctx));
   api.use(importRoutes(ctx));

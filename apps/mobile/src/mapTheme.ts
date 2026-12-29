@@ -1,5 +1,5 @@
 // Map theme follows the system colour scheme. Each scheme has its own theme, kept in the meta table;
-// defaults come from DEFAULT_THEMES. Picked in Settings → Map; the Map tab re-renders when it changes.
+// defaults come from DEFAULT_THEMES. Picked in Settings → Map; the map re-renders when it changes.
 import { type ColorScheme, DEFAULT_THEMES, isThemeId, type ThemeId } from "@outside/map-styles";
 import { useSyncExternalStore } from "react";
 import { useColorScheme } from "react-native";

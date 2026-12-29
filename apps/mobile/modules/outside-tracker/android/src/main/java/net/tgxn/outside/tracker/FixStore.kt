@@ -25,15 +25,25 @@ internal data class Fix(
 
 internal data class FixRow(val id: Long, val fix: Fix, val uploadedAt: Long?)
 
+/** The two upload queues: location fixes, and readings of the phone (docs/adr/0022). */
+internal enum class Queue(val table: String, val kind: String) {
+  FIXES("fixes", "fix"),
+  READINGS("readings", "reading"),
+}
+
+/** A queued row as it goes to the server. */
+internal data class Queued(val id: Long, val json: JSONObject)
+
 /**
  * Durable on-device queue (docs/07-mobile-app.md#fixstore). Rules:
- *  1. every fix is inserted before anything else happens;
+ *  1. every fix is inserted before anything else happens (its air pressure follows as a reading);
  *  2. rows with uploaded_at IS NULL are never deleted;
  *  3. sent rows are pruned after retainSentDays;
  *  4. rejected rows move to dead_letter, never discarded.
+ * The same goes for readings.
  */
 internal class FixStore private constructor(context: Context) :
-  SQLiteOpenHelper(context.applicationContext, "outside_tracker.db", null, 1) {
+  SQLiteOpenHelper(context.applicationContext, "outside_tracker.db", null, 2) {
 
   init {
     setWriteAheadLoggingEnabled(true)
@@ -55,10 +65,27 @@ internal class FixStore private constructor(context: Context) :
     db.execSQL("CREATE TABLE dead_letter (id INTEGER PRIMARY KEY AUTOINCREMENT, fix_json TEXT NOT NULL, reason TEXT, created_at INTEGER NOT NULL)")
     db.execSQL("CREATE TABLE upload_log (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at INTEGER, finished_at INTEGER, count INTEGER, http_status INTEGER, result TEXT)")
     db.execSQL("CREATE TABLE event_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, level TEXT, tag TEXT, msg TEXT)")
+    addReadings(db)
+  }
+
+  /** Version 2: readings, and which queue a dead letter came from. */
+  private fun addReadings(db: SQLiteDatabase) {
+    db.execSQL(
+      """CREATE TABLE readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL, data TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        uploaded_at INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT)"""
+    )
+    db.execSQL("CREATE INDEX readings_unsent ON readings(uploaded_at, ts)")
+    db.execSQL("ALTER TABLE dead_letter ADD COLUMN kind TEXT NOT NULL DEFAULT 'fix'")
   }
 
   override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-    // Future schema changes go here as ALTERs. Never drop tables: they may hold unsent fixes.
+    // Only ever add to the schema. Never drop tables: they may hold unsent fixes.
+    if (oldVersion < 2) addReadings(db)
   }
 
   fun insertFix(f: Fix): Long {
@@ -72,6 +99,12 @@ internal class FixStore private constructor(context: Context) :
     }
     return writableDatabase.insertOrThrow("fixes", null, v)
   }
+
+  /** Values by registry key (`METRICS` in @outside/shared), at the fix's own time when taken with one. */
+  fun insertReading(ts: Long, data: JSONObject): Long =
+    writableDatabase.insertOrThrow("readings", null, ContentValues().apply {
+      put("ts", ts); put("data", data.toString()); put("created_at", System.currentTimeMillis())
+    })
 
   private fun rows(sql: String, args: Array<String>): List<FixRow> {
     val out = ArrayList<FixRow>()
@@ -100,19 +133,32 @@ internal class FixStore private constructor(context: Context) :
     return out
   }
 
-  /** Oldest unsent first. */
-  fun unsent(limit: Int): List<FixRow> =
-    rows("SELECT * FROM fixes WHERE uploaded_at IS NULL ORDER BY ts LIMIT ?", arrayOf(limit.toString()))
+  /** Oldest unsent first (every one with a negative limit). */
+  fun unsent(queue: Queue, limit: Int): List<Queued> = when (queue) {
+    Queue.FIXES -> rows("SELECT * FROM fixes WHERE uploaded_at IS NULL ORDER BY ts LIMIT ?", arrayOf(limit.toString()))
+      .map { Queued(it.id, fixJson(it.fix)) }
+    Queue.READINGS -> {
+      val out = ArrayList<Queued>()
+      readableDatabase.rawQuery(
+        "SELECT id, ts, data FROM readings WHERE uploaded_at IS NULL ORDER BY ts LIMIT ?", arrayOf(limit.toString())
+      ).use { c ->
+        while (c.moveToNext()) {
+          out.add(Queued(c.getLong(0), JSONObject().put("ts", c.getLong(1)).put("data", JSONObject(c.getString(2)))))
+        }
+      }
+      out
+    }
+  }
 
   fun between(from: Long, to: Long, limit: Int): List<FixRow> =
     rows("SELECT * FROM fixes WHERE ts >= ? AND ts < ? ORDER BY ts LIMIT ?", arrayOf(from.toString(), to.toString(), limit.toString()))
 
-  fun markSent(ids: Collection<Long>, at: Long) {
+  fun markSent(queue: Queue, ids: Collection<Long>, at: Long) {
     if (ids.isEmpty()) return
     val db = writableDatabase
     db.beginTransaction()
     try {
-      val st = db.compileStatement("UPDATE fixes SET uploaded_at = ?, last_error = NULL WHERE id = ?")
+      val st = db.compileStatement("UPDATE ${queue.table} SET uploaded_at = ?, last_error = NULL WHERE id = ?")
       for (id in ids) {
         st.bindLong(1, at); st.bindLong(2, id); st.executeUpdateDelete()
       }
@@ -122,16 +168,16 @@ internal class FixStore private constructor(context: Context) :
     }
   }
 
-  fun markAttempt(ids: Collection<Long>, error: String) {
+  fun markAttempt(queue: Queue, ids: Collection<Long>, error: String) {
     if (ids.isEmpty()) return
     writableDatabase.execSQL(
-      "UPDATE fixes SET attempts = attempts + 1, last_error = ? WHERE id IN (${ids.joinToString(",")})",
+      "UPDATE ${queue.table} SET attempts = attempts + 1, last_error = ? WHERE id IN (${ids.joinToString(",")})",
       arrayOf(error)
     )
   }
 
   /** Move rows the server rejected to dead_letter (atomically). They are kept, never discarded. */
-  fun deadLetter(rows: List<Pair<FixRow, String>>) {
+  fun deadLetter(queue: Queue, rows: List<Pair<Queued, String>>) {
     if (rows.isEmpty()) return
     val db = writableDatabase
     db.beginTransaction()
@@ -139,9 +185,9 @@ internal class FixStore private constructor(context: Context) :
       val now = System.currentTimeMillis()
       for ((row, reason) in rows) {
         db.insertOrThrow("dead_letter", null, ContentValues().apply {
-          put("fix_json", fixJson(row.fix).toString()); put("reason", reason); put("created_at", now)
+          put("fix_json", row.json.toString()); put("kind", queue.kind); put("reason", reason); put("created_at", now)
         })
-        db.delete("fixes", "id = ?", arrayOf(row.id.toString()))
+        db.delete(queue.table, "id = ?", arrayOf(row.id.toString()))
       }
       db.setTransactionSuccessful()
     } finally {
@@ -149,16 +195,17 @@ internal class FixStore private constructor(context: Context) :
     }
   }
 
-  /** Move dead-lettered fixes back into the queue for another upload attempt. */
+  /** Move dead-lettered rows back into their queue for another upload attempt. */
   fun retryDeadLetter(): Int {
     val db = writableDatabase
     var n = 0
     db.beginTransaction()
     try {
-      db.rawQuery("SELECT id, fix_json FROM dead_letter", null).use { c ->
+      db.rawQuery("SELECT id, fix_json, kind FROM dead_letter", null).use { c ->
         while (c.moveToNext()) {
           val o = JSONObject(c.getString(1))
-          insertFix(fixFromJson(o))
+          if (c.getString(2) == Queue.READINGS.kind) insertReading(o.getLong("ts"), o.getJSONObject("data"))
+          else insertFix(fixFromJson(o))
           db.delete("dead_letter", "id = ?", arrayOf(c.getLong(0).toString()))
           n++
         }
@@ -170,13 +217,15 @@ internal class FixStore private constructor(context: Context) :
     return n
   }
 
-  data class Stats(val unsent: Long, val deadLetter: Long, val oldestUnsentTs: Long?, val total: Long)
+  /** `unsent`, `oldestUnsentTs` and `total` count fixes; dead letters are of both kinds. */
+  data class Stats(val unsent: Long, val unsentReadings: Long, val deadLetter: Long, val oldestUnsentTs: Long?, val total: Long)
 
   fun stats(): Stats {
     val db = readableDatabase
     fun long(sql: String) = db.rawQuery(sql, null).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
     return Stats(
       unsent = long("SELECT COUNT(*) FROM fixes WHERE uploaded_at IS NULL") ?: 0,
+      unsentReadings = long("SELECT COUNT(*) FROM readings WHERE uploaded_at IS NULL") ?: 0,
       deadLetter = long("SELECT COUNT(*) FROM dead_letter") ?: 0,
       oldestUnsentTs = long("SELECT MIN(ts) FROM fixes WHERE uploaded_at IS NULL"),
       total = long("SELECT COUNT(*) FROM fixes") ?: 0,
@@ -186,8 +235,11 @@ internal class FixStore private constructor(context: Context) :
   fun lastFix(): Fix? = rows("SELECT * FROM fixes ORDER BY ts DESC LIMIT 1", arrayOf()).firstOrNull()?.fix
 
   /** Only ever deletes rows that were confirmed uploaded. */
-  fun pruneSent(olderThan: Long): Int =
-    writableDatabase.delete("fixes", "uploaded_at IS NOT NULL AND ts < ?", arrayOf(olderThan.toString()))
+  fun pruneSent(olderThan: Long) {
+    for (q in Queue.entries) {
+      writableDatabase.delete(q.table, "uploaded_at IS NOT NULL AND ts < ?", arrayOf(olderThan.toString()))
+    }
+  }
 
   fun logUpload(startedAt: Long, count: Int, httpStatus: Int?, result: String) {
     writableDatabase.insert("upload_log", null, ContentValues().apply {
@@ -234,16 +286,19 @@ internal class FixStore private constructor(context: Context) :
     return out
   }
 
-  /** NDJSON of every unsent and dead-lettered fix, for the share sheet (a manual safety net). */
+  /** NDJSON of every unsent and dead-lettered fix and reading, for the share sheet (a manual safety net). */
   fun exportQueue(dir: File): File {
     val file = File(dir, "outside-queue-${System.currentTimeMillis()}.ndjson")
     file.bufferedWriter().use { w ->
-      for (row in rows("SELECT * FROM fixes WHERE uploaded_at IS NULL ORDER BY ts", arrayOf())) {
-        w.write(fixJson(row.fix).put("queue", "unsent").toString()); w.newLine()
+      for (q in Queue.entries) {
+        for (row in unsent(q, -1)) {
+          w.write(row.json.put("kind", q.kind).put("queue", "unsent").toString()); w.newLine()
+        }
       }
-      readableDatabase.rawQuery("SELECT fix_json, reason FROM dead_letter ORDER BY id", null).use { c ->
+      readableDatabase.rawQuery("SELECT fix_json, reason, kind FROM dead_letter ORDER BY id", null).use { c ->
         while (c.moveToNext()) {
-          w.write(JSONObject(c.getString(0)).put("queue", "dead_letter").put("reason", c.getString(1)).toString()); w.newLine()
+          val row = JSONObject(c.getString(0)).put("kind", c.getString(2)).put("queue", "dead_letter")
+          w.write(row.put("reason", c.getString(1)).toString()); w.newLine()
         }
       }
     }

@@ -41,7 +41,7 @@ export function createQueues(redisUrl: string): Queues {
   };
 }
 
-export function workerQueue(redisUrl: string): BeeQueue<ImportJob> {
+export function importWorkerQueue(redisUrl: string): BeeQueue<ImportJob> {
   return queue<ImportJob>("import", redisUrl, true);
 }
 

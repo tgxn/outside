@@ -1,15 +1,6 @@
 // Paint helpers for Outside data layers, shared by web and mobile (docs/12-maps-and-themes.md#overlay-styles).
 import type { Palette } from "./palette";
 
-/** Point colours by processing flag (used once processing exists). */
-export const FLAG_COLORS: Record<string, string> = {
-  kept: "#868e96",
-  low_accuracy: "#f59f00",
-  spike: "#d6336c",
-  impossible_speed: "#e03131",
-  stay_collapsed: "#adb5bd",
-};
-
 /** A colour or a data-driven expression (e.g. `["get", "color"]`). */
 type ColorValue = string | readonly unknown[];
 

@@ -2,6 +2,7 @@ package net.tgxn.outside.tracker
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONObject
 
 internal data class Credentials(val server: String, val token: String, val deviceId: String, val trackId: String)
 
@@ -18,7 +19,10 @@ internal class TrackerPrefs(context: Context) {
   }
 
   fun setCredentials(c: Credentials) {
+    // Choices waiting for another device's server aren't this one's.
+    if (p.getString("choices_of", c.deviceId) != c.deviceId) pendingCollect = null
     p.edit()
+      .putString("choices_of", c.deviceId)
       .putString("server", c.server.trimEnd('/'))
       .putString("token_enc", KeystoreCrypto.encrypt(c.token))
       .putString("device_id", c.deviceId)
@@ -56,8 +60,34 @@ internal class TrackerPrefs(context: Context) {
   /** A server config with a new rev replaces the local one, including its mode. */
   fun setConfig(json: String, rev: Int) {
     val cfg = TrackerConfig.fromJson(json)
-    p.edit().putString("config_json", json).putInt("config_rev", rev).putString("mode", cfg.mode).apply()
+    var stored = json
+    // A choice of what to send that the server doesn't have yet beats its older copy: something switched
+    // off here while offline must not come back on.
+    pendingCollect?.let { pending ->
+      if (cfg.collect == Collect.fromJson(pending)) pendingCollect = null
+      else stored = JSONObject(json).put("collect", pending).toString()
+    }
+    p.edit().putString("config_json", stored).putInt("config_rev", rev).putString("mode", cfg.mode).apply()
   }
+
+  /** `collect` as chosen on this phone, until the server's config has it too. */
+  var pendingCollect: JSONObject?
+    get() = p.getString("pending_collect", null)?.let { JSONObject(it) }
+    private set(v) = p.edit().putString("pending_collect", v?.toString()).apply()
+
+  /** Applies at once; the uploader or the app then saves it to the server. */
+  fun setCollect(collect: JSONObject) {
+    val config = configJson?.let { JSONObject(it) } ?: JSONObject()
+    p.edit()
+      .putString("pending_collect", collect.toString())
+      .putString("config_json", config.put("collect", collect).toString())
+      .apply()
+  }
+
+  /** The server answered 404 for readings or health data: it's older than this app. */
+  var serverTooOld: Boolean
+    get() = p.getBoolean("server_too_old", false)
+    set(v) = p.edit().putBoolean("server_too_old", v).apply()
 
   var lastHeartbeatAt: Long
     get() = p.getLong("last_heartbeat_at", 0)

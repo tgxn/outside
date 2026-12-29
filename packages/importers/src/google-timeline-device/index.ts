@@ -270,7 +270,7 @@ export const googleTimelineDevice: Importer = {
             source: "google-labeled",
             externalIds: compact({ googlePlaceId: fp.placeId }) as Record<string, string>,
             // The same collection Google's own labelled places (Maps → "Labeled places") go into.
-            tags: [{ group: "Google Maps", tag: "Labeled places" }],
+            collections: [{ folder: "Google Maps", collection: "Labeled places" }],
             details: { ...fp },
           });
         }

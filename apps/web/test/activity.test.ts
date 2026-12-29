@@ -29,9 +29,9 @@ describe("activity colouring", () => {
   it("prefers Google's mode, falls back to processing's, and visits are still", () => {
     const at = modeLookup([
       seg({ startTs: 0, endTs: 100, mode: "walk" }),
-      seg({ startTs: 50, endTs: 80, mode: "in_bus", source: "google" }),
+      seg({ startTs: 50, endTs: 80, mode: "in_bus", source: "import" }),
       seg({ startTs: 100, endTs: 200, kind: "stay" }),
-      seg({ startTs: 300, endTs: 400, mode: "unknown", source: "google" }),
+      seg({ startTs: 300, endTs: 400, mode: "unknown", source: "import" }),
       seg({ startTs: 300, endTs: 400, mode: "cycle" }),
     ]);
     expect(at(10)).toBe("walk");

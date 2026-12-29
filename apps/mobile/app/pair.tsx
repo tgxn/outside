@@ -4,12 +4,14 @@ import { ApiClient, ApiError, type PairResult } from "@outside/shared";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Constants from "expo-constants";
 import { router, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, KeyboardAvoidingView, ScrollView, StyleSheet, View } from "react-native";
 import { Banner, Button, HelperText, SegmentedButtons, Text, TextInput } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Tracker } from "../modules/outside-tracker";
+import { pairPrompt } from "../src/lib/pairPrompt";
 import { normaliseServer, useSession } from "../src/session";
+import { startSyncFor } from "../src/sync";
 
 type Mode = "qr" | "code" | "login";
 
@@ -19,6 +21,22 @@ function parsePairUri(data: string): { server?: string; code?: string } {
     return m?.[1] ? decodeURIComponent(m[1]) : undefined;
   };
   return { server: get("server"), code: get("code") };
+}
+
+/** Asks before anything is sent to the server: a link or a QR code can name any address. */
+function confirmServer(url: string, current: string | undefined): Promise<boolean> {
+  const { title, message } = pairPrompt(url, current);
+  return new Promise((resolve) =>
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+        { text: "Pair", onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) },
+    ),
+  );
 }
 
 function describeError(e: unknown): string {
@@ -41,6 +59,7 @@ export default function PairScreen() {
   const [deviceName, setDeviceName] = useState(Constants.deviceName ?? "My phone");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const running = useRef(false); // `busy` shows a render late: the camera can report one code twice before it
   const [permission, requestPermission] = useCameraPermissions();
   const appVersion = Constants.expoConfig?.version ?? "0.0.0";
 
@@ -55,11 +74,15 @@ export default function PairScreen() {
   async function finish(serverUrl: string, r: PairResult) {
     await Tracker.setCredentials(serverUrl, r.token, r.deviceId, r.trackId);
     await Tracker.setConfig(JSON.stringify(r.config), r.configRev);
+    startSyncFor(r.deviceId);
     await refresh();
-    router.replace("/(tabs)/tracking");
+    // Settings, over the map, to switch tracking on and grant its permissions.
+    router.replace("/settings", { withAnchor: true });
   }
 
   async function run(fn: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -67,6 +90,7 @@ export default function PairScreen() {
     } catch (e) {
       setError(describeError(e));
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -74,6 +98,7 @@ export default function PairScreen() {
   const pairWithCode = (serverInput: string, codeInput: string) =>
     run(async () => {
       const url = normaliseServer(serverInput);
+      if (!(await confirmServer(url, creds?.server))) return;
       const r = await new ApiClient({ baseUrl: url }).devices.pair({
         code: codeInput.trim().toUpperCase(),
         platform: "android",
@@ -85,6 +110,7 @@ export default function PairScreen() {
   const pairWithLogin = () =>
     run(async () => {
       const url = normaliseServer(server);
+      if (!(await confirmServer(url, creds?.server))) return;
       // Re-pairing on the same server keeps this device (and its track); otherwise create a new one.
       const sameServer = creds && normaliseServer(creds.server) === url;
       const r = await new ApiClient({ baseUrl: url }).auth.deviceLogin({
@@ -141,6 +167,7 @@ export default function PairScreen() {
                           if (p.server && p.code) {
                             setServer(p.server);
                             setCode(p.code);
+                            setMode("code"); // stops the camera, which would scan it again after Cancel
                             void pairWithCode(p.server, p.code);
                           }
                         }

@@ -147,19 +147,33 @@ export function spike(points: WorkPoint[], params: StageParams["spike"], flags: 
   return cur;
 }
 
+/** How much longer than the straight line a path through a fix may be and still count as going one way. */
+const TRAVEL_STRAIGHTNESS = 1.2;
+
 /**
- * Implied speed from the last kept point. Too fast → dropped, unless it follows a long gap at a
- * plausible flight speed, or the next two points agree with it (a real jump after a gap).
+ * Implied speed from the last kept point. Too fast → dropped (a GPS jump while standing still), unless:
+ * - it's steady fast travel (a flight, a fast train): the next fix carries on from it, fast and the same
+ *   way, or (the last fix of a run) it carries on from a run already let through;
+ * - it follows a long gap at a plausible flight speed;
+ * - the next two points agree with it (a real jump after a gap).
  */
 export function speed(points: WorkPoint[], params: StageParams["speed"], flags: Flags): WorkPoint[] {
   const { maxSpeedMps, flightGapS, maxFlightSpeedMps } = params;
   const out: WorkPoint[] = [];
   const v = (a: WorkPoint, b: WorkPoint) => dist(a, b) / Math.max(secs(a, b), 1);
+  /** a → b → c goes one way: no detour, and c is further on than b. */
+  const onward = (a: WorkPoint, b: WorkPoint, c: WorkPoint) => {
+    const ac = dist(a, c);
+    return ac > dist(a, b) && dist(a, b) + dist(b, c) <= TRAVEL_STRAIGHTNESS * ac;
+  };
+  /** The last kept point was let through as fast travel. */
+  let travelling = false;
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
     const last = out[out.length - 1];
     if (!last || p.protect) {
       out.push(p);
+      travelling = false;
       continue;
     }
     const dt = secs(last, p);
@@ -167,8 +181,21 @@ export function speed(points: WorkPoint[], params: StageParams["speed"], flags: 
     const s = d / Math.max(dt, 1);
     if (s <= maxSpeedMps) {
       out.push(p);
+      travelling = false;
       continue;
     }
+    const n = points[i + 1];
+    const before = out[out.length - 2];
+    const travel =
+      s <= maxFlightSpeedMps &&
+      ((n !== undefined && v(p, n) > maxSpeedMps / 2 && v(p, n) <= maxFlightSpeedMps && onward(last, p, n)) ||
+        (travelling && before !== undefined && onward(before, last, p)));
+    if (travel) {
+      out.push(p);
+      travelling = true;
+      continue;
+    }
+    travelling = false;
     const detail = { speed: round1(s), limit: maxSpeedMps, d: Math.round(d), dt: Math.round(dt) };
     if (dt > flightGapS && s < maxFlightSpeedMps) {
       p.jumpM = d;

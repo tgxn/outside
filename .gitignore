@@ -39,3 +39,5 @@ apps/mobile/modules/*/android/.gradle/
 # misc
 *.log
 .DS_Store
+
+TODO.md

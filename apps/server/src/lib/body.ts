@@ -1,6 +1,7 @@
 // Light shape checks for ordinary CRUD bodies. Not zod on purpose: our own clients send these,
 // and DB constraints are the real guard (docs/adr/0013-validation-at-edges.md). These only stop
 // wrong types from turning into 500s.
+import { isShareOption } from "@outside/shared";
 import type { Request } from "express";
 import { badRequest, notFound } from "./errors";
 import { isUuid } from "./ids";
@@ -10,6 +11,12 @@ export type Body = Record<string, unknown>;
 export function bodyOf(req: Request): Body {
   const b: unknown = req.body;
   return b && typeof b === "object" && !Array.isArray(b) ? (b as Body) : {};
+}
+
+/** A nested object in a body (`label` names it in the error). */
+export function objectAt(v: unknown, label: string): Body {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw badRequest(`${label} must be an object`);
+  return v as Body;
 }
 
 interface StrOpts {
@@ -61,6 +68,13 @@ export function optEnum<T extends string>(b: Body, key: string, values: readonly
     throw badRequest(`${key} must be one of: ${values.join(", ")}`);
   }
   return v as T;
+}
+
+/** A list of what a share may show (`SHARE_OPTIONS` keys), without repeats. */
+export function shareFieldsIn(b: Body, key: string): string[] {
+  const v = b[key];
+  if (!Array.isArray(v) || !v.every(isShareOption)) throw badRequest(`${key} must list things a share can show`);
+  return [...new Set(v)];
 }
 
 export function uuidField(b: Body, key: string): string {

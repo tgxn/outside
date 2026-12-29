@@ -1,48 +1,60 @@
 // The server side of ImportSink (docs/08-importers.md#lifecycle): resolves each source to a track,
 // writes idempotently (re-imports report duplicates), stamps import_id on everything for undo.
-import type {
-  CollectionTarget,
-  GeoFeature,
-  ImportSink,
-  NormalisedActivity,
-  NormalisedPlace,
-  NormalisedSegment,
+import {
+  activityKey,
+  type CollectionTarget,
+  type GeoFeature,
+  type ImportSink,
+  type NormalisedActivity,
+  type NormalisedPlace,
+  type NormalisedSegment,
+  type TrackSettings,
 } from "@outside/importers";
-import type {
-  ImportRecordKind,
-  ImportStats,
-  IngestPoint,
-  RunSection,
-  SourceTarget,
-  TrackSourceType,
+import { normaliseConfig } from "@outside/pipeline";
+import {
+  type AnalysisSource,
+  DEFAULT_PLACE_RADIUS_M,
+  type DeviceReading,
+  type HealthRecordData,
+  type ImportRecordKind,
+  type ImportStats,
+  type IngestPoint,
+  type RunSection,
+  type SourceTarget,
+  trackExportOriginId,
+  type TrackSourceType,
 } from "@outside/shared";
-import { checkIngestPoint } from "@outside/shared/validators";
+import { checkHealthRecord, checkIngestPoint, checkReading } from "@outside/shared/validators";
 import type { AppContext } from "../../context";
 import type { UserRow } from "../../db/schema";
 import { COLOR_RE } from "../../lib/body";
+import { upsertHealth } from "../../db/health";
+import { insertPoints } from "../../db/points";
+import { insertReadings } from "../../db/readings";
 import { newId } from "../../lib/ids";
 import { insertTrack, requireTrackAccess } from "../tracks/service";
+import { atMs } from "../../db/sql";
 
-const TS = (p: string) => `timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond'`;
 const SAMPLE_MAX = 20;
 /** Lists of favourites: a new one gets a star as its marker. */
 const STARRED_RE = /^(saved places|starred)/i;
 
-const INSERT_POINTS = `
-INSERT INTO points (track_id, ts, geom, accuracy, altitude, vertical_accuracy, speed, bearing,
-                    source, battery, charging, network, activity, activity_confidence, metrics, extra, import_id)
-SELECT $1, ${TS("u.t")}, ST_SetSRID(ST_MakePoint(u.lon, u.lat), 4326),
-       u.acc, u.alt, u.vacc, u.spd, u.brg, u.src, u.batt, u.chg, u.net, u.act, u.act_conf,
-       u.metrics::jsonb, u.extra::jsonb, $18
-FROM unnest($2::bigint[], $3::float8[], $4::float8[], $5::real[], $6::real[], $7::real[], $8::real[], $9::real[],
-            $10::text[], $11::smallint[], $12::boolean[], $13::text[], $14::text[], $15::smallint[],
-            $16::text[], $17::text[])
-     AS u(t, lat, lon, acc, alt, vacc, spd, brg, src, batt, chg, net, act, act_conf, metrics, extra)
-ON CONFLICT (track_id, ts) DO NOTHING`;
-
-const n = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v));
-const round = (v: number | undefined): number | null => (v === undefined ? null : Math.round(v));
+
+/**
+ * The track an origin key lands on: through track_origins, or for an Outside track export on the
+ * server that exported it, the original track (if the importer owns it).
+ */
+export async function originTrackOf(ctx: AppContext, ownerId: string, key: string): Promise<string | null> {
+  const { rows } = await ctx.pool.query<{ track_id: string }>(
+    `SELECT track_id FROM track_origins WHERE owner_id = $1 AND origin_key = $2
+     UNION ALL
+     SELECT id FROM tracks WHERE owner_id = $1 AND id = $3::uuid
+     LIMIT 1`,
+    [ownerId, key, trackExportOriginId(key)],
+  );
+  return rows[0]?.track_id ?? null;
+}
 
 export function emptyStats(): ImportStats {
   return {
@@ -58,12 +70,12 @@ export function emptyStats(): ImportStats {
   };
 }
 
-/** State shared by every section of one run: stats and the owner's places/tags (for de-duplication). */
+/** State shared by every section of one run: stats and the owner's places, folders and collections (for de-duplication). */
 export class RunState {
   readonly stats = emptyStats();
   private placeKeys: Map<string, string> | null = null;
-  private tagGroups = new Map<string, string>();
-  private tags = new Map<string, string>();
+  private folders = new Map<string, string>();
+  private collections = new Map<string, string>();
   /** Group id → its track, shared by every section of the run (docs/adr/0015). */
   private groupTracks = new Map<string, Promise<string>>();
 
@@ -76,11 +88,7 @@ export class RunState {
 
   /** The track an origin key already lands on (from an earlier import or this run). */
   async originTrack(key: string): Promise<string | null> {
-    const { rows } = await this.ctx.pool.query<{ track_id: string }>(
-      "SELECT track_id FROM track_origins WHERE owner_id = $1 AND origin_key = $2",
-      [this.owner.id, key],
-    );
-    return rows[0]?.track_id ?? null;
+    return originTrackOf(this.ctx, this.owner.id, key);
   }
 
   /** Route an origin key to a track from now on (an explicit choice in a run wins over earlier ones). */
@@ -111,7 +119,7 @@ export class RunState {
     const { rows } = await this.ctx.pool.query<{ track_id: string }>(
       `SELECT track_id FROM points
         WHERE track_id = ANY($1::uuid[])
-          AND ts BETWEEN ${TS("$2")} - interval '1 hour' AND ${TS("$3")} + interval '1 hour'
+          AND ts BETWEEN ${atMs("$2")} - interval '1 hour' AND ${atMs("$3")} + interval '1 hour'
         GROUP BY track_id ORDER BY count(*) DESC LIMIT 1`,
       [this.stats.trackIds, startTs, endTs],
     );
@@ -138,9 +146,16 @@ export class RunState {
     return !((from !== undefined && end < from) || (to !== undefined && ts > to));
   }
 
-  touch(trackId: string, created = false): void {
-    if (!this.stats.trackIds.includes(trackId)) this.stats.trackIds.push(trackId);
+  async touch(trackId: string, created = false): Promise<void> {
+    const known = this.stats.trackIds.includes(trackId);
+    if (!known) this.stats.trackIds.push(trackId);
     if (created) this.stats.createdTrackIds.push(trackId);
+    if (known && !created) return;
+    // Stored straight away, so a run a restart cut short can still be rolled back.
+    await this.ctx.pool.query("UPDATE imports SET stats = $2 WHERE id = $1", [
+      this.importId,
+      JSON.stringify(this.stats),
+    ]);
   }
 
   /** Key used to recognise a place we already have: the Google place ID, else source + name + position. */
@@ -175,38 +190,42 @@ export class RunState {
     return this.placeKeys;
   }
 
-  /** Find or create a folder / collection (tag group / tag) by name, owner-wide; created rows carry the import_id. */
-  async tagId(group: string, tag: string): Promise<string> {
-    const tKey = `${group}\u0000${tag}`;
-    const cached = this.tags.get(tKey);
+  /** Find or create a folder and a collection in it by name, owner-wide; created rows carry the import_id. */
+  async collectionId(folder: string, name: string): Promise<string> {
+    // Names match whatever their case, as the collections API treats them (oldest first if two do).
+    const folderKey = folder.toLowerCase();
+    const key = `${folderKey}\u0000${name.toLowerCase()}`;
+    const cached = this.collections.get(key);
     if (cached) return cached;
-    let groupId = this.tagGroups.get(group);
-    if (!groupId) {
+    let folderId = this.folders.get(folderKey);
+    if (!folderId) {
       const found = await this.ctx.pool.query<{ id: string }>(
-        "SELECT id FROM tag_groups WHERE owner_id = $1 AND name = $2 AND deleted_at IS NULL LIMIT 1",
-        [this.owner.id, group],
+        `SELECT id FROM folders WHERE owner_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL
+          ORDER BY created_at LIMIT 1`,
+        [this.owner.id, folder],
       );
-      groupId = found.rows[0]?.id ?? newId();
+      folderId = found.rows[0]?.id ?? newId();
       if (!found.rows[0]) {
         await this.ctx.pool.query(
-          "INSERT INTO tag_groups (id, owner_id, updated_at, name, import_id) VALUES ($1, $2, now(), $3, $4)",
-          [groupId, this.owner.id, group, this.importId],
+          "INSERT INTO folders (id, owner_id, updated_at, name, import_id) VALUES ($1, $2, now(), $3, $4)",
+          [folderId, this.owner.id, folder, this.importId],
         );
       }
-      this.tagGroups.set(group, groupId);
+      this.folders.set(folderKey, folderId);
     }
     const found = await this.ctx.pool.query<{ id: string }>(
-      "SELECT id FROM tags WHERE owner_id = $1 AND group_id = $2 AND name = $3 AND deleted_at IS NULL LIMIT 1",
-      [this.owner.id, groupId, tag],
+      `SELECT id FROM collections WHERE owner_id = $1 AND folder_id = $2 AND lower(name) = lower($3) AND deleted_at IS NULL
+        ORDER BY created_at LIMIT 1`,
+      [this.owner.id, folderId, name],
     );
     const id = found.rows[0]?.id ?? newId();
     if (!found.rows[0]) {
       await this.ctx.pool.query(
-        "INSERT INTO tags (id, owner_id, updated_at, name, group_id, import_id, icon) VALUES ($1, $2, now(), $3, $4, $5, $6)",
-        [id, this.owner.id, tag, groupId, this.importId, STARRED_RE.test(tag) ? "star" : null],
+        "INSERT INTO collections (id, owner_id, updated_at, name, folder_id, import_id, icon) VALUES ($1, $2, now(), $3, $4, $5, $6)",
+        [id, this.owner.id, name, folderId, this.importId, STARRED_RE.test(name) ? "star" : null],
       );
     }
-    this.tags.set(tKey, id);
+    this.collections.set(key, id);
     return id;
   }
 
@@ -214,35 +233,35 @@ export class RunState {
   async place(p: NormalisedPlace): Promise<string> {
     const ids = await this.placeIds();
     const key = RunState.placeKey({ ...p, googlePlaceId: p.externalIds?.googlePlaceId });
-    const tagIds: string[] = [];
-    for (const t of p.tags ?? []) tagIds.push(await this.tagId(t.group, t.tag));
+    const collectionIds: string[] = [];
+    for (const c of p.collections ?? []) collectionIds.push(await this.collectionId(c.folder, c.collection));
     const existing = ids.get(key);
     if (existing) {
-      // Same place again (re-import, or saved in several lists): add any new tags, and keep what this
+      // Same place again (re-import, or saved in several lists): add any new collections, and keep what this
       // source says about it too (its fields win where both have one; the earliest source time stays).
       // A style from the source only fills what the place's own style doesn't set (yours wins), so
       // re-importing a My Maps file brings its icons to pins imported before icons were kept.
       await this.ctx.pool.query(
-        `UPDATE places SET tag_ids = ARRAY(SELECT DISTINCT unnest(tag_ids || $2::uuid[])),
+        `UPDATE places SET collection_ids = ARRAY(SELECT DISTINCT unnest(collection_ids || $2::uuid[])),
                            details = CASE WHEN $3::jsonb IS NULL THEN details ELSE COALESCE(details, '{}') || $3::jsonb END,
-                           source_ts = LEAST(source_ts, ${TS("$4")}),
+                           source_ts = LEAST(source_ts, ${atMs("$4")}),
                            style = CASE WHEN $5::jsonb IS NULL THEN style ELSE $5::jsonb || COALESCE(style, '{}') END,
                            updated_at = now(), seq = nextval('sync_seq')
-          WHERE id = $1 AND (NOT (tag_ids @> $2::uuid[])
+          WHERE id = $1 AND (NOT (collection_ids @> $2::uuid[])
                  OR ($3::jsonb IS NOT NULL AND NOT COALESCE(details, '{}') @> $3::jsonb)
-                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${TS("$4")}))
+                 OR ($4::bigint IS NOT NULL AND source_ts IS DISTINCT FROM LEAST(source_ts, ${atMs("$4")}))
                  OR ($5::jsonb IS NOT NULL AND NOT COALESCE(style, '{}') ?& ARRAY(SELECT jsonb_object_keys($5::jsonb))))`,
-        [existing, tagIds, json(p.details), p.ts ?? null, json(p.style)],
+        [existing, collectionIds, json(p.details), p.ts ?? null, json(p.style)],
       );
       this.add("places", 0, 1);
       return existing;
     }
     const id = newId();
     await this.ctx.pool.query(
-      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, tag_ids, import_id,
+      `INSERT INTO places (id, owner_id, updated_at, name, notes, geom, radius_m, source, external_ids, collection_ids, import_id,
                            details, source_ts, style)
        VALUES ($1, $2, now(), $3, $4, ST_SetSRID(ST_MakePoint($5, $6), 4326), $7, $8, $9::jsonb, $10::uuid[], $11,
-               $12::jsonb, ${TS("$13")}, $14::jsonb)`,
+               $12::jsonb, ${atMs("$13")}, $14::jsonb)`,
       [
         id,
         this.owner.id,
@@ -250,10 +269,10 @@ export class RunState {
         p.notes ?? null,
         p.lon,
         p.lat,
-        p.radiusM ?? 75,
+        p.radiusM ?? DEFAULT_PLACE_RADIUS_M,
         p.source,
         json(p.externalIds),
-        tagIds,
+        collectionIds,
         this.importId,
         json(p.details),
         p.ts ?? null,
@@ -275,8 +294,8 @@ export class ServerSink implements ImportSink {
   constructor(
     private readonly run: RunState,
     private readonly section: RunSection,
-    /** Labels from analysis, used to name tracks for sources the run request didn't map. */
-    private readonly labels: Map<string, string>,
+    /** Sources from analysis: name and type tracks for sources the run request didn't map. */
+    private readonly sources: Map<string, AnalysisSource>,
     private readonly defaultSourceType: TrackSourceType,
     /** The importer's processing preset, for tracks of its own source type. */
     private readonly preset?: string,
@@ -302,12 +321,12 @@ export class ServerSink implements ImportSink {
     // Records without a device never create a track (docs/adr/0016-tracks-hold-points.md).
     if (key === null && target?.kind !== "existing") return null;
     if (target?.kind === "existing") {
-      await requireTrackAccess(ctx, owner, target.trackId, "write");
+      await requireTrackAccess(ctx, owner, target.trackId, "owner");
       if (key !== null) {
         await this.run.setOrigin(key, target.trackId);
         this.tagged.add(key);
       }
-      this.run.touch(target.trackId);
+      await this.run.touch(target.trackId);
       return target.trackId;
     }
     const create = async (name: string, sourceType: TrackSourceType, color?: string): Promise<string> => {
@@ -319,7 +338,7 @@ export class ServerSink implements ImportSink {
         originKey: key,
         preset,
       });
-      this.run.touch(t.id, true);
+      await this.run.touch(t.id, true);
       return t.id;
     };
     // Already routed (a re-import, or another section of this run created it).
@@ -332,16 +351,17 @@ export class ServerSink implements ImportSink {
         return existing ?? create(target.name, target.sourceType, target.color);
       });
       if (key !== null && known !== trackId) await this.run.setOrigin(key, trackId);
-      this.run.touch(trackId);
+      await this.run.touch(trackId);
       return trackId;
     }
     if (known) {
-      this.run.touch(known);
+      await this.run.touch(known);
       return known;
     }
+    const found = this.sources.get(key ?? "");
     const trackId = await create(
-      target?.kind === "new" ? target.name : (this.labels.get(key ?? "") ?? key ?? "Import"),
-      target?.kind === "new" ? target.sourceType : this.defaultSourceType,
+      target?.kind === "new" ? target.name : (found?.label ?? key ?? "Import"),
+      target?.kind === "new" ? target.sourceType : (found?.suggestedSourceType ?? this.defaultSourceType),
       target?.kind === "new" ? target.color : undefined,
     );
     if (key !== null) await this.run.setOrigin(key, trackId);
@@ -359,6 +379,42 @@ export class ServerSink implements ImportSink {
     return null;
   }
 
+  async trackSettings(sourceKey: string, s: TrackSettings): Promise<void> {
+    const trackId = await this.track(sourceKey);
+    // Only a track this run made takes the file's settings; one that already existed keeps its own.
+    if (!trackId || !this.run.stats.createdTrackIds.includes(trackId)) return;
+    const pool = this.run.ctx.pool;
+    const target = this.section.mapping[sourceKey];
+    const color = target?.kind === "new" && target.color ? null : s.color && COLOR_RE.test(s.color) ? s.color : null;
+    const processing = normaliseConfig(s.processing);
+    await pool.query(
+      `UPDATE tracks SET color = COALESCE($2, color), icon = COALESCE($3, icon),
+                         processing = COALESCE($4::jsonb, processing), updated_at = now()
+        WHERE id = $1`,
+      [trackId, color, s.icon ?? null, processing ? JSON.stringify(processing) : null],
+    );
+    // Other sources that fed the track find it too, unless they already lead to a track here.
+    const origins = (s.origins ?? []).filter((k) => k !== sourceKey);
+    if (origins.length > 0) {
+      await pool.query(
+        `INSERT INTO track_origins (owner_id, origin_key, track_id)
+         SELECT $1, k, $2 FROM unnest($3::text[]) AS k ON CONFLICT DO NOTHING`,
+        [this.run.owner.id, trackId, origins],
+      );
+    }
+    // Two exports of one track in the same upload land on the same new track: add each override once.
+    for (const o of s.overrides ?? []) {
+      await pool.query(
+        `INSERT INTO track_overrides (id, track_id, from_ts, to_ts, action, note, created_by)
+         SELECT $1::uuid, $2::uuid, ${atMs("$3")}, ${atMs("$4")}, $5::text, $6::text, $7::uuid
+          WHERE NOT EXISTS (SELECT 1 FROM track_overrides
+                             WHERE track_id = $2::uuid AND from_ts = ${atMs("$3")} AND to_ts = ${atMs("$4")}
+                               AND action = $5::text)`,
+        [newId(), trackId, o.fromTs, o.toTs, o.action, o.note, this.run.owner.id],
+      );
+    }
+  }
+
   async points(sourceKey: string, batch: IngestPoint[]): Promise<void> {
     const trackId = await this.track(sourceKey);
     if (!trackId) return;
@@ -371,32 +427,50 @@ export class ServerSink implements ImportSink {
         continue;
       }
       const r = checkIngestPoint(raw, now);
-      if (r.ok) valid.push(tag ? { ...r.point, extra: { ...r.point.extra, source: sourceKey } } : r.point);
+      // A point that already names its source (one from an Outside export of a track that held
+      // several) keeps it: that key says more than the file's.
+      if (r.ok) valid.push(tag ? { ...r.point, extra: { source: sourceKey, ...r.point.extra } } : r.point);
       else this.run.reject(r.reason, new Date(raw.ts).toISOString());
     }
     if (valid.length === 0) return;
-    const res = await this.run.ctx.pool.query(INSERT_POINTS, [
-      trackId,
-      valid.map((p) => p.ts),
-      valid.map((p) => p.lat),
-      valid.map((p) => p.lon),
-      valid.map((p) => n(p.acc)),
-      valid.map((p) => n(p.alt)),
-      valid.map((p) => n(p.vacc)),
-      valid.map((p) => n(p.spd)),
-      valid.map((p) => n(p.brg)),
-      valid.map((p) => n(p.src)),
-      valid.map((p) => round(p.batt)),
-      valid.map((p) => n(p.chg)),
-      valid.map((p) => n(p.net)),
-      valid.map((p) => n(p.act)),
-      valid.map((p) => round(p.actConf)),
-      valid.map((p) => json(p.metrics)),
-      valid.map((p) => json(p.extra)),
-      this.run.importId,
-    ]);
-    const inserted = res.rowCount ?? 0;
+    const inserted = (await insertPoints(this.run.ctx.pool, trackId, valid, this.run.importId)).length;
     this.run.add("points", inserted, valid.length - inserted);
+  }
+
+  async readings(sourceKey: string, batch: DeviceReading[]): Promise<void> {
+    const trackId = await this.track(sourceKey);
+    if (!trackId) return;
+    const now = Date.now();
+    const valid: DeviceReading[] = [];
+    for (const raw of batch) {
+      if (!this.run.inRange(raw.ts)) {
+        this.run.stats.filtered++;
+        continue;
+      }
+      const r = checkReading(raw, now);
+      if (r.ok) valid.push(r.value);
+      else this.run.reject(r.reason, `reading at ${new Date(raw.ts).toISOString()}`);
+    }
+    const { inserted } = await insertReadings(this.run.ctx.pool, trackId, valid, this.run.importId);
+    this.run.add("readings", inserted, valid.length - inserted);
+  }
+
+  async health(sourceKey: string, batch: HealthRecordData[]): Promise<void> {
+    if (!(await this.track(sourceKey))) return; // skipped with its source
+    const now = Date.now();
+    const valid: HealthRecordData[] = [];
+    for (const raw of batch) {
+      if (!this.run.inRange(raw.startTs, raw.endTs)) {
+        this.run.stats.filtered++;
+        continue;
+      }
+      const r = checkHealthRecord({ ...raw, origin: raw.origin ?? sourceKey }, now);
+      if (r.ok) valid.push(r.value);
+      else this.run.reject(r.reason, `${raw.metric} at ${new Date(raw.startTs).toISOString()}`);
+    }
+    const who = { userId: this.run.owner.id, source: "import", importId: this.run.importId } as const;
+    const { inserted } = await upsertHealth(this.run.ctx.pool, who, valid);
+    this.run.add("health", inserted, valid.length - inserted);
   }
 
   async segments(sourceKey: string | null, batch: NormalisedSegment[]): Promise<void> {
@@ -435,10 +509,10 @@ export class ServerSink implements ImportSink {
       const res = await this.run.ctx.pool.query(
         `INSERT INTO segments (id, track_id, source, kind, start_ts, end_ts, geom, mode, mode_confidence, distance_m,
                                place_id, import_id, stats)
-         VALUES ($1, $2, 'google', $3, ${TS("$4")}, ${TS("$5")},
+         VALUES ($1, $2, 'import', $3, ${atMs("$4")}, ${atMs("$5")},
                  CASE WHEN $6::text IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($6), 4326) END,
                  $7, $8, $9, $10, $11, $12::jsonb)
-         ON CONFLICT (track_id, kind, start_ts) WHERE source = 'google' DO NOTHING`,
+         ON CONFLICT (track_id, kind, start_ts) WHERE source = 'import' DO NOTHING`,
         [
           newId(),
           trackId,
@@ -468,13 +542,13 @@ export class ServerSink implements ImportSink {
     const res = await this.run.ctx.pool.query(
       `INSERT INTO activities (id, track_id, import_id, external_id, name, sport, start_ts, end_ts, distance_m,
                                duration_s, moving_s, elevation_gain_m, stats, source_file)
-       VALUES ($1, $2, $3, $4, $5, $6, ${TS("$7")}, ${TS("$8")}, $9, $10, $11, $12, $13::jsonb, $14)
+       VALUES ($1, $2, $3, $4, $5, $6, ${atMs("$7")}, ${atMs("$8")}, $9, $10, $11, $12, $13::jsonb, $14)
        ON CONFLICT (track_id, external_id) WHERE external_id IS NOT NULL DO NOTHING`,
       [
         newId(),
         trackId,
         this.run.importId,
-        a.externalId ?? `${a.sport}:${a.startTs}`,
+        activityKey(a),
         a.name ?? null,
         a.sport,
         a.startTs,
@@ -496,7 +570,7 @@ export class ServerSink implements ImportSink {
 
   /** An untimed file's collection: points become its places, lines and areas belong to it. */
   async features(target: CollectionTarget, batch: GeoFeature[]): Promise<void> {
-    const tagId = await this.run.tagId(target.group, target.tag);
+    const collectionId = await this.run.collectionId(target.folder, target.collection);
     for (const f of batch) {
       const props = f.properties ?? {};
       // The importer's style hint (a My Maps colour and icon), else a colour property of the source's.
@@ -512,14 +586,13 @@ export class ServerSink implements ImportSink {
           this.run.reject("invalid_geometry", "point without valid coordinates");
           continue;
         }
-        // Built as the migration from layers built them (0009_custom_maps_data), so re-imports match.
         await this.run.place({
           name: typeof props.name === "string" && props.name ? props.name : "Pin",
           notes: typeof props.description === "string" && props.description ? props.description : null,
           lat,
           lon,
           source: target.placeSource,
-          tags: [{ group: target.group, tag: target.tag }],
+          collections: [{ folder: target.folder, collection: target.collection }],
           details: { ...props },
           style:
             color || f.style?.icon
@@ -533,13 +606,13 @@ export class ServerSink implements ImportSink {
         // the source says about it now (e.g. a field an older import didn't keep) joins its properties.
         const geom = JSON.stringify(f.geometry);
         const found = await this.run.ctx.pool.query<{ id: string }>(
-          `SELECT id FROM layer_features
-            WHERE tag_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
-          [tagId, geom],
+          `SELECT id FROM collection_features
+            WHERE collection_id = $1 AND geom = ST_SetSRID(ST_GeomFromGeoJSON($2), 4326) LIMIT 1`,
+          [collectionId, geom],
         );
         if (found.rows[0]) {
           await this.run.ctx.pool.query(
-            `UPDATE layer_features SET properties = COALESCE(properties, '{}') || $2::jsonb
+            `UPDATE collection_features SET properties = COALESCE(properties, '{}') || $2::jsonb
               WHERE id = $1 AND NOT COALESCE(properties, '{}') @> $2::jsonb`,
             [found.rows[0].id, JSON.stringify(props)],
           );
@@ -547,12 +620,12 @@ export class ServerSink implements ImportSink {
           continue;
         }
         await this.run.ctx.pool.query(
-          `INSERT INTO layer_features (id, owner_id, tag_id, geom, properties, style, import_id)
+          `INSERT INTO collection_features (id, owner_id, collection_id, geom, properties, style, import_id)
            VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), $5::jsonb, $6::jsonb, $7)`,
           [
             newId(),
             this.run.owner.id,
-            tagId,
+            collectionId,
             geom,
             JSON.stringify(props),
             color ? JSON.stringify({ color }) : null,

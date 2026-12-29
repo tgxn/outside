@@ -16,7 +16,7 @@ All commands are run from the **repo root** unless a step says otherwise.
 Rules that matter:
 
 - **All builds go through EAS** (Expo's cloud, or `eas build --local` on a GitHub runner for releases). Nothing is compiled on your PC, so you don't need Java or the Android SDK. EAS also holds the signing key, so every build can update the last one in place, release APKs and preview builds alike.
-- **Releases** are built by GitHub Actions when a `v*` tag is pushed. The tag sets the version; in the repo it's `0.0.0-dev`, which is what preview builds show. See [docs/14-deployment.md](../../docs/14-deployment.md#releases).
+- **Releases** are built by GitHub Actions when the release workflow is run on `main` with a version (it makes the tag too). The release's version is set only there; in the repo it's `0.0.0-dev`, which is what preview builds show. See [docs/14-deployment.md](../../docs/14-deployment.md#releases).
 - **Never uninstall the app from the phone you track with.** Uninstalling **deletes the phone's unsent points**. Always install the new APK over the old one.
 - Keep the dev client off the phone you track with. Use a spare phone or an emulator for development.
 
@@ -32,7 +32,7 @@ The app only talks to the API on port **3000** (never Vite on 5173).
 
 - **Phone on your home Wi-Fi:** in `apps/server/.env` set `PUBLIC_URL=http://<your-PC-LAN-IP>:3000`, restart `yarn dev`, and open the firewall for TCP 3000. Check it from the phone's browser: `http://<your-PC-LAN-IP>:3000/api/v1/health` should return `{"ok":true,…}`. `PUBLIC_URL` matters because the pairing QR code contains it.
 - **Emulator:** the emulator reaches your PC at `http://10.0.2.2:3000`. Pair with **Code** and type that URL.
-- **Real deployment behind HTTPS with a private CA:** see [docs/notes/phone-testing.md](../../docs/notes/phone-testing.md#1-make-the-server-reachable-from-the-phone).
+- **Real deployment behind HTTPS with a private CA:** install that CA on the phone (Settings → Security → Encryption & credentials → Install a certificate → **CA certificate**). The app trusts user-installed CAs. Away from home Wi-Fi, connect the VPN; without it the app queues and uploads later.
 
 Plain `http://` works; the app shows an "unencrypted" warning.
 
@@ -48,11 +48,11 @@ Plain `http://` works; the app shows an "unencrypted" warning.
 
 2. When it finishes, the terminal prints a link and a QR code (also on expo.dev under the project's Builds). Open it on the phone, download the APK and install it. Allow "install from this source" when Android asks.
 3. Pair it. On the web app go to **Devices → Add device** and name it. In the app, tap **Scan QR** and scan the code. If the QR's URL isn't reachable from the phone, use **Code** (type the server URL and the code) or **Log in**.
-4. On the **Tracking** tab, work through the health checklist until it's all green. For background location choose **Allow all the time**. Then turn **Recording** on.
+4. The app opens **Settings** over the map. Work through **Permissions & health** (it opens by itself while something needs attention) until it says OK. For background location choose **Allow all the time**. Then turn recording on with the switch at the top.
 
 To update later, run step 1 again and install the new APK over the old one. Never uninstall first.
 
-Testing it properly (airplane mode, reboots, overnight Doze…): [docs/notes/phone-testing.md](../../docs/notes/phone-testing.md).
+If something looks wrong, **Settings → Debug log** shows what the tracker did, and **Settings → Export queue** shares the unsent and rejected points as NDJSON.
 
 ## 4. Day-to-day JS development
 
@@ -102,7 +102,7 @@ After changing Kotlin, `app.config.ts`, plugins or native dependencies:
 
 1. Run the cheap checks from [section 4](#4-day-to-day-js-development) (typecheck, lint, bundle).
 2. `yarn workspace @outside/mobile build:preview`, and install it over the existing app, ideally on a spare phone first.
-3. Check that it opens, the recording notification appears, and points upload (the Tracking tab queue drains, and the track shows on the web map).
+3. Check that it opens, the recording notification appears, and points upload (**Settings → Uploads** drains, and the track shows on the web map).
 
 **If a preview build crashes on launch**, the usual cause is R8. Preview builds are release builds, minified by R8; dev client builds aren't, so a change can work in the dev client and still crash in preview. Build 3 crashed this way. Plug the phone in over USB and run `adb logcat` (needs only Android platform-tools) to find the missing class. Then add a keep rule in `modules/outside-tracker/android/proguard-rules.pro` and build again. Points already queued on the phone are safe; recording just stops until the fixed build is installed.
 

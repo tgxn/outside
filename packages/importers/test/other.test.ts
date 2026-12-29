@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { Encoder, Profile } from "@garmin/fitsdk";
-import { checkIngestPoint } from "@outside/shared/validators";
+import { checkHealthRecord, checkIngestPoint } from "@outside/shared/validators";
 import { describe, expect, it } from "vitest";
 import { csvPoints, geojson, kml } from "../src/geo-files";
 import { owntracks } from "../src/owntracks";
@@ -19,7 +19,7 @@ async function importerOf(dir: string): Promise<string[]> {
 }
 
 describe("gpx", () => {
-  it("imports timed tracks as an activity with metrics; the rest as a collection", async () => {
+  it("imports timed tracks as an activity with sensor values; the rest as a collection", async () => {
     expect(await importerOf("gpx")).toEqual(["gpx"]);
     const sink = new MemorySink();
     await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "points" }));
@@ -31,8 +31,15 @@ describe("gpx", () => {
       lon: 115.86,
       alt: 10,
       src: "gps",
-      metrics: { hr: 120, cad: 80, power: 200, temp: 18 },
+      metrics: { temp: 18 },
     });
+    // Heart rate, cadence and power are the person's, one series each under the workout's key.
+    expect(sink.health_.map((h) => [h.key, h.r.metric, h.r.externalId, h.r.values![0]])).toEqual([
+      ["gpx:garmin-connect", "hr", `run:${T("2024-05-01T00:00:00Z")}`, 120],
+      ["gpx:garmin-connect", "cad", `run:${T("2024-05-01T00:00:00Z")}`, 80],
+      ["gpx:garmin-connect", "power", `run:${T("2024-05-01T00:00:00Z")}`, 200],
+    ]);
+    for (const h of sink.health_) expect(checkHealthRecord(h.r).ok).toBe(true);
     for (const p of pts) expect(checkIngestPoint(p).ok).toBe(true);
     expect(sink.activities[0]!.a).toMatchObject({
       name: "Morning Run",
@@ -43,18 +50,18 @@ describe("gpx", () => {
       elevationGainM: 4,
       stats: { avgHr: 130, maxHr: 140, type: "running" },
     });
-    const layer = sink.features_.get("Morning Run")!;
-    expect(layer.map((f) => [f.geometry.type, f.properties.kind])).toEqual([
+    const features = sink.features_.get("Morning Run")!;
+    expect(features.map((f) => [f.geometry.type, f.properties.kind])).toEqual([
       ["LineString", "track"],
       ["LineString", "route"],
       ["Point", "waypoint"],
     ]);
-    expect(sink.targets_.get("Morning Run")).toEqual({ group: "GPX", tag: "Morning Run", placeSource: "gpx" });
+    expect(sink.targets_.get("Morning Run")).toEqual({ folder: "GPX", collection: "Morning Run", placeSource: "gpx" });
   });
 
   it("puts everything in a collection when asked", async () => {
     const sink = new MemorySink();
-    await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "layer" }));
+    await gpx.run(await fixtureFiles("gpx"), sink, ctx({ as: "collection" }));
     expect(sink.allPoints()).toEqual([]);
     expect(sink.features_.get("Morning Run")).toHaveLength(4);
   });
@@ -66,8 +73,16 @@ describe("tcx", () => {
     const sink = new MemorySink();
     await tcx.run(await fixtureFiles("tcx"), sink, ctx());
     const pts = sink.points_.get("tcx:edge-530:3333")!;
-    expect(pts).toHaveLength(2); // the trackpoint without a position is skipped
-    expect(pts[0]).toMatchObject({ spd: 6.5, metrics: { hr: 110, cad: 85, power: 180, dist: 0 } });
+    expect(pts).toHaveLength(2); // the third trackpoint has no position, but its heart rate is kept
+    expect(pts[0]).toMatchObject({ spd: 6.5, metrics: { dist: 0 } });
+    expect(pts[0]!.metrics).toEqual({ dist: 0 });
+    const externalId = "tcx:2024-06-01T00:00:00.000Z";
+    const startTs = T("2024-06-01T00:00:00Z");
+    expect(sink.health_.map((h) => h.r)).toEqual([
+      { metric: "hr", externalId, startTs, endTs: startTs + 90_000, offsetsMs: [0, 90_000], values: [110, 130] },
+      { metric: "cad", externalId, startTs, endTs: startTs, offsetsMs: [0], values: [85] },
+      { metric: "power", externalId, startTs, endTs: startTs, offsetsMs: [0], values: [180] },
+    ]);
     expect(sink.activities[0]!.a).toMatchObject({
       externalId: "tcx:2024-06-01T00:00:00.000Z",
       sport: "ride",
@@ -95,13 +110,12 @@ async function writeFit(dir: string, name: string, gz = false): Promise<ImportFi
       timeCreated: start,
     }),
   );
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     enc.onMesg(
       Profile.MesgNum.RECORD!,
       mesg({
         timestamp: new Date(start.getTime() + i * 1000),
-        positionLat: semi(-31.95 - i * 0.0001),
-        positionLong: semi(115.86 + i * 0.0001),
+        ...(i < 3 ? { positionLat: semi(-31.95 - i * 0.0001), positionLong: semi(115.86 + i * 0.0001) } : {}),
         altitude: 10 + i,
         heartRate: 100 + i,
         cadence: 80,
@@ -142,7 +156,11 @@ describe("fit", () => {
     expect(pts).toHaveLength(3);
     expect(pts[0]!.lat).toBeCloseTo(-31.95, 6);
     expect(pts[0]!.lon).toBeCloseTo(115.86, 6);
-    expect(pts[1]).toMatchObject({ alt: 11, spd: 3, metrics: { hr: 101, cad: 80, dist: 10 } });
+    expect(pts[1]).toMatchObject({ alt: 11, spd: 3, metrics: { dist: 10 } });
+    // The last record has no position: its heart rate and distance are kept all the same.
+    const hr = sink.health_.find((h) => h.r.metric === "hr")!.r;
+    expect(hr).toMatchObject({ offsetsMs: [0, 1000, 2000, 3000], values: [100, 101, 102, 103] });
+    expect(sink.readings_.get("fit:garmin:12345")).toEqual([{ ts: T("2024-09-01T00:00:03Z"), data: { dist: 30 } }]);
     expect(sink.activities[0]!.a).toMatchObject({
       externalId: `fit:12345:${T("2024-09-01T00:00:00Z")}`,
       sport: "run",
@@ -183,7 +201,7 @@ describe("kml", () => {
     expect(await importerOf("kml")).toEqual(["kml"]);
     const sink = new MemorySink();
     await kml.run(await fixtureFiles("kml"), sink, ctx());
-    expect(sink.targets_.get("Test Trip")).toEqual({ group: "My Maps", tag: "Test Trip", placeSource: "kml" });
+    expect(sink.targets_.get("Test Trip")).toEqual({ folder: "My Maps", collection: "Test Trip", placeSource: "kml" });
     // Pins, lines and areas all go to the collection; the sink makes the pins places.
     const map = sink.features_.get("Test Trip")!;
     expect(map.map((f) => [f.geometry.type, f.properties.name, f.properties.color ?? null])).toEqual([
@@ -216,10 +234,14 @@ describe("geojson", () => {
   it("defaults to a collection; timed points can become track points", async () => {
     expect(await importerOf("geojson")).toEqual(["geojson"]);
     const files = await fixtureFiles("geojson");
-    const layer = new MemorySink();
-    await geojson.run(files, layer, ctx({ as: "layer" }));
-    expect(layer.features_.get("stops")).toHaveLength(3);
-    expect(layer.targets_.get("stops")).toEqual({ group: "GeoJSON", tag: "stops", placeSource: "geojson" });
+    const asCollection = new MemorySink();
+    await geojson.run(files, asCollection, ctx({ as: "collection" }));
+    expect(asCollection.features_.get("stops")).toHaveLength(3);
+    expect(asCollection.targets_.get("stops")).toEqual({
+      folder: "GeoJSON",
+      collection: "stops",
+      placeSource: "geojson",
+    });
 
     const pts = new MemorySink();
     await geojson.run(files, pts, ctx({ as: "points", timeProperty: "" }));
@@ -278,7 +300,7 @@ describe("owntracks-rec", () => {
         name: "Home",
         radiusM: 100,
         source: "owntracks-waypoint",
-        tags: [{ group: "OwnTracks", tag: "Regions" }],
+        collections: [{ folder: "OwnTracks", collection: "Regions" }],
       }),
     ]);
     expect(sink.rejected_).toHaveLength(1);

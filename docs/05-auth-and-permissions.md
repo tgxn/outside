@@ -15,9 +15,9 @@
 ## Web sessions
 
 - `POST /auth/login { username, password }` → `Set-Cookie: outside_session=<token>`. The cookie is `HttpOnly`, `SameSite=Lax`, `Secure` when `PUBLIC_URL` is https, with a 30-day sliding expiry.
-- The Redis key is `sess:{sha256}` holding `{ userId, createdAt }`. Each request refreshes the TTL (at most once a minute).
+- The Redis key is `sess:{sha256}` holding `{ userId, createdAt }`. Each request refreshes the TTL.
 - `POST /auth/logout` deletes the key.
-- **CSRF:** `SameSite=Lax`, and every state-changing request must send `Content-Type: application/json` or `multipart/form-data` _and_ the header `X-Outside-Client: web`. A cross-site form post can't set that header.
+- **CSRF:** `SameSite=Lax`, and every write that uses the cookie must send the header `X-Outside-Client: web`, which a cross-site form post can't set. Bearer tokens don't need it.
 - The API also accepts `Authorization: Bearer <token>` with the same session tokens (for scripts and curl).
 
 ## Device tokens (mobile)
@@ -57,38 +57,41 @@ There are two ways to pair a phone.
    1. On the web **Devices** page, press **Add device** and give it a name. The server creates the device (`pending`) and its track, and returns a pairing code. For an existing device, **Pair phone** / **Re-pair** gets a fresh code.
    2. The code is a one-time `pair:{code}` key in Redis (10-minute TTL) that points at the device. The web shows it as a QR code:
       `outside://pair?server=https://outside.example.int&code=K7Q2-9XMV&pin=<sha256 fingerprint, optional>`
-   3. The app scans it and calls `POST /devices/pair { code, platform, appVersion }`, which returns `{ deviceId, token, trackId, config, configRev }`.
+   3. The app scans it, **names the server and asks before going on** (a link or a QR code can name any server, and everything the phone records goes there), then calls `POST /devices/pair { code, platform, appVersion }`, which returns `{ deviceId, token, trackId, config, configRev }`.
    4. The token is never shown on screen. The code can only be used once.
 2. **Log in from the app**
    1. Enter the server URL, username and password.
-   2. The app calls `POST /auth/device-login { username, password, name, platform }`. This creates a new device (and its track) for that user. If the request includes `deviceId`, it re-pairs one of the user's existing devices instead. Requires `can_upload`.
+   2. The app names the server and asks, as above, then calls `POST /auth/device-login { username, password, name, platform }`. This creates a new device (and its track) for that user. If the request includes `deviceId`, it re-pairs one of the user's existing devices instead. Requires `can_upload`.
    3. It returns the same payload as pairing.
 
 ## Roles and permissions
 
-| Action                                                | admin            | user (`can_upload`) | user (no upload)   |
-| ----------------------------------------------------- | ---------------- | ------------------- | ------------------ |
-| Manage users, toggle `can_upload`, disable            | ✅               | ❌                  | ❌                 |
-| Create or pair devices (each creates its track)       | ✅               | ✅                  | ❌                 |
-| Create devices **on behalf of** another user          | ✅               | ❌                  | ❌                 |
-| Ingest points (device token)                          | ✅               | ✅                  | ❌                 |
-| Create tracks, run imports                            | ✅               | ✅                  | ❌                 |
-| View and edit own tracks, places, notes, tags, layers | ✅               | ✅                  | ✅                 |
-| View tracks shared with them                          | ✅               | ✅                  | ✅                 |
-| Edit processing config of a track                     | owner or `write` | owner or `write`    | `write` share only |
-| Configure integrations (HA, MQTT)                     | ✅               | ❌                  | ❌                 |
+| Action                                               | admin | user (`can_upload`) | user (no upload) |
+| ---------------------------------------------------- | ----- | ------------------- | ---------------- |
+| Manage users, toggle `can_upload`, disable           | ✅    | ❌                  | ❌               |
+| Create or pair devices (each creates its track)      | ✅    | ✅                  | ❌               |
+| Create devices **on behalf of** another user         | ✅    | ❌                  | ❌               |
+| Ingest points (device token)                         | ✅    | ✅                  | ❌               |
+| Create tracks, run imports                           | ✅    | ✅                  | ❌               |
+| View and edit own tracks, collections, places, notes | ✅    | ✅                  | ✅               |
+| View tracks shared with them                         | ✅    | ✅                  | ✅               |
+| Change a track in any way, or export it              | owner | owner               | owner            |
+| Configure integrations (HA, MQTT)                    | ✅    | ❌                  | ❌               |
 
 - Admins **don't** automatically see other users' tracks. Accounts and devices are managed separately from data access. Data access comes from ownership or `track_access`.
 - A device token acts **as its user**, with one restriction: it can only ingest into its own track (`devices.track_id`). The ingest batch doesn't name a track at all.
 
 ### Sharing
 
-Tracks are shared; devices are not. Share with `PUT /tracks/:id/access { userId, access: 'read' | 'write' | null }`, or on the web with **Tracks → Edit & share**. `GET /users/directory` lists who you can share with.
+Tracks are shared; devices are not. Share on the web with **Tracks → Edit & share**, or with `PUT /tracks/:id/access { userId, fields }` and `DELETE /tracks/:id/access/:userId`. `GET /users/directory` lists who you can share with.
 
-For example, a partner shares their phone's track read-only with you. It then shows up in your tracks panel in their colour.
+For example, a partner shares their phone's track with you. It then shows up in your tracks panel in their colour.
 
-- `write` lets the other user rename or recolour the track.
-- Only the owner can delete the track or change who it's shared with.
+- **Shares are read-only** ([ADR 0023](adr/0023-read-only-shares.md)). Only the owner can change, process, import into, export or delete a track, or choose who sees it.
+- Position, time, speed, altitude and heading are always shared, with the track's visits and trips. **Everything else is opt-in:** accuracy & fix source, activity, battery & charging, network, air pressure, temperature, other imported details.
+- **Your default** (none of them, until you tick some) applies to every share that doesn't have its own choice, and changing it changes them all. A share's own choice stays as it is.
+- Health data is never shared.
+- A change applies at once, live positions included.
 
 ## TLS: private CA and self-signed endpoints
 
@@ -115,6 +118,8 @@ Phones connect over the internal network or VPN to an HTTPS endpoint whose certi
 ## Threat notes
 
 - **Device tokens are the most valuable secret.** They're stored encrypted on the phone, only their hashes are stored server-side, they're never logged, and they can be revoked from the web.
-- **Login brute force:** argon2 is slow by design. Failed logins are counted per username in Redis (`authfail:{username}`, 15-minute window) with an increasing delay after 5 failures. There's no other rate limiting: it's an internal service.
+- **Login brute force:** argon2 is slow by design. Attempts since the last good sign-in are counted per username in Redis (`authfail:{username}`, 15-minute window), before the password is checked. After 5 they go one at a time, each after a growing delay (up to 10 s); any others meanwhile get 429 `rate_limited`, so guessing in parallel or from many addresses gains nothing. An address that has signed in to the account in the last 90 days is counted apart, so someone else's guessing can't keep the owner out there. From a new address, the owner may have to wait until the guessing stops.
+- **Routes that need no sign-in** (`POST /auth/login`, `/auth/device-login`, `/auth/setup`, `/devices/pair`) share a per-client limit, `AUTH_RATE_LIMIT` attempts a minute (default 10), then answer 429 `rate_limited`. Behind a proxy, `TRUST_PROXY` should list it: Express then takes the client's address from `X-Forwarded-For` only past those proxies, so a client can't forge it. With `TRUST_PROXY=true` (every hop trusted) the limit counts the rightmost entry, the address our own proxy saw. Everything else needs a session or device token first, and isn't rate limited.
+- **Request bodies:** parsing JSON blocks the server, so those open routes take at most 16 KB, any other body is read only once the caller is signed in (5 MB), and compressed bodies are refused (415).
 - **Integration secrets** (HA long-lived token, MQTT password) are encrypted at rest with `APP_SECRET`.
 - **Location data is sensitive.** No public endpoints except `/health`. All other endpoints require a session or a device token.

@@ -11,7 +11,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@maplibre/maplibre-gl-style-spec": "^26.0.0"
+    "@maplibre/maplibre-gl-style-spec": "^26.0.0",
+    "@outside/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "~6.0.0",

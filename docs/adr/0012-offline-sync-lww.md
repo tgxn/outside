@@ -9,14 +9,14 @@ The phone app must create and edit notes and places offline (for example off-VPN
 
 ## Decision
 
-- **Entities:** `place`, `note`, `tag`, `tag_group`. Each row has:
+- **Entities:** `place`, `note`, `collection`, `folder` (`tag` and `tag_group` until 0.4, [ADR 0021](0021-fresh-start.md)). Each row has:
   - a client-generated UUIDv7;
   - `updated_at` (the client's edit time);
   - `deleted_at` (soft delete);
   - a server `seq` from the global `sync_seq` sequence, assigned on every write.
 - **Push** (`POST /sync`): apply a change if its `updatedAt` is newer than the stored row's (**last write wins**). Otherwise reply `stale` with the server row.
 - **Pull** (`GET /sync?since=<seq>`): returns every row of the user's with `seq > since`, deletions included. The client keeps a cursor.
-- **Tags** are stored as `tag_ids uuid[]` on places and notes, so each sync change is one row with no join-table rows.
+- **Collection membership** is stored as `collection_ids uuid[]` on places and notes, so each sync change is one row with no join-table rows.
 - The web uses ordinary CRUD endpoints that go through the same service, so they follow the same rules.
 
 ## Alternatives considered

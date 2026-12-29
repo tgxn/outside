@@ -8,6 +8,7 @@ import { bodyOf, idParam, optBool, optEnum, optNullableStr, optStr, str } from "
 import { badRequest, conflict, notFound } from "../../lib/errors";
 import { assertPasswordPolicy, hashPassword } from "../../lib/passwords";
 import { createUser, destroyAllSessions, toUserDto } from "../auth/service";
+import { requestOwnerRuns } from "../processing/service";
 
 export function userRoutes(ctx: AppContext): Router {
   const r = Router();
@@ -60,6 +61,9 @@ export function userRoutes(ctx: AppContext): Router {
         .where(and(eq(users.role, "admin"), isNull(users.disabledAt), ne(users.id, id)));
       if (!others || others.n === 0) throw conflict("Cannot demote or disable the last admin");
     }
+    const [before] = timezone
+      ? await ctx.db.select({ timezone: users.timezone }).from(users).where(eq(users.id, id))
+      : [];
 
     const [row] = await ctx.db
       .update(users)
@@ -75,6 +79,8 @@ export function userRoutes(ctx: AppContext): Router {
       .returning();
     if (!row) throw notFound("User");
     if (disabled) await destroyAllSessions(ctx, id);
+    // Their days now start at a different hour: rebuild the day summaries.
+    if (before && before.timezone !== row.timezone) await requestOwnerRuns(ctx, id);
     res.json(toUserDto(row));
   });
 

@@ -220,7 +220,8 @@ export const kml: Importer = {
         sink.rejected("unreadable_file", `${f.relPath}: ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
-      if (d.features.length > 0) await sink.features({ group: "My Maps", tag: d.name, placeSource: "kml" }, d.features);
+      if (d.features.length > 0)
+        await sink.features({ folder: "My Maps", collection: d.name, placeSource: "kml" }, d.features);
       if (d.points.length > 0) await sink.points(`kml:${slug(d.name)}`, d.points);
     }
   },
@@ -262,10 +263,10 @@ export const geojson: Importer = {
       label: "Import as",
       type: "enum",
       values: [
-        { value: "layer", label: "Collection" },
+        { value: "collection", label: "Collection" },
         { value: "points", label: "Track points (timed point features)" },
       ],
-      default: "layer",
+      default: "collection",
     },
     {
       key: "timeProperty",
@@ -297,7 +298,7 @@ export const geojson: Importer = {
     const timeKey = typeof ctx.options.timeProperty === "string" ? ctx.options.timeProperty.trim() : "";
     for (const f of files) {
       const key = `geojson:${slug(title(f))}`;
-      const target = { group: "GeoJSON", tag: title(f), placeSource: "geojson" };
+      const target = { folder: "GeoJSON", collection: title(f), placeSource: "geojson" };
       let feats: GeoFeature[] = [];
       let pts: IngestPoint[] = [];
       for await (const feat of jsonArrayItems<JsonFeature>(f, "features")) {
